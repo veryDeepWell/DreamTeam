@@ -1,0 +1,385 @@
+'use strict';
+const $=s=>document.querySelector(s), dlg=$('#dialog');
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const person=id=>people.find(p=>p.id===id)||people[0];
+const avatar=(id,small=false)=>{const p=person(id);return `<span title="${p.name}" class="avatar ${p.tone} ${small?'sm':''}">${p.initials}</span>`;};
+const btn=(a,ico,label,cls='',data='')=>`<button type="button" class="btn ${cls}" data-act="${a}" ${data}>${ico?icon(ico,16):''}${e(label)}</button>`;
+const tool=(a,ico,label,data='')=>`<button type="button" class="tool" data-act="${a}" aria-label="${e(label)}" title="${e(label)}" ${data}>${icon(ico,16)}</button>`;
+const did=id=>`data-id="${e(id)}"`;
+const shortDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'short'}).replace('.',''):'';
+const clock=t=>new Date(t).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+const dayName=t=>new Date(t).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+const taskCode=t=>'DT-'+String(t.no).padStart(3,'0');
+const labelOf=x=>x.title||x.body.slice(0,75);
+const empty=(ico,title,text)=>`<div class="empty">${icon(ico,30)}<strong>${e(title)}</strong><span>${e(text)}</span></div>`;
+let db=seed(), volatile=false, damaged=false, currentUser='max';
+try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const saved=JSON.parse(raw);if(!validModel(saved))throw Error('format');db=saved;}else localStorage.setItem(STORAGE_KEY,JSON.stringify(db));}catch(err){if(err.name==='SyntaxError'||err.message==='format')damaged=true;else volatile=true;}
+try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
+let project,folder,view,objectId,month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
+let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set(),closedFolders=new Set(),collapsed=false;
+let editBase = null;
+let dragVersion = null;
+function notify(msg) {
+ if (dlg.open) {
+  let notice = dlg.querySelector('.dialog-notice');
+  if (!notice) {
+   notice = document.createElement('div');
+   notice.className = 'dialog-notice';
+   notice.setAttribute('role', 'status');
+   dlg.querySelector('.dialog-body').prepend(notice);
+  }
+  notice.textContent = msg;
+  notice.scrollIntoView({block:'nearest'});
+  return;
+ }
+ const el = $('#toast');
+ el.textContent = msg;
+ el.classList.add('show');
+ clearTimeout(toastTimer);
+ toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+}
+async function alter(fn,replacement=false){
+ const write=()=>{
+  try{
+   if(damaged&&!replacement)throw Error('Сохранение заблокировано: импортируйте исправную копию пространства.');
+   const raw=volatile||replacement?null:localStorage.getItem(STORAGE_KEY);
+   const next=raw?JSON.parse(raw):structuredClone(db);
+   fn(next);if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
+   if(!volatile)localStorage.setItem(STORAGE_KEY,JSON.stringify(next));
+   db=next;damaged=false;return true;
+  }catch(err){notify(err.name==='QuotaExceededError'?'Хранилище браузера заполнено. Выгрузите копию и удалите лишние файлы.':err.message);return false;}
+ };
+ return navigator.locks?.request&&!volatile?await navigator.locks.request(STORAGE_KEY,write):write();
+}
+function readRoute(){
+ const [,p,f,v,id]=location.hash.replace(/^#/,'').split('/');
+ project=db.projects.find(x=>x.id===p)||db.projects[0];
+ folder=db.folders.find(x=>x.project===project.id&&x.id===f)||db.folders.find(x=>x.project===project.id);
+ view=Object.hasOwn(moduleNames,v)?v:'kanban';const ref=lookup(db,id);objectId=ref?.item.folder===folder.id?id:'';
+}
+function route(v=view,f=folder.id,id='',replace=false){
+ const dest=db.folders.find(x=>x.id===f);if(!dest)return;
+ const hash='#/'+dest.project+'/'+f+'/'+v+(id?'/'+id:'');
+ mobileNav=false;
+ if(replace){history.replaceState(null,'',hash);paintRoute();}
+ else if(location.hash===hash)paintRoute();else location.hash=hash;
+}
+function openObject(id){const entry=lookup(db,id);if(entry)route(typeView[entry.type],entry.item.folder,id);else notify('Объект недоступен');}
+function closeDialog(){if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
+function dismiss(){closeDialog();if(objectId)route(view,folder.id,'',true);else lastFocus?.focus?.();}
+function modal(kind,title,content,wide=false){
+ lastFocus=dlg.open?lastFocus:document.activeElement;
+ if(dlg.open)dlg.close();if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}
+ dialogKind=kind;dlg.className=wide?'wide':'';
+ dlg.innerHTML=`<div class="dialog-top"><h2>${e(title)}</h2>${tool('dismiss','close','Закрыть')}</div><div class="dialog-body">${content}</div>`;
+ dlg.showModal();
+}
+function paintRoute(){closeDialog();readRoute();render();if(objectId)detail(objectId);}
+function localStatus(){return damaged?'Ошибка данных':volatile?'Только этот сеанс':'Локальный режим';}
+function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
+function sidebar(){
+ const tree=db.projects.map(p=>{const active=p.id===project.id,folds=db.folders.filter(f=>f.project===p.id);
+ return `<button class="nav-item project-row" data-act="project" ${did(p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${active?folds.map(f=>`<div class="subtree"><button class="nav-item folder-row" data-act="folder" ${did(f.id)}>${icon('folder',15)}<span>${e(f.title)}</span>${icon(f.id===folder.id&&!closedFolders.has(f.id)?'down':'chevron',12)}</button>${f.id===folder.id&&!closedFolders.has(f.id)?['kanban','canvas','chat'].map(v=>navButton(v,v==='kanban'?'Канбан спринта':v==='canvas'?'Доска идей':'Чат проекта',true)).join(''):''}</div>`).join(''):''}`;
+ }).join('');
+ return `<aside class="sidebar"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><div class="side-scroll"><button class="workspace" data-act="team"><span class="workspace-icon">N</span><span><b>North Studio</b><small>Команда</small></span>${icon('down',13)}</button>
+ <div class="side-label">Рабочее пространство</div>${navButton('mine')}${navButton('calendar')}${navButton('files','Файлы проекта')}
+ <div class="side-label section-label">Проекты${tool('newproject','plus','Создать проект')}</div>${tree}
+ <button class="add-folder" data-act="newfolder">${icon('plus',13)} Новая папка</button></div>
+ <div class="side-bottom"><button class="nav-item" data-act="transfer">${icon('exchange',16)} Импорт и экспорт</button><button class="profile" data-act="team">${avatar(currentUser)}<span><b>${person(currentUser).name}</b><small>Локальный профиль</small></span>${icon('dots',16)}</button></div></aside>`;
+}
+function projectHeader(){
+ const ts=db.tasks.filter(t=>t.folder===folder.id),done=ts.filter(t=>t.stage==='done').length;
+ return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${icon('chevron',12)}<strong>${e(folder.title)}</strong></div><div class="top-actions"><button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
+ <section class="project-head"><div class="project-identity"><div class="project-art">${icon('box',31)}</div><div><h1>${e(project.title)}</h1><p>${e(project.description)}</p></div></div><button class="members" data-act="team" aria-label="Участники команды">${['max','anya','leo','ira'].map(x=>avatar(x,true)).join('')}</button></section>
+ <nav class="tabs" aria-label="Модули проекта">${['kanban','canvas','calendar','chat','files'].map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}</nav>
+ <div class="content" id="content">${bodyView()}</div><footer><span><i class="status-light"></i>${localStatus()}</span><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress">${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
+}
+function render(){
+ $('#app').className=(mobileNav?'nav-open ':'')+(collapsed?'collapsed':'');
+ $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
+ document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
+}
+function scoped(key){return db[key].filter(x=>x.folder===folder.id);}
+function boardTasks(){return scoped('tasks').filter(t=>(view!=='mine'||t.owner===currentUser)&&(!filterOwner||t.owner===filterOwner)&&(!filterTag||t.tag===filterTag));}
+function card(t){
+ const photo=Object.hasOwn(assetPaths,t.cover)?`<img class="card-cover" draggable="false" src="${assetPaths[t.cover]}" alt="${t.cover==='plan'?'План северного входа':'Концепт-арт форпоста'}">`:'';
+ const checks=t.checks.length?`<span>${icon('mine',12)} ${t.checks.filter(v=>v.done).length}/${t.checks.length}</span>`:'';
+ const comments=t.comments.length?`<span>${icon('chat',12)} ${t.comments.length}</span>`:'';
+ return `<article class="task ${t.stage==='done'?'completed':''}" draggable="true" data-card="${t.id}"><button class="card-open" data-act="open" ${did(t.id)}><div class="card-line"><span class="code">${taskCode(t)}</span><span class="card-more">${icon('dots',16)}</span></div><h3>${e(t.title)}</h3>${photo}<span class="tag ${tags[t.tag]}">${e(t.tag)}</span><div class="card-foot"><span class="card-meta">${t.due?`<span>${icon('calendar',12)} ${shortDate(t.due)}</span>`:''}${checks}${comments}${t.links.length?`<span>${icon('link',12)}</span>`:''}</span>${avatar(t.owner,true)}</div></button></article>`;
+}
+function boards(){
+ const ts=boardTasks();const filters=Boolean(filterOwner||filterTag);
+ const toggle=`<div class="switch">${['board','list'].map(l=>`<button title="${l==='board'?'Колонки':'Список'}" aria-label="${l==='board'?'Колонки':'Список'}" aria-pressed="${layout===l}" data-act="layout" data-layout="${l}" class="${layout===l?'on':''}">${icon(l,15)}</button>`).join('')}</div>`;
+ const toolbar=`<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('sprint',17)}</span><h2>${e(view==='mine'?'Мои задачи':folder.sprint)}</h2><span class="quantity">${ts.length}</span></div><div class="actions">${toggle}${btn('filter','filter',filters?'Фильтр •':'Фильтр',filters?'filtered':'')}${btn('newtask','plus','Задача','primary')}</div></div>`;
+ if(layout==='list')return toolbar+(ts.length?`<div class="list-panel">${ts.map(t=>`<button class="list-row" data-act="open" ${did(t.id)}><span class="code">${taskCode(t)}</span><b>${e(t.title)}</b><span class="tag ${tags[t.tag]}">${t.tag}</span><span>${stages.find(s=>s.id===t.stage).name}</span>${avatar(t.owner,true)}</button>`).join('')}</div>`:empty('mine','Задач пока нет','Создайте задачу или измените фильтр.'));
+ return toolbar+`<div class="kanban">${stages.map(s=>{const cards=ts.filter(t=>t.stage===s.id);return `<section class="lane" data-lane="${s.id}"><div class="lane-head"><span class="stage-icon ${s.tone}">${icon(s.icon,16)}</span><h3>${s.name}</h3><span class="lane-count">${cards.length}</span>${tool('newtask','plus','Добавить в «'+s.name+'»',`data-stage="${s.id}"`)}</div><div class="lane-items">${cards.map(card).join('')}</div><button class="lane-add" data-act="newtask" data-stage="${s.id}">${icon('plus',14)} Добавить задачу</button></section>`;}).join('')}</div>`;
+}
+function heading(title,actions,ico,count){return `<div class="toolbar"><div class="section-title"><span class="section-icon">${icon(ico,17)}</span><h2>${e(title)}</h2>${count===undefined?'':`<span class="quantity">${count}</span>`}</div><div class="actions">${actions}</div></div>`;}
+function calendarView(){
+ const first=new Date(month.getFullYear(),month.getMonth(),1), start=new Date(first);start.setDate(1-(first.getDay()+6)%7);
+ const cells=[],events=scoped('events'),tasks=scoped('tasks');
+ const days=Math.ceil(((first.getDay()+6)%7+new Date(first.getFullYear(),first.getMonth()+1,0).getDate())/7)*7;
+ for(let i=0;i<days;i++){
+  const d=new Date(start);d.setDate(start.getDate()+i);const date=isoDay(d);
+  const items=[...events.filter(x=>x.day===date).map(x=>[x,'event',x.time+' ']),...tasks.filter(x=>x.due===date&&x.stage!=='done').map(x=>[x,'task',''])];
+  cells.push(`<div class="day ${d.getMonth()!==month.getMonth()?'outside':''}"><button class="day-num ${date===nearDay(0)?'today':''}" data-act="newevent" data-day="${date}" title="Создать событие">${d.getDate()}</button>${items.map(([x,type,prefix])=>`<button class="cal-chip ${type}" data-act="open" ${did(x.id)} title="${e(x.title)}">${e(prefix+x.title)}</button>`).join('')}</div>`);
+ }
+ const actions=tool('prevmonth','back','Предыдущий месяц')+btn('today','','Сегодня')+tool('nextmonth','arrow','Следующий месяц')+btn('newevent','plus','Событие','primary');
+ return heading(month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'}),actions,'calendar')+`<div class="calendar-scroll"><div class="calendar">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>'<div class="weekday">'+d+'</div>').join('')}${cells.join('')}</div></div>`;
+}
+function bodyView(){
+ if(view==='kanban'||view==='mine')return boards();
+ if(view==='calendar')return calendarView();
+ if(view==='canvas'){
+ const notes=scoped('notes');
+ return heading('Доска идей',btn('newnote','plus','Заметка','primary'),'canvas',notes.length)+`<div class="canvas-scroll"><div class="canvas" style="min-width:${Math.max(750,...notes.map(n=>n.x+290))}px;min-height:${Math.max(450,...notes.map(n=>n.y+230))}px">${notes.map(n=>`<article class="sticky ${n.color}" data-sticky="${n.id}" style="left:${n.x}px;top:${n.y}px"><div class="sticky-handle" title="Перетащить заметку">⠿</div><button data-act="open" ${did(n.id)}><h3>${e(n.title)}</h3><p>${e(n.body)}</p></button>${linksHtml(n.links)}</article>`).join('')}</div></div>`;
+ }
+ if(view==='chat'){
+ const msgs=scoped('messages');
+ return heading('Чат проекта','','chat',msgs.length)+`<div class="chat-panel"><div class="chat-messages">${msgs.length?msgs.map(m=>`<article class="message" id="msg-${m.id}">${avatar(m.owner)}<div><div class="message-by"><b>${person(m.owner).name}</b><time>${dayName(m.at)}, ${clock(m.at)}</time>${tool('open','link','Открыть сообщение',did(m.id))}</div><p>${e(m.body)}</p>${linksHtml(m.links)}</div></article>`).join(''):empty('chat','Обсуждение ещё не началось','Отправьте первое сообщение в этот чат.')}</div><form id="chat-form" class="composer"><textarea name="body" aria-label="Сообщение" placeholder="Сообщение команде…" required maxlength="5000" rows="2"></textarea><button class="btn primary" aria-label="Отправить">${icon('send',17)}</button></form></div>`;
+ }
+ const files=scoped('files');
+ return heading('Файлы проекта',btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Хранение в этом браузере</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong><small>${e(f.mime||'Файл')} ${f.size===undefined?'':'· '+Math.ceil(f.size/1024)+' КБ'}</small></button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
+}
+function linksHtml(ids){return ids.map(id=>{const r=lookup(db,id);return r?`<button class="related" data-act="open" ${did(id)}>${icon(viewIcons[typeView[r.type]],14)}<span>${e(labelOf(r.item))}</span>${icon('chevron',12)}</button>`:'';}).join('');}
+const input=(name,title,value='',type='text',required=false)=>`<label>${title}<input type="${type}" name="${name}" value="${e(value)}" ${required?'required':''} ${type==='text'?'maxlength="200"':''}></label>`;
+const textarea=(name,title,value='')=>`<label>${title}<textarea name="${name}" rows="3" maxlength="10000">${e(value)}</textarea></label>`;
+const option=(value,label,selected)=>`<option value="${e(value)}" ${value===selected?'selected':''}>${e(label)}</option>`;
+const select=(name,title,options,selected)=>`<label>${title}<select name="${name}">${options.map(([id,label])=>option(id,label,selected)).join('')}</select></label>`;
+const saveBar=(label='Сохранить')=>`<div class="form-actions">${btn('dismiss','','Отмена')}<button class="btn primary" type="submit">${e(label)}</button></div>`;
+function editor(type,id='',extras={}){
+ const entry=id?lookup(db,id):null,t=entry?.item||{};
+ editBase = id ? {original:{...t}, expected:{...t}} : null;
+ let fields=input('title','Название',t.title,'text',true);
+ if(type==='task')fields+=`<div class="pair">${select('stage','Колонка',stages.map(s=>[s.id,s.name]),t.stage||extras.stage||'backlog')}${select('owner','Исполнитель',people.map(p=>[p.id,p.name]),t.owner||currentUser)}</div><div class="pair">${select('tag','Категория',Object.keys(tags).map(v=>[v,v]),t.tag||'Разработка')}${input('due','Срок',t.due,'date')}</div>`+textarea('body','Описание',t.body);
+ if(type==='event')fields+=`<div class="pair">${input('day','Дата',t.day||extras.day||nearDay(0),'date',true)}${input('time','Время',t.time||'12:00','time',true)}</div>`+textarea('body','Описание',t.body)+select('remind','Напомнить, пока сайт открыт',[['0','Без напоминания'],['5','За 5 минут'],['10','За 10 минут'],['30','За 30 минут'],['60','За час']],String(t.remind||0));
+ if(type==='note')fields+=textarea('body','Текст',t.body)+select('color','Цвет',[['mint','Мятный'],['violet','Сиреневый'],['peach','Песочный']],t.color||'mint');
+ if(type==='project')fields+=input('description','Описание проекта');
+ if(type==='folder')fields+=input('sprint','Название спринта','Спринт 01','text',true);
+ const names={task:'Новая задача',note:'Новая заметка',event:'Новое событие',project:'Новый проект',folder:'Новая папка'};
+ modal('editor',id?'Редактирование':names[type],`<form id="editor" data-type="${type}" ${did(id)}>${fields}${saveBar(id?'Сохранить':'Создать')}</form>`);
+ dlg.querySelector('input')?.focus();
+}
+function fileBlob(f){
+ const bytes=Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0));
+ return new Blob([bytes],{type:f.mime||'application/octet-stream'});
+}
+function preview(f){
+ const src=Object.hasOwn(assetPaths,f.asset)?assetPaths[f.asset]:(previewUrl=URL.createObjectURL(fileBlob(f)));
+ let html='';
+ if(/^image\/(png|jpeg|webp|gif|avif|bmp|x-icon)$/i.test(f.mime))html=`<img class="preview-image" src="${src}" alt="${e(f.title)}">`;
+ else if(f.mime==='application/pdf')html=`<iframe class="pdf" title="Просмотр PDF" src="${src}"></iframe>`;
+ else if(/^(audio|video)\/[a-z0-9.+-]+$/i.test(f.mime)){const tag=f.mime.startsWith('audio/')?'audio':'video';html=`<${tag} controls src="${src}"></${tag}>`;}
+ else if(/^text\//.test(f.mime)||/\.(txt|md|csv|json)$/i.test(f.title)){const bytes=Uint8Array.from(atob(f.base64||''),c=>c.charCodeAt(0));html=`<pre class="text-preview">${e(new TextDecoder().decode(bytes.slice(0,80000)))}</pre>`;}
+ else html='<p class="muted">Для этого формата доступно скачивание оригинала.</p>';
+ return html+`<a class="btn" download="${e(f.title)}" href="${src}">${icon('download',15)}Скачать оригинал</a>`;
+}
+function detail(id){
+ const ref=lookup(db,id);if(!ref)return;const {type,item:t}=ref;
+ let content='';
+ if(type==='task'){
+ content=`<div class="detail-badges"><span class="code">${taskCode(t)}</span><span class="tag ${tags[t.tag]}">${t.tag}</span><span class="pill">${stages.find(s=>s.id===t.stage).name}</span></div><div class="assigned">${avatar(t.owner,true)}${person(t.owner).name} ${t.due?' · '+shortDate(t.due):''}</div>`;
+ }
+ if(t.body)content+=`<p class="description">${e(t.body)}</p>`;
+ if(type==='event')content+=`<p class="assigned">${icon('calendar',15)} ${shortDate(t.day)} · ${t.time} · ${t.remind?'Напомнить за '+t.remind+' мин':'Без напоминания'}</p>`;
+ if(type==='message')content+=`<p class="assigned">${avatar(t.owner,true)} ${person(t.owner).name} · ${clock(t.at)}</p>`;
+ if(type==='file')content+='<section id="file-preview"></section>';
+ const back=[];for(const key of Object.values(collections))for(const x of db[key])if(x.links.includes(id))back.push(x.id);
+ content+=`<div class="detail-tools">${['task','note','event'].includes(type)?btn('edit','edit','Изменить','',did(id)):''}${btn('copylink','link','Скопировать ссылку','',did(id))}${tool('remove','trash','Удалить объект',did(id))}</div>`;
+ if(type==='task')content+=`<section class="detail-section"><h3>Чек-лист</h3>${t.checks.map((c,i)=>`<label class="check"><input type="checkbox" data-act="check" ${did(id)} data-index="${i}" ${c.done?'checked':''}>${e(c.text)}</label>`).join('')}<form class="inline-form" data-extra="check" ${did(id)}><input name="text" required maxlength="250" aria-label="Новый пункт" placeholder="Новый пункт"><button class="btn">${icon('plus',14)}</button></form></section>`;
+ content+=`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(t.links)||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
+ if(type==='task')content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${person(c.owner).name}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
+ modal('detail',t.title||'Сообщение',content,type==='file');
+ if(type==='file')$('#file-preview').innerHTML=preview(t);
+}
+function searchModal(source=''){
+ searchTerm='';modal(source?'link':'search',source?'Связать с объектом':'Поиск по пространству',`<label class="search-input">${icon('search',18)}<input id="query" placeholder="Название, текст или DT-номер" autocomplete="off"></label><div id="results" data-source="${e(source)}"></div>`);
+ updateSearch();$('#query').focus();
+}
+function updateSearch(){
+ const root=$('#results');if(!root)return;const src=root.dataset.source;
+ const source=src&&lookup(db,src);const term=searchTerm.trim().toLocaleLowerCase('ru');
+ const rows=[];
+ for(const [type,key] of Object.entries(collections))for(const t of db[key]){
+  if(src&&(t.id===src||source?.item.links.includes(t.id)))continue;
+  if(![t.title,t.body,type==='task'?taskCode(t):''].join(' ').toLowerCase().includes(term))continue;
+  const f=db.folders.find(f=>f.id===t.folder);
+  rows.push(`<button class="result" data-act="${src?'linkto':'open'}" ${did(t.id)} data-source="${e(src)}">${icon(viewIcons[typeView[type]],17)}<span><b>${e(labelOf(t))}</b><small>${typeLabel[type]} · ${e(f.title)}</small></span>${icon('chevron',14)}</button>`);
+ }
+ root.innerHTML=rows.slice(0,70).join('')||'<p class="muted">Ничего не найдено.</p>';
+}
+function showTeam(){
+ modal('team','North Studio',`<p class="muted">Выберите локальный профиль для задач и сообщений.</p><div class="result-list">${people.map(p=>`<button class="result" data-act="profile" ${did(p.id)}>${avatar(p.id)}<span><b>${p.name}</b><small>Участник команды</small></span>${p.id===currentUser?icon('check',17):''}</button>`).join('')}</div>`);
+}
+function showTransfer(){
+ modal('transfer','Импорт и экспорт',`<p class="muted">Копия JSON включает все проекты, связи, сообщения и загруженные файлы. Её можно открыть в другом браузере с DreamTeam.</p><div class="transfer-row"><span>${icon('download',20)} Экспорт пространства</span>${btn('export','','Скачать JSON')}</div><div class="transfer-row"><span>${icon('upload',20)} Восстановление из копии</span>${btn('import','','Выбрать файл')}</div><input id="import-file" type="file" accept=".json,application/json" hidden>`);
+}
+let pendingImport=null;
+async function recordAction(type,data,id){
+ const f=folder.id, targetId=id||uid(), newFolderId=uid();
+ const ok=await alter(d=>{
+  if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'Командный проект',tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Спринт 01'});return;}
+  if(type==='folder'){d.folders.push({id:targetId,project:project.id,title:data.title,sprint:data.sprint});return;}
+  const old=id?lookup(d,id)?.item:null;if(id&&!old)throw Error('Объект уже удалён.');
+  if (type === 'event') data.remind = Number(data.remind);
+  if (old) {
+   const changes = Object.entries(data).filter(([key, value]) => value !== editBase.original[key]);
+   const conflicts = changes.filter(([key, value]) => old[key] !== editBase.expected[key] && old[key] !== value);
+   if (conflicts.length) {
+    const names = {title:'Название',body:'Описание',stage:'Колонка',tag:'Категория',owner:'Исполнитель',due:'Срок',color:'Цвет',day:'Дата',time:'Время',remind:'Напоминание'};
+    const details = conflicts.map(([key]) => {
+     editBase.expected[key] = old[key];
+     const current = key === 'stage' ? stages.find(s => s.id === old[key])?.name : key === 'owner' ? person(old[key]).name : old[key];
+     return (names[key] || key) + ' — ' + String(current || 'пусто').slice(0,180);
+    });
+    dlg.querySelector('#editor button[type="submit"]').textContent = 'Применить мои правки';
+    throw Error('В другой вкладке сохранены изменения. ' + details.join('. ') + '. Проверьте свой вариант перед повторным сохранением.');
+   }
+   const patch = Object.fromEntries(changes);
+   if (type === 'task' && patch.stage && patch.stage !== old.stage) moveTask(d,id,patch.stage);
+   Object.assign(old, patch);
+   return;
+  }
+  if(type==='task'){
+   d.tasks.push({id:targetId,folder:f,no:nextNumber(d),links:[],comments:[],checks:[],cover:'',...data});
+  }else if(type==='note'){
+   const n=d.notes.filter(x=>x.folder===f).length;
+   d.notes.push({id:targetId,folder:f,links:[],x:50+(n%3)*255,y:50+Math.floor(n/3)*175,...data});
+  }else if(type==='event'){d.events.push({id:targetId,folder:f,links:[],...data});}
+ });
+ if(!ok)return;closeDialog();
+ if(type==='project'||type==='folder')route('kanban',type==='project'?newFolderId:targetId);
+ else if(id)openObject(id);
+ else{if(type==='event')month=new Date(data.day+'T12:00:00');route(type==='task'&&view==='mine'?'mine':typeView[type],f);}
+ notify(id?'Изменения сохранены':'Создано');
+}
+async function uploadFiles(files){
+ const targetFolder=folder.id;
+ try{
+  if([...files].some(f=>f.size>1500000))throw Error('Лимит локального прототипа — 1,5 МБ на файл.');
+  if([...files].reduce((n,f)=>n+f.size,0)>3500000)throw Error('Для этой загрузки слишком много данных. Выберите меньше файлов.');
+  const added=await Promise.all([...files].map(async f=>{
+   const bytes=new Uint8Array(await f.arrayBuffer());let bin='';
+   for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
+   return {id:uid(),folder:targetFolder,title:f.name,mime:f.type||'application/octet-stream',size:f.size,base64:btoa(bin),links:[]};
+  }));
+  if(added.length&&await alter(d=>{d.files.push(...added);})){render();notify('Загружено файлов: '+added.length);}
+ }catch(err){notify(err.message);}
+}
+function downloadJson(){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='dreamteam-'+nearDay(0)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('[data-act]');if(!b)return;
+ const a=b.dataset.act,id=b.dataset.id;
+ switch(a){
+ case 'dismiss':dismiss();break;
+ case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
+ case 'nav':filterOwner='';filterTag='';route(b.dataset.view);break;
+ case 'project':{const f=db.folders.find(x=>x.project===id);route('kanban',f.id);break;}
+ case 'folder':if(id===folder.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else route('kanban',id);break;
+ case 'newproject':editor('project');break;
+ case 'newfolder':editor('folder');break;
+ case 'newtask':editor('task','',{stage:b.dataset.stage});break;
+ case 'newnote':editor('note');break;
+ case 'newevent':editor('event','',{day:b.dataset.day||isoDay(new Date(month.getFullYear(),month.getMonth(),Math.min(new Date().getDate(),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())))});break;
+ case 'prevmonth':case 'nextmonth':month=new Date(month.getFullYear(),month.getMonth()+(a==='prevmonth'?-1:1),1);render();break;
+ case 'today':month=new Date();render();break;
+ case 'layout':layout=b.dataset.layout;render();break;
+ case 'open':openObject(id);break;
+ case 'edit':editor(lookup(db,id).type,id);break;
+ case 'team':showTeam();break;
+ case 'profile':currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();render();break;
+ case 'search':searchModal();break;
+ case 'addlink':searchModal(id);break;
+ case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const item=lookup(d,src)?.item;if(!item||!lookup(d,id))throw Error('Объект недоступен');if(!item.links.includes(id))item.links.push(id);})){render();detail(src);notify('Связь добавлена');}break;}
+ case 'filter':modal('filter','Фильтр задач',`<form id="filters">${select('owner','Исполнитель',[['','Все участники'],...people.map(p=>[p.id,p.name])],filterOwner)}${select('tag','Категория',[['','Все категории'],...Object.keys(tags).map(t=>[t,t])],filterTag)}<div class="form-actions">${btn('clearfilters','','Сбросить')}<button class="btn primary">Применить</button></div></form>`);break;
+ case 'clearfilters':filterOwner='';filterTag='';closeDialog();render();break;
+ case 'check':if(await alter(d=>{const c=lookup(d,id)?.item.checks[Number(b.dataset.index)];if(c)c.done=b.checked;})){render();detail(id);}else b.checked=!b.checked;break;
+ case 'copylink':{const t=lookup(db,id);const url=new URL(location.href);const f=db.folders.find(x=>x.id===t.item.folder);url.hash='/'+f.project+'/'+f.id+'/'+typeView[t.type]+'/'+id;
+ try{await navigator.clipboard.writeText(url.href);notify('Ссылка скопирована');}catch{modal('url','Ссылка на объект',input('url','Адрес в этом пространстве',url.href));dlg.querySelector('input').select();}break;}
+ case 'remove':modal('confirm','Удалить объект?',`<p class="muted">Будет удалён объект «${e(labelOf(lookup(db,id).item))}» и ссылки на него в этом пространстве.</p><div class="form-actions">${btn('dismiss','','Отмена')}${btn('confirmremove','trash','Удалить','danger',did(id))}</div>`);break;
+ case 'confirmremove':if(await alter(d=>{const ref=lookup(d,id);if(!ref)return;d[collections[ref.type]]=d[collections[ref.type]].filter(x=>x.id!==id);for(const key of Object.values(collections))for(const x of d[key])x.links=x.links.filter(k=>k!==id);})){route(view,folder.id,'',true);notify('Объект удалён');}break;
+ case 'upload':$('#upload').click();break;
+ case 'transfer':showTransfer();break;
+ case 'export':downloadJson();break;
+ case 'import':$('#import-file').click();break;
+ case 'confirmimport':if(pendingImport&&await alter(d=>Object.assign(d,pendingImport),true)){pendingImport=null;filterOwner='';filterTag='';closeDialog();route('kanban',db.folders[0].id,'',true);notify('Пространство восстановлено');}break;
+ }
+});
+document.addEventListener('submit',async ev=>{
+ const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
+ const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
+ if(('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)||(f.id==='chat-form'&&!data.body)){notify('Введите текст');return;}
+ f.dataset.busy='1';
+ try{
+ if(f.id==='editor')await recordAction(f.dataset.type,data,f.dataset.id);
+ if(f.id==='filters'){filterOwner=data.owner;filterTag=data.tag;closeDialog();render();}
+ if(f.id==='chat-form'){const target=folder.id;const ok=await alter(d=>d.messages.push({id:uid(),folder:target,owner:currentUser,body:data.body,at:Date.now(),links:[]}));if(ok){render();const box=$('.chat-messages');box.scrollTop=box.scrollHeight;$('.composer textarea').focus();}}
+ if(f.dataset.extra){const id=f.dataset.id,mode=f.dataset.extra;const ok=await alter(d=>{const t=lookup(d,id)?.item;if(!t)throw Error('Задача недоступна');if(mode==='check')t.checks.push({text:data.text,done:false});else t.comments.push({owner:currentUser,text:data.text,at:Date.now()});});if(ok){render();detail(id);}}
+ }finally{delete f.dataset.busy;}
+});
+document.addEventListener('change',async ev=>{
+ const f=ev.target;
+ if(f.id==='upload'){await uploadFiles(f.files);f.value='';}
+ if(f.id==='import-file'&&f.files.length){
+  try{const file=f.files[0];if(file.size>8000000)throw Error('Слишком большой файл копии.');
+  const imported=JSON.parse(await file.text());if(!validModel(imported))throw Error('Формат копии DreamTeam не распознан.');
+  pendingImport=imported;modal('confirm','Восстановить пространство?',`<p>Текущие локальные данные будут заменены. В копии проектов: ${imported.projects.length}, задач: ${imported.tasks.length}, файлов: ${imported.files.length}.</p><div class="form-actions">${btn('dismiss','','Отмена')}${btn('confirmimport','','Восстановить','primary')}</div>`);
+  }catch(err){notify(err instanceof SyntaxError?'Файл не является корректной копией JSON.':err.message);}f.value='';
+ }
+});
+document.addEventListener('input',ev=>{if(ev.target.id==='query'){searchTerm=ev.target.value;updateSearch();}});
+document.addEventListener('keydown',ev=>{
+ if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='k'){ev.preventDefault();searchModal();}
+ if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing&&ev.target.closest('#chat-form textarea')){ev.preventDefault();ev.target.form.requestSubmit();}
+});
+dlg.addEventListener('cancel',ev=>{ev.preventDefault();dismiss();});
+dlg.addEventListener('click',ev=>{if(ev.target===dlg){const r=dlg.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)dismiss();}});
+function clearDrops(){document.querySelectorAll('.drop-target,.drop-before,.drop-after,.dragging').forEach(el=>el.classList.remove('drop-target','drop-before','drop-after','dragging'));}
+document.addEventListener('dragstart',ev=>{const c=ev.target.closest('[data-card]');if(!c)return;dragged=c.dataset.card;dragVersion=lookup(db,dragged)?.item.posRev||0;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged);c.classList.add('dragging');});
+document.addEventListener('dragover',ev=>{const lane=ev.target.closest('[data-lane]');if(!dragged||!lane)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';document.querySelectorAll('.drop-target,.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-target','drop-before','drop-after'));lane.classList.add('drop-target');const c=ev.target.closest('[data-card]');if(c&&c.dataset.card!==dragged)c.classList.add(ev.clientY<c.getBoundingClientRect().top+c.offsetHeight/2?'drop-before':'drop-after');});
+document.addEventListener('drop',async ev=>{
+ const lane=ev.target.closest('[data-lane]');
+ if(!dragged||!lane)return;
+ ev.preventDefault();
+ const id=dragged,expected=dragVersion,card=ev.target.closest('[data-card]');
+ const before=card?(ev.clientY<card.getBoundingClientRect().top+card.offsetHeight/2?card.dataset.card:card.nextElementSibling?.dataset.card):null;
+ dragged='';clearDrops();
+ if(card?.dataset.card===id)return;
+ await alter(d=>{
+  const current=lookup(d,id)?.item;
+  if(!current||(current.posRev||0)!==expected)throw Error('Положение карточки уже изменилось. Проверьте колонку и повторите перенос.');
+  moveTask(d,id,lane.dataset.lane,before);
+ });
+ render();
+});
+document.addEventListener('dragend',()=>{dragged='';clearDrops();});
+let stick=null;
+document.addEventListener('pointerdown',ev=>{const handle=ev.target.closest('.sticky-handle');if(!handle||ev.button!==0)return;const el=handle.parentElement;stick={el,dx:ev.clientX-el.offsetLeft,dy:ev.clientY-el.offsetTop};handle.setPointerCapture(ev.pointerId);ev.preventDefault();});
+document.addEventListener('pointermove',ev=>{if(!stick)return;const {el,dx,dy}=stick;el.style.left=Math.max(0,Math.min(el.parentElement.clientWidth-el.offsetWidth,ev.clientX-dx))+'px';el.style.top=Math.max(0,Math.min(el.parentElement.clientHeight-el.offsetHeight,ev.clientY-dy))+'px';});
+document.addEventListener('pointerup',async()=>{if(!stick)return;const el=stick.el;stick=null;const x=el.offsetLeft,y=el.offsetTop,id=el.dataset.sticky;await alter(d=>{const n=lookup(d,id)?.item;if(n)Object.assign(n,{x,y});});render();});
+document.addEventListener('pointercancel',()=>{if(stick){stick=null;render();}});
+window.addEventListener('hashchange',paintRoute);
+window.addEventListener('storage',ev=>{
+ if(ev.key!==STORAGE_KEY||!ev.newValue)return;
+ try{
+  const incoming=JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if(!validModel(incoming))return;
+  db=incoming;
+  const previousFolder=folder.id;
+  readRoute();
+  if(dragged||stick)return;
+  if(!dlg.open){
+   const input=$('#chat-form textarea');
+   const draft=input&&previousFolder===folder.id&&{text:input.value,start:input.selectionStart,end:input.selectionEnd,focused:document.activeElement===input};
+   render();
+   const next=$('#chat-form textarea');
+   if(draft&&next){next.value=draft.text;if(draft.focused){next.focus();next.setSelectionRange(draft.start,draft.end);}}
+  }else if(dialogKind==='detail'){render();objectId?detail(objectId):dismiss();}
+ }catch{}
+});
+function reminders(){const now=Date.now();for(const x of db.events){if(!x.remind)continue;const due=new Date(x.day+'T'+x.time).getTime(),key=x.id+'/'+due+'/'+x.remind;if(now>=due-x.remind*60000&&now<=due&&!reminded.has(key)){reminded.add(key);notify('Скоро: '+x.title+' · '+x.time);}}}
+paintRoute();reminders();setInterval(reminders,30000);
+if(damaged||volatile)notify(damaged?'Сохранённые данные не удалось прочитать. Доступен импорт копии.':'Браузер запретил сохранение. Данные останутся до закрытия вкладки.');
