@@ -1,0 +1,157 @@
+'use strict';
+const fieldTypes = {text:'Текст',number:'Число',date:'Дата',choice:'Список',flag:'Флажок',url:'Ссылка'};
+const builtinFields = {
+ task:{no:'Номер',owner:'Исполнитель',due:'Срок',tag:'Категория',body:'Описание',checks:'Чек-лист',comments:'Комментарии',links:'Связи',cover:'Обложка'},
+ note:{links:'Связи'},event:{time:'Время',remind:'Напоминание',body:'Описание',links:'Связи'},
+ message:{owner:'Автор',at:'Время отправки',links:'Связи'},file:{mime:'Тип файла',size:'Размер',links:'Связи'}
+};
+const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:'message',files:'file'};
+const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
+const moduleKeys = ['kanban','canvas','calendar','chat','files'];
+function activeModules(f){return f?.modules || ['kanban'];}
+function moduleSettings(){
+ const enabled=activeModules(folder);
+ modal('modules','Разделы папки',`<form id="modules-form">${moduleKeys.map(key=>`<label class="check"><input type="checkbox" name="module_${key}" ${enabled.includes(key)?'checked':''}>${moduleNames[key]}</label>`).join('')}<small class="muted">Скрытый раздел можно вернуть вместе со всеми записями.</small>${saveBar()}</form>`);
+}
+function definitions(f,type){return f?.fields?.[type] || [];}
+function enabledFields(f,type){return definitions(f,type).filter(d=>d.active);}
+function hasField(type,key){return enabledFields(folder,type).some(d=>d.id===key);}
+function validProperties(model){
+ for(const f of model.folders){
+  if(f.modules!==undefined&&(!Array.isArray(f.modules)||!f.modules.length||f.modules.some(k=>!moduleKeys.includes(k))||new Set(f.modules).size!==f.modules.length))return false;
+  if(f.fields===undefined)continue;
+  if(!f.fields||typeof f.fields!=='object'||Array.isArray(f.fields))return false;
+  for(const [type,defs] of Object.entries(f.fields)){
+   if(!Object.hasOwn(builtinFields,type)||!Array.isArray(defs)||new Set(defs.map(d=>d?.id)).size!==defs.length)return false;
+   for(const d of defs){
+    if(!d||typeof d.id!=='string'||typeof d.name!=='string'||!d.name.trim()||typeof d.active!=='boolean'||typeof d.visible!=='boolean')return false;
+    if(d.kind==='builtin'){if(!Object.hasOwn(builtinFields[type],d.id))return false;}
+    else if(!propertyKey(d.id)||!Object.hasOwn(fieldTypes,d.kind))return false;
+    if(d.kind==='choice'&&(!Array.isArray(d.options)||!d.options.length||d.options.some(v=>typeof v!=='string'||!v.trim())))return false;
+   }
+  }
+ }
+ for(const [type,key] of Object.entries(collections)){
+  for(const obj of model[key]){
+   for(const [id,value] of Object.entries(obj)){
+    if(!propertyKey(id))continue;
+    const def=definitions(model.folders.find(f=>f.id===obj.folder),type).find(d=>d.id===id);
+    if(!def||typeof value!=='string'||!validValue(def,value))return false;
+   }
+  }
+ }
+ return true;
+}
+function validValue(d,value){
+ if(value==='')return true;
+ switch(d.kind){
+ case 'number':return Number.isFinite(Number(value));
+ case 'date':return /^\d{4}-\d{2}-\d{2}$/.test(value)&&isoDay(new Date(value+'T12:00:00'))===value;
+ case 'choice':return d.options.includes(value);
+ case 'flag':return value==='1'||value==='0';
+ case 'url':try{return ['https:','http:'].includes(new URL(value).protocol);}catch{return false;}
+ default:return true;
+ }
+}
+function fieldValue(d,t){
+ const v=t[d.id];if(v===undefined||v===null||v==='')return '';
+ switch(d.id){
+ case 'owner':return person(v).name;
+ case 'no':return taskCode(t);
+ case 'at':return dayName(v)+' · '+clock(v);
+ case 'size':return Math.ceil(v/1024)+' КБ';
+ case 'due':return shortDate(v);
+ case 'remind':return v?'За '+v+' мин':'';
+ case 'checks':return v.length?v.filter(x=>x.done).length+'/'+v.length:'';
+ case 'links':case 'comments':return v.length?String(v.length):'';
+ case 'cover':return '';
+ }
+ if(d.kind==='flag')return v==='1'?'Да':'Нет';
+ return d.kind==='date'?shortDate(v):String(v);
+}
+function coverSource(id){
+ if(Object.hasOwn(assetPaths,id))return assetPaths[id];
+ const f=db.files.find(file=>file.id===id);
+ if(!f||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(f.mime))return '';
+ return Object.hasOwn(assetPaths,f.asset)?assetPaths[f.asset]:'data:'+f.mime+';base64,'+f.base64;
+}
+function fieldSummary(type,t,overview=true){
+ const parts=[];
+ for(const d of enabledFields(folder,type)){
+  if(overview&&!d.visible)continue;
+  if(d.id==='cover'){const src=coverSource(t.cover);if(src)parts.push(`<img class="card-cover" alt="" src="${src}">`);continue;}
+  const value=fieldValue(d,t);
+  if(!value)continue;
+  const display=d.kind==='url'&&!overview
+   ? `<a href="${e(value)}" target="_blank" rel="noopener noreferrer">${e(value)}</a>`
+   : `<span>${e(value)}</span>`;
+  parts.push(`<span class="property"><small>${e(d.name)}</small>${display}</span>`);
+ }
+ return parts.length?`<span class="properties">${parts.join('')}</span>`:'';
+}
+function customInputs(type,item){
+ return enabledFields(folder,type).filter(d=>d.kind!=='builtin').map(d=>{
+  const value=item[d.id]??'',label=e(d.name);
+  if(d.kind==='choice')return select(d.id,label,[['','Не задано'],...d.options.map(x=>[x,x])],value);
+  if(d.kind==='flag')return select(d.id,label,[['','Не задано'],['1','Да'],['0','Нет']],value);
+  if(d.kind==='number')return `<label>${label}<input name="${d.id}" type="number" step="any" value="${e(value)}"></label>`;
+  return input(d.id,label,value,d.kind);
+ }).join('');
+}
+function fieldsButton(){return btn('fields','list','Поля');}
+function manageFields(){
+ const type=viewType[view],defs=definitions(folder,type),used=defs.filter(d=>d.active);
+ const row=d=>`<div class="field-row"><b>${e(d.name)}<small>${d.kind==='builtin'?'Стандартное':fieldTypes[d.kind]}</small></b><label class="check"><input type="checkbox" data-act="field-visible" data-id="${d.id}" ${d.visible?'checked':''}>В обзоре</label>${tool('field-up','back','Выше',did(d.id))}${tool('field-down','arrow','Ниже',did(d.id))}${d.kind!=='builtin'?tool('field-edit','edit','Изменить поле',did(d.id)):''}${tool('field-off','close','Убрать поле',did(d.id))}</div>`;
+ const available=Object.entries(builtinFields[type]).filter(([id])=>!defs.some(d=>d.id===id&&d.active));
+ for(const d of defs.filter(d=>!d.active&&d.kind!=='builtin'))available.push([d.id,d.name]);
+ modal('fields','Поля · '+moduleNames[view],`<p class="muted">Настройки действуют для раздела в папке «${e(folder.title)}». Отметьте «В обзоре», чтобы видеть значение до открытия объекта.</p><div class="field-list">${used.map(row).join('')||'<p class="muted">Дополнительных полей пока нет.</p>'}</div>${available.length?`<form id="builtin-form" class="inline-form"><select name="key" aria-label="Доступное поле">${available.map(([key,name])=>option(key,name,'')).join('')}</select><button class="btn">Добавить</button></form>`:''}<div class="form-actions">${btn('new-field','plus','Своё поле','primary')}</div>`,true);
+}
+function fieldForm(id){
+ const d=definitions(folder,viewType[view]).find(v=>v.id===id);
+ modal('field-form',d?'Изменить поле':'Новое поле',`<form id="field-form" data-id="${e(id||'')}">${input('name','Название поля',d?.name,'text',true)}${d?'':select('kind','Тип',Object.entries(fieldTypes),'text')}<label id="choices-label" ${d?.kind==='choice'?'':'hidden'}>Варианты, по одному на строку<textarea name="choices">${e(d?.options?.join('\n')||'')}</textarea></label><div class="form-actions">${btn('fields','','Назад')}<button class="btn primary">Сохранить поле</button></div></form>`);
+}
+async function changeFields(fn){
+ const folderId=folder.id,type=viewType[view];
+ const ok=await alter(data=>{
+  const f=data.folders.find(x=>x.id===folderId);if(!f)throw Error('Папка удалена.');
+  f.fields??={};const defs=f.fields[type]??=[];fn(defs,type,data);
+ });
+ if(ok){render();manageFields();}
+}
+async function fieldAction(action,id){
+ if(action==='fields')return manageFields();
+ if(action==='new-field'||action==='field-edit')return fieldForm(id);
+ await changeFields(defs=>{
+  const i=defs.findIndex(d=>d.id===id);if(i<0)return;
+  const d=defs[i];
+  if(action==='field-visible')d.visible=!d.visible;
+  if(action==='field-off')d.active=false;
+  if(action==='field-up'||action==='field-down'){
+   const step=action==='field-up'?-1:1;let j=i+step;
+   while(defs[j]&&!defs[j].active)j+=step;
+   if(defs[j])[defs[i],defs[j]]=[defs[j],defs[i]];
+  }
+ });
+}
+async function saveFieldForm(form,values){
+ await changeFields((defs,type,model)=>{
+  if(form.id==='builtin-form'){
+   const existing=defs.find(d=>d.id===values.key);
+   if(existing){existing.active=true;return;}
+   if(Object.hasOwn(builtinFields[type],values.key))defs.push({id:values.key,name:builtinFields[type][values.key],kind:'builtin',active:true,visible:true});
+   return;
+  }
+  const current=defs.find(d=>d.id===form.dataset.id);
+  if(!values.name||defs.some(d=>d!==current&&d.name.toLocaleLowerCase()===values.name.toLocaleLowerCase()))throw Error('Введите уникальное название поля.');
+  const kind=current?.kind||values.kind;
+  const d=current||{id:'prop_'+uid(),kind,active:true,visible:true};
+  d.name=values.name;
+  if(kind==='choice'){
+   d.options=[...new Set(values.choices.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
+   if(!d.options.length)throw Error('Добавьте хотя бы один вариант.');
+   if(model[collections[type]].some(x=>x.folder===folder.id&&x[d.id]&&!d.options.includes(x[d.id])))throw Error('Сначала измените значения объектов, использующих исключённый вариант.');
+  }
+  if(!current)defs.push(d);
+ });
+}
+
