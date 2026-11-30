@@ -12,6 +12,16 @@ const stages=[
  {id:'review',name:'На проверке',icon:'review',tone:'violet'},
  {id:'done',name:'Готово',icon:'done',tone:'green'}
 ];
+function boardStages(folder){return folder?.stages ?? stages;}
+function addStage(db,folderId,name){
+ const folder=db.folders.find(f=>f.id===folderId);
+ if(!folder)throw Error('Канбан недоступен.');
+ name=name.trim();
+ if(!name||name.length>200)throw Error('Введите название столбца длиной до 200 символов.');
+ const column={id:'stage-'+uid(),name,icon:'circle',tone:'gray'};
+ folder.stages=[...boardStages(folder),column];
+ return column;
+}
 const tags={'Геймдизайн':'violet','Разработка':'blue','Арт':'peach','Звук':'yellow','Интерфейс':'mint','QA':'pink'};
 const moduleNames={kanban:'Канбан',canvas:'Доска',calendar:'Календарь',chat:'Чат',files:'Файлы',mine:'Мои задачи'};
 const viewIcons={kanban:'board',canvas:'canvas',calendar:'calendar',chat:'chat',files:'folder',mine:'mine'};
@@ -115,8 +125,9 @@ function validModel(db){
  }
  const ps=new Set(db.projects.map(x=>x.id)),fs=new Set(db.folders.map(x=>x.id));
  if(db.projects.some(x=>!str(x.description)||!db.folders.some(f=>f.project===x.id))||db.folders.some(f=>!ps.has(f.project)||!str(f.sprint)))return false;
+ if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||!['gray','amber','violet','green'].includes(s.tone)))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;
- if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!stages.some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;
+ if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!boardStages(db.folders.find(f=>f.id===t.folder)).some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;
  if(db.notes.some(n=>!str(n.body)||!num(n.x)||!num(n.y)||!['mint','violet','peach'].includes(n.color)))return false;
  if(db.events.some(e=>!day(e.day)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)||!str(e.body)||![0,5,10,30,60].includes(e.remind)))return false;
  if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)))return false;
@@ -125,7 +136,7 @@ function validModel(db){
 }
 function moveTask(db,id,stage,beforeId){
  const index=db.tasks.findIndex(t=>t.id===id);
- if(index<0||!stages.some(s=>s.id===stage)||beforeId===id)return;
+ if(index<0||!boardStages(db.folders.find(f=>f.id===db.tasks[index].folder)).some(s=>s.id===stage)||beforeId===id)return;
  const [card]=db.tasks.splice(index,1);
  card.stage=stage;
  card.posRev=(card.posRev||0)+1;

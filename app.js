@@ -20,6 +20,8 @@ let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set
 let propertyFilters = {};
 let editBase = null;
 let dragVersion = null;
+const viewScroll = new Map();
+let renderedView = '', sidebarScroll = 0;
 function notify(msg) {
  if (dlg.open) {
   let notice = dlg.querySelector('.dialog-notice');
@@ -69,7 +71,7 @@ function route(v=view,f=folder?.id,id='',replace=false){
  if(replace){history.replaceState(null,'',hash);paintRoute();}
  else if(location.hash===hash)paintRoute();else location.hash=hash;
 }
-function openObject(id){const entry=lookup(db,id);if(entry)route(typeView[entry.type],entry.item.folder,id);else notify('Объект недоступен');}
+function openObject(id){const entry=lookup(db,id);if(entry)route(entry.type==='task'&&view==='mine'&&entry.item.folder===folder?.id?'mine':typeView[entry.type],entry.item.folder,id);else notify('Объект недоступен');}
 function closeDialog(){if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
 function dismiss(){if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}closeDialog();if(objectId)route(view,folder.id,'',true);else lastFocus?.focus?.();}
 function modal(kind,title,content,wide=false){
@@ -100,6 +102,10 @@ function projectHeader(){
  <div class="content" id="content">${bodyView()}</div><footer><span><i class="status-light"></i>${localStatus()}</span><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
 function render(){
+ const previousContent=$('#content'), previousSidebar=$('.side-scroll');
+ if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft});
+ if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
+ renderedView=folder?folder.id+'/'+view+'/'+layout:'';
  if(!project){
   $('#app').className='start-screen';
   $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><h1>Первый проект</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}</section>`;
@@ -108,6 +114,9 @@ function render(){
  currentUser=person(currentUser).id;
  $('#app').className=(mobileNav?'nav-open ':'')+(collapsed?'collapsed':'');
  $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
+ const position=viewScroll.get(renderedView);
+ if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
+ $('.side-scroll').scrollTop=sidebarScroll;
  document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id);}
@@ -124,9 +133,9 @@ function card(t){
 function boards(){
  const ts=boardTasks();const filters=Boolean(filterOwner||filterTag||Object.keys(propertyFilters).length);
  const toggle=`<div class="switch">${['board','list'].map(l=>`<button title="${l==='board'?'Колонки':'Список'}" aria-label="${l==='board'?'Колонки':'Список'}" aria-pressed="${layout===l}" data-act="layout" data-layout="${l}" class="${layout===l?'on':''}">${icon(l,15)}</button>`).join('')}</div>`;
- const toolbar=`<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('sprint',17)}</span><h2>${e(view==='mine'?'Мои задачи':folder.sprint)}</h2><span class="quantity">${ts.length}</span></div><div class="actions">${toggle}${fieldsButton()}${enabledFields(folder,'task').some(d=>d.id==='owner'||d.id==='tag'||propertyKey(d.id))?btn('filter','filter',filters?'Фильтр •':'Фильтр',filters?'filtered':''):''}${btn('newtask','plus','Задача','primary')}</div></div>`;
+ const toolbar=`<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('sprint',17)}</span><h2>${e(view==='mine'?'Мои задачи':folder.sprint)}</h2><span class="quantity">${ts.length}</span></div><div class="actions">${toggle}${fieldsButton()}${enabledFields(folder,'task').some(d=>d.id==='owner'||d.id==='tag'||propertyKey(d.id))?btn('filter','filter',filters?'Фильтр •':'Фильтр',filters?'filtered':''):''}${btn('newstage','plus','Столбец')}${btn('newtask','plus','Задача','primary')}</div></div>`;
  if(layout==='list')return toolbar+(ts.length?`<div class="list-panel">${ts.map(t=>`<button class="list-row" data-act="open" ${did(t.id)}><b>${e(t.title)}</b>${fieldSummary("task",t)}</button>`).join('')}</div>`:empty('mine','Задач пока нет','Создайте задачу или измените фильтр.'));
- return toolbar+`<div class="kanban">${stages.map(s=>{const cards=ts.filter(t=>t.stage===s.id);return `<section class="lane" data-lane="${s.id}"><div class="lane-head"><span class="stage-icon ${s.tone}">${icon(s.icon,16)}</span><h3>${s.name}</h3><span class="lane-count">${cards.length}</span>${tool('newtask','plus','Добавить в «'+s.name+'»',`data-stage="${s.id}"`)}</div><div class="lane-items">${cards.map(card).join('')}</div><button class="lane-add" data-act="newtask" data-stage="${s.id}">${icon('plus',14)} Добавить задачу</button></section>`;}).join('')}</div>`;
+ return toolbar+`<div class="kanban">${boardStages(folder).map(s=>{const cards=ts.filter(t=>t.stage===s.id);return `<section class="lane" data-lane="${s.id}"><div class="lane-head"><span class="stage-icon ${s.tone}">${icon(s.icon,16)}</span><h3>${e(s.name)}</h3><span class="lane-count">${cards.length}</span>${tool('newtask','plus','Добавить в «'+s.name+'»',`data-stage="${s.id}"`)}</div><div class="lane-items">${cards.map(card).join('')}</div><button class="lane-add" data-act="newtask" data-stage="${s.id}">${icon('plus',14)} Добавить задачу</button></section>`;}).join('')}</div>`;
 }
 function heading(title,actions,ico,count){return `<div class="toolbar"><div class="section-title"><span class="section-icon">${icon(ico,17)}</span><h2>${e(title)}</h2>${count===undefined?'':`<span class="quantity">${count}</span>`}</div><div class="actions">${fieldsButton()}${actions}</div></div>`;}
 function calendarView(){
@@ -153,7 +162,7 @@ function bodyView(){
  return heading('Чат проекта','','chat',msgs.length)+`<div class="chat-panel"><div class="chat-messages">${msgs.length?msgs.map(m=>`<article class="message" id="msg-${m.id}"><div><div class="message-by">${fieldSummary('message',m)}${tool('open','dots','Открыть сообщение',did(m.id))}</div><p>${e(m.body)}</p></div></article>`).join(''):empty('chat','Обсуждение ещё не началось','Отправьте первое сообщение в этот чат.')}</div><form id="chat-form" class="composer"><textarea name="body" aria-label="Сообщение" placeholder="Сообщение команде…" required maxlength="5000" rows="2"></textarea><button class="btn primary" aria-label="Отправить">${icon('send',17)}</button></form></div>`;
  }
  const files=scoped('files');
- return heading('Файлы проекта',btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Хранение в этом браузере</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong>${fieldSummary("file",f)}</button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
+ return heading('Файлы проекта',btn('samples','file','Из образца')+btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Хранение в этом браузере</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong>${fieldSummary("file",f)}</button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
 }
 function linksHtml(ids){return ids.map(id=>{const r=lookup(db,id);return r?`<button class="related" data-act="open" ${did(id)}>${icon(viewIcons[typeView[r.type]],14)}<span>${e(labelOf(r.item))}</span>${icon('chevron',12)}</button>`:'';}).join('');}
 const input=(name,title,value='',type='text',required=false)=>`<label>${title}<input type="${type}" name="${name}" value="${e(value)}" ${required?'required':''} ${type==='text'?'maxlength="200"':''}></label>`;
@@ -166,7 +175,7 @@ function editor(type,id='',extras={}){
  editBase = id ? {original:{...t}, expected:{...t}} : null;
  let fields=input('title','Название',t.title,'text',true);
  if(type==='task'){
-  fields+=select('stage','Колонка',stages.map(s=>[s.id,s.name]),t.stage||extras.stage||'backlog');
+  fields+=select('stage','Колонка',boardStages(folder).map(s=>[s.id,s.name]),t.stage||extras.stage||boardStages(folder)[0].id);
   if(hasField(type,'owner'))fields+=select('owner','Исполнитель',[['','Не назначен'],...db.people.map(p=>[p.id,p.name])],t.owner||(view==='mine'&&!id?currentUser:''));
   if(hasField(type,'tag'))fields+=input('tag','Категория',t.tag);
   if(hasField(type,'due'))fields+=input('due','Срок',t.due,'date');
@@ -211,7 +220,7 @@ function detail(id){
  let content='';
  content+=fieldSummary(type,t,false);
  if((type==='note'||type==='message')&&t.body)content+=`<p class="description">${e(t.body)}</p>`;
- if(type==='task')content+=`<p class="assigned">${e(stages.find(s=>s.id===t.stage).name)}</p>`;
+ if(type==='task')content+=`<p class="assigned">${e(boardStages(folder).find(s=>s.id===t.stage).name)}</p>`;
  if(type==='event')content+=`<p class="assigned">${shortDate(t.day)}</p>`;
  if(type==='file')content+='<section id="file-preview"></section>';
  const back=[];for(const key of Object.values(collections))for(const x of db[key])if(x.links.includes(id))back.push(x.id);
@@ -220,7 +229,7 @@ function detail(id){
  content+=`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(t.links)||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
  if(type==='task'&&hasField(type,'comments'))content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${e(person(c.owner).name)}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
  modal('detail',t.title||'Сообщение',content,type==='file');
- if(type==='file')$('#file-preview').innerHTML=preview(t);
+ if(type==='file')$('#file-preview').innerHTML=preview(t)+(editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'');
 }
 function searchModal(source=''){
  searchTerm='';modal(source?'link':'search',source?'Связать с объектом':'Поиск по пространству',`<label class="search-input">${icon('search',18)}<input id="query" placeholder="Название, текст или DT-номер" autocomplete="off"></label><div id="results" data-source="${e(source)}"></div>`);
@@ -243,7 +252,7 @@ function showTeam(){
  modal('team',db.teamName,`<form id="workspace-settings">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${input('folderName','Папка',folder.title,'text',true)}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><div class="result-list">${db.people.map(p=>`<button class="result" data-act="profile" ${did(p.id)}>${avatar(p.id)}<span>${e(p.name)}</span>${p.id===currentUser?icon('check',17):''}</button>`).join('')}</div><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
 }
 function showTransfer(){
- modal('transfer','Импорт и экспорт',`<p class="muted">Копия JSON включает все проекты, связи, сообщения и загруженные файлы. Её можно открыть в другом браузере с DreamTeam.</p><div class="transfer-row"><span>${icon('download',20)} Экспорт пространства</span>${btn('export','','Скачать JSON')}</div><div class="transfer-row"><span>${icon('upload',20)} Восстановление из копии</span>${btn('import','','Выбрать файл')}</div><input id="import-file" type="file" accept=".json,application/json" hidden>`);
+ modal('transfer','Импорт и экспорт',`<p class="muted">Копия JSON включает все проекты, связи, сообщения и загруженные файлы. Её можно открыть в другом браузере с DreamTeam.</p><div class="transfer-row"><span>${icon('download',20)} Экспорт пространства</span>${btn('export','','Скачать JSON')}</div><div class="transfer-row"><span>${icon('upload',20)} Восстановление из копии</span>${btn('import','','Выбрать файл')}</div><p><a href="./examples/kanban-workspace.json" download>Скачать образец канбана в формате DreamTeam</a></p><input id="import-file" type="file" accept=".json,application/json" hidden>`);
 }
 let pendingImport=null;
 async function recordAction(type,data,id){
@@ -264,7 +273,7 @@ async function recordAction(type,data,id){
     const names = {...Object.fromEntries(enabledFields(folder,type).map(d=>[d.id,d.name])),title:'Название',body:'Описание',stage:'Колонка',tag:'Категория',owner:'Исполнитель',due:'Срок',color:'Цвет',day:'Дата',time:'Время',remind:'Напоминание'};
     const details = conflicts.map(([key]) => {
      editBase.expected[key] = old[key];
-     const current = key === 'stage' ? stages.find(s => s.id === old[key])?.name : key === 'owner' ? person(old[key]).name : old[key];
+     const current = key === 'stage' ? boardStages(d.folders.find(f=>f.id===old.folder)).find(s => s.id === old[key])?.name : key === 'owner' ? person(old[key]).name : old[key];
      return (names[key] || key) + ' — ' + String(current || 'пусто').slice(0,180);
     });
     dlg.querySelector('#editor button[type="submit"]').textContent = 'Применить мои правки';
@@ -319,6 +328,7 @@ document.addEventListener('click',async ev=>{
  case 'newproject':editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
+ case 'newstage':modal('newstage','Новый столбец',`<form id="stage-form" data-folder="${folder.id}">${input('name','Название столбца','','text',true)}${saveBar('Добавить')}</form>`);break;
  case 'newnote':editor('note');break;
  case 'newevent':editor('event','',{day:b.dataset.day||isoDay(new Date(month.getFullYear(),month.getMonth(),Math.min(new Date().getDate(),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())))});break;
  case 'prevmonth':case 'nextmonth':month=new Date(month.getFullYear(),month.getMonth()+(a==='prevmonth'?-1:1),1);render();break;
@@ -347,6 +357,9 @@ document.addEventListener('click',async ev=>{
  try{await navigator.clipboard.writeText(url.href);notify('Ссылка скопирована');}catch{modal('url','Ссылка на объект',input('url','Адрес в этом пространстве',url.href));dlg.querySelector('input').select();}break;}
  case 'remove':modal('confirm','Удалить объект?',`<p class="muted">Будет удалён объект «${e(labelOf(lookup(db,id).item))}» и ссылки на него в этом пространстве.</p><div class="form-actions">${btn('dismiss','','Отмена')}${btn('confirmremove','trash','Удалить','danger',did(id))}</div>`);break;
  case 'confirmremove':if(await alter(d=>{const ref=lookup(d,id);if(!ref)return;d[collections[ref.type]]=d[collections[ref.type]].filter(x=>x.id!==id);for(const key of Object.values(collections))for(const x of d[key])x.links=x.links.filter(k=>k!==id);})){route(view,folder.id,'',true);notify('Объект удалён');}break;
+ case 'samples':chooseFileSample();break;
+ case 'fill-sample':sampleEditor(fileSamples.find(sample=>sample.name===id));break;
+ case 'edit-content':sampleEditor(null,lookup(db,id).item);break;
  case 'upload':$('#upload').click();break;
  case 'transfer':showTransfer();break;
  case 'export':downloadJson();break;
@@ -360,6 +373,9 @@ document.addEventListener('submit',async ev=>{
  if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)||(f.id==='chat-form'&&!data.body)){notify('Введите текст');return;}
  f.dataset.busy='1';
  try{
+ if(f.id==='stage-form'){
+  if(await alter(d=>addStage(d,f.dataset.folder,data.name))){closeDialog();render();notify('Столбец добавлен');}
+ }
  if(f.id==='modules-form'){
   const selected=moduleKeys.filter(k=>data['module_'+k]);
   if(!selected.length){notify('Оставьте хотя бы один раздел.');return;}
@@ -373,6 +389,7 @@ document.addEventListener('submit',async ev=>{
   })){closeDialog();render();}
  }
  if(f.id==='add-person'&&data.name&&await alter(d=>d.people.push({id:uid(),name:data.name,initials:initials(data.name),tone:'blue'}))){render();showTeam();}
+ if(f.id==='sample-editor')await saveSample(f,ev.submitter?.value==='download');
  if(f.id==='editor')await recordAction(f.dataset.type,data,f.dataset.id);
  if(f.id==='filters'){filterOwner=data.owner||'';filterTag=data.tag||'';propertyFilters=Object.fromEntries(Object.entries(data).filter(([k,v])=>propertyKey(k)&&v));closeDialog();render();}
  if(f.id==='chat-form'){const target=folder.id;const ok=await alter(d=>d.messages.push({id:uid(),folder:target,owner:currentUser,body:data.body,at:Date.now(),links:[]}));if(ok){render();const box=$('.chat-messages');box.scrollTop=box.scrollHeight;$('.composer textarea').focus();}}

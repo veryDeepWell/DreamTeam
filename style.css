@@ -666,7 +666,8 @@ main {
 
 .kanban {
   display:grid;
-  grid-template-columns:repeat(4,minmax(0,1fr));
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(220px,1fr);
   gap:12px;
   align-items:start;
 }
@@ -690,6 +691,8 @@ main {
 }
 
 .lane-head h3 {
+  min-width:0;
+  overflow-wrap:anywhere;
   font-size:13px;
   letter-spacing:-.12px;
   font-weight:610;
@@ -1665,7 +1668,7 @@ audio,.pdf {
 
 @media(max-width:960px) and (min-width:821px) {
   .kanban {
-    grid-template-columns:repeat(4,minmax(177px,1fr));
+    grid-auto-columns:minmax(177px,1fr);
   }
   .content {
     overflow:auto;
@@ -1698,7 +1701,7 @@ audio,.pdf {
     z-index:2;
   }
   .kanban {
-    grid-template-columns:repeat(4,minmax(188px,1fr));
+    grid-auto-columns:minmax(188px,1fr);
   }
   .topbar {
     min-height:52px;
@@ -1800,7 +1803,7 @@ audio,.pdf {
     width:22px;
   }
   .kanban {
-    grid-template-columns:repeat(4,minmax(223px,76vw));
+    grid-auto-columns:minmax(223px,76vw);
     gap:9px;
   }
   .lane {
