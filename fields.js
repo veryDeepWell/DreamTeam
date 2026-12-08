@@ -7,7 +7,7 @@ const builtinFields = {
 };
 const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:'message',files:'file'};
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
-const moduleKeys = ['kanban','canvas','calendar','chat','files'];
+const moduleKeys = ['kanban','canvas','calendar','chat','files','graph'];
 function activeModules(f){return f?.modules || ['kanban'];}
 function moduleSettings(){
  const enabled=activeModules(folder);

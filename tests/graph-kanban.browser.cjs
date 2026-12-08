@@ -1,0 +1,101 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const http=require('node:http');
+const path=require('node:path');
+const vm=require('node:vm');
+const os=require('node:os');
+const {chromium}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core');
+const root=path.resolve(__dirname,'..'),ctx=vm.createContext({structuredClone,URL});
+for(const file of ['model.js','fields.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
+const fixture=ctx.seed();
+fixture.projects.push({id:'project',title:'DreamTeam · Прототип',description:'Рабочее пространство команды'});
+fixture.folders.push({id:'board',project:'project',title:'Разработка игры',sprint:'Текущие задачи',modules:['kanban','graph','canvas']});
+for(let i=0;i<3;i++)ctx.addStage(fixture,'board','Этап '+i);
+for(let i=0;i<70;i++)fixture.tasks.push({id:'card-'+i,folder:'board',no:i+1,title:'Проверить механику '+i,stage:i<65?'backlog':'active',owner:'self',tag:'',due:'',body:'',checks:[],comments:[],links:[]});
+fixture.notes.push({id:'sticky',folder:'board',title:'Заметка',body:'Проверка масштаба',x:60,y:70,color:'mint',links:[]});
+assert.ok(ctx.validModel(fixture));
+const server=http.createServer((req,res)=>{
+ const pathname=new URL(req.url,'http://localhost').pathname;
+ const file=path.resolve(root,'.'+decodeURIComponent(pathname==='/'?'/index.html':pathname));
+ if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}
+ fs.readFile(file,(error,data)=>{if(error){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'})[path.extname(file)]||'application/octet-stream');res.end(data);});
+});
+(async()=>{
+ let browser;
+ try{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  browser=await chromium.launch({channel:'msedge',headless:true});
+  const page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  const base='http://127.0.0.1:'+server.address().port;
+  await page.goto(base);
+  await page.evaluate(d=>localStorage.setItem('dreamteam.local.workbench.v1',JSON.stringify(d)),fixture);
+  await page.goto(base+'/#/project/board/kanban');await page.reload();
+  await page.waitForSelector('.lane');
+  const geometry=await page.evaluate(()=>({zoom:getComputedStyle(document.body).zoom,body:document.body.getBoundingClientRect().height,main:document.querySelector('main').getBoundingClientRect().bottom,heights:[...document.querySelectorAll('.lane')].map(e=>e.getBoundingClientRect().height)}));
+  assert.equal(Number(geometry.zoom),.85);assert.ok(Math.abs(geometry.main-850)<2);assert.ok(geometry.heights.every(v=>v===geometry.heights[0]));
+  const scroll=()=>page.locator('#content').evaluate(e=>({top:e.scrollTop,left:e.scrollLeft}));
+  // Keep the pointer stationary: the animation loop must continue to scroll.
+  const startDrag=async()=>page.evaluate(()=>{const c=document.querySelector('[data-card="card-40"]');window.testTransfer=new DataTransfer();c.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:window.testTransfer}));});
+  const edge=async(vertical,horizontal)=>page.evaluate(({vertical,horizontal})=>{const el=document.querySelector('#content'),r=el.getBoundingClientRect();const x=horizontal==='right'?r.right-4:horizontal==='left'?r.left+4:r.left+r.width/2;const y=vertical==='up'?r.top+4:vertical==='down'?r.bottom-4:r.top+r.height/2;document.elementFromPoint(x,y).dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,clientX:x,clientY:y,dataTransfer:window.testTransfer}));},{vertical,horizontal});
+  await page.locator('#content').evaluate(e=>e.scrollTop=1000);await startDrag();await edge('up','');await page.waitForTimeout(300);assert.ok((await scroll()).top<900,'upward autoscroll');
+  await edge('down','');const down=(await scroll()).top;await page.waitForTimeout(300);assert.ok((await scroll()).top>down+80,'downward autoscroll');
+  await edge('','right');await page.waitForTimeout(300);assert.ok((await scroll()).left>80,'horizontal autoscroll');
+  await edge('','left');await page.waitForTimeout(300);assert.ok((await scroll()).left<50,'leftward autoscroll');
+  await page.evaluate(()=>document.querySelector('[data-card="card-40"]').dispatchEvent(new DragEvent('dragend',{bubbles:true})));
+  const stopped=await scroll();await page.waitForTimeout(100);assert.deepEqual(await scroll(),stopped,'scroll stops after cancellation');
+  await page.locator('#content').evaluate(e=>{e.scrollTop=1200;e.scrollLeft=0;});
+  await startDrag();
+  await page.evaluate(()=>{const lane=document.querySelector('[data-lane="active"]'),r=lane.getBoundingClientRect(),content=document.querySelector('#content').getBoundingClientRect(),x=r.left+r.width/2,y=content.top+content.height/2;const hit=document.elementFromPoint(x,y);if(hit.closest('[data-lane]')!==lane||hit.closest('[data-card]'))throw Error('short column does not accept background drop');hit.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,clientX:x,clientY:y,dataTransfer:window.testTransfer}));});
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).tasks.find(t=>t.id==='card-40').stage==='active');
+  assert.equal(await page.locator('[data-lane="active"] .task').first().getAttribute('data-card'),'card-40','background drop goes to top');
+  // Card detail exposes a direct column selector, including custom columns.
+  await page.locator('#content').evaluate(e=>{e.scrollTop=0;e.scrollLeft=0;});
+  await page.locator('.card-open[data-id="card-40"]').click();
+  const custom=fixture.folders[0].stages.at(-1).id;
+  await page.locator('[data-card-stage]').selectOption(custom);
+  await page.waitForFunction(stage=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).tasks.find(t=>t.id==='card-40').stage===stage,custom);
+  await page.keyboard.press('Escape');
+  // Scale must also preserve coordinate accuracy on the existing whiteboard.
+  await page.goto(base+'/#/project/board/canvas');
+  const handle=page.locator('.sticky-handle'),hb=await handle.boundingBox();
+  await page.mouse.move(hb.x+10,hb.y+5);await page.mouse.down();await page.mouse.move(hb.x+95,hb.y+47.5,{steps:10});await page.mouse.up();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).notes[0].x>150);
+  const note=await page.evaluate(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).notes[0]);assert.ok(Math.abs(note.x-160)<3&&Math.abs(note.y-120)<3,'whiteboard coordinates respect scale');
+  await page.goto(base+'/#/project/board/graph');
+  await page.locator('.graph-empty [data-graph-act="example"]').click();
+  await page.waitForSelector('[data-graph-node]');assert.equal(await page.locator('[data-graph-node]').count(),13);
+  assert.equal(await page.locator('.graph-inspector h3').textContent(),'Монетизация');
+  assert.equal(await page.locator('.graph-edge.is-active').count(),6);
+  await page.locator('#graph-query').fill('косметик');assert.ok(await page.locator('.graph-list-item').count()>0);assert.ok(await page.locator('.graph-list-item').count()<13);
+  await page.locator('#graph-query').fill('ничего-не-найдено');assert.equal(await page.locator('.graph-list-item').count(),0);
+  await page.locator('#graph-query').fill('');await page.locator('#graph-tag').selectOption('монетизация');assert.equal(await page.locator('.graph-list-item').count(),5);
+  await page.locator('#graph-tag').selectOption('');
+  await page.locator('#graph-depth').selectOption('1');assert.equal(await page.locator('[data-graph-node]').count(),7);await page.locator('#graph-depth').selectOption('all');
+  await page.locator('[data-graph-act="new"]').click();
+  await page.locator('#graph-node-form [name="title"]').fill('Тестовая вершина <QA>');await page.locator('#graph-node-form [name="body"]').fill('Проверить поток данных');await page.locator('#graph-node-form [name="tags"]').fill('тест, экономика');await page.locator('#graph-node-form [name="links"]').selectOption('card-40');await page.locator('#graph-node-form button[type="submit"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('[data-graph-node]').length===14);
+  assert.equal(await page.locator('.graph-inspector h3').textContent(),'Тестовая вершина <QA>');
+  await page.locator('#graph-edge-form [name="kind"]').selectOption('data');await page.locator('#graph-edge-form button').click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).folders[0].graph.edges.length===19);
+  const current=await page.evaluate(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).folders[0].graph.nodes.at(-1));
+  const nodeLocator=page.locator(`[data-graph-node="${current.id}"] .node-dot`),box=await nodeLocator.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+45,box.y+box.height/2+35,{steps:8});await page.mouse.up();
+  await page.waitForFunction(({id,x})=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).folders[0].graph.nodes.find(n=>n.id===id).x!==x,{id:current.id,x:current.x});
+  const moved=await page.evaluate(id=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).folders[0].graph.nodes.find(n=>n.id===id),current.id);
+  assert.ok(moved.x>current.x+20&&moved.y>current.y+20,'node drag saves world coordinates');
+  const beforeZoom=await page.locator('#graph-svg').getAttribute('viewBox');await page.locator('[data-graph-act="zoom-in"]').click();assert.notEqual(await page.locator('#graph-svg').getAttribute('viewBox'),beforeZoom);
+  await page.reload();await page.waitForSelector('[data-graph-node]');assert.equal(await page.locator('[data-graph-node]').count(),14);
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')));assert.ok(ctx.validModel(saved));assert.equal(saved.folders[0].graph.edges.length,19);assert.deepEqual(saved.folders[0].graph.nodes.at(-1).links,['card-40']);
+  // Demo overview and narrow viewport have usable, contained layouts.
+  await page.locator('.graph-list-item').first().click();await page.locator('[data-graph-act="fit"]').click();
+  await page.setViewportSize({width:1600,height:1000});
+  const screenshot=path.join(os.tmpdir(),'dreamteam-graph-review.png');await page.screenshot({path:screenshot});console.log('SCREENSHOT '+screenshot);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.locator('#graph-svg').isVisible());assert.ok(await page.locator('.graph-inspector').isVisible());
+  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+2);assert.equal(overflow,false,'mobile page does not overflow horizontally');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: 85% scale, four-way drag autoscroll, full-height drops to top, direct stage selector, graph CRUD/search/tags/neighbors/links/drag/zoom/persistence, mobile layout.');
+ }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -23,8 +23,9 @@ function addStage(db,folderId,name){
  return column;
 }
 const tags={'Геймдизайн':'violet','Разработка':'blue','Арт':'peach','Звук':'yellow','Интерфейс':'mint','QA':'pink'};
-const moduleNames={kanban:'Канбан',canvas:'Доска',calendar:'Календарь',chat:'Чат',files:'Файлы',mine:'Мои задачи'};
-const viewIcons={kanban:'board',canvas:'canvas',calendar:'calendar',chat:'chat',files:'folder',mine:'mine'};
+const moduleNames={kanban:'Канбан',canvas:'Доска',calendar:'Календарь',chat:'Чат',files:'Файлы',mine:'Мои задачи',graph:'Граф ТЗ'};
+const viewIcons={kanban:'board',canvas:'canvas',calendar:'calendar',chat:'chat',files:'folder',mine:'mine',graph:'graph'};
+const graphRelations={idea:'Идея',data:'Поток данных',dependency:'Зависимость',reference:'Ссылка'};
 const collections={task:'tasks',note:'notes',event:'events',message:'messages',file:'files'};
 const typeView={task:'kanban',note:'canvas',event:'calendar',message:'chat',file:'files'};
 const typeLabel={task:'Задача',note:'Заметка на доске',event:'Событие',message:'Сообщение',file:'Файл'};
@@ -132,6 +133,7 @@ function validModel(db){
  if(db.events.some(e=>!day(e.day)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)||!str(e.body)||![0,5,10,30,60].includes(e.remind)))return false;
  if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)))return false;
  if(!validProperties(db))return false;
+ if(!validGraphs(db))return false;
  return db.files.every(f=>str(f.mime)&&(Object.hasOwn(assetPaths,f.asset)||(Number.isSafeInteger(f.size)&&f.size>=0&&str(f.base64)&&f.base64.length===4*Math.ceil(f.size/3)&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.base64))));
 }
 function moveTask(db,id,stage,beforeId){
@@ -142,4 +144,44 @@ function moveTask(db,id,stage,beforeId){
  card.posRev=(card.posRev||0)+1;
  const dest=db.tasks.findIndex(t=>t.id===beforeId&&t.stage===stage&&t.folder===card.folder);
  if(dest<0)db.tasks.push(card);else db.tasks.splice(dest,0,card);
+}
+function folderGraph(f){return f?.graph||{nodes:[],edges:[]};}
+function validGraphs(db){
+ const ids=new Set([...db.projects,...db.folders,...Object.values(collections).flatMap(k=>db[k])].map(x=>x.id));
+ for(const f of db.folders){
+  if(f.graph===undefined)continue;
+  const g=f.graph, str=v=>typeof v==='string', id=v=>str(v)&&/^[-a-zA-Z0-9_]{1,100}$/.test(v);
+  if(!g||!Array.isArray(g.nodes)||!Array.isArray(g.edges)||g.nodes.length>2000||g.edges.length>10000)return false;
+  const nodes=new Set(g.nodes.map(n=>n?.id)), pairs=new Set();
+  for(const n of g.nodes){
+   if(!n||!id(n.id)||ids.has(n.id)||!str(n.title)||!n.title.trim()||n.title.length>200||!str(n.body)||n.body.length>10000||!Number.isFinite(n.x)||!Number.isFinite(n.y)||Math.abs(n.x)>100000||Math.abs(n.y)>100000||!Array.isArray(n.tags)||n.tags.length>30||n.tags.some(t=>!str(t)||!t.trim()||t.length>80)||new Set(n.tags).size!==n.tags.length||!Array.isArray(n.links)||n.links.some(v=>!id(v)||!lookup(db,v)))return false;
+   ids.add(n.id);
+  }
+  for(const edge of g.edges){
+   if(!edge||!id(edge.id)||ids.has(edge.id)||!nodes.has(edge.from)||!nodes.has(edge.to)||edge.from===edge.to||!Object.hasOwn(graphRelations,edge.kind))return false;
+   const pair=JSON.stringify([edge.from,edge.to,edge.kind]);if(pairs.has(pair))return false;
+   pairs.add(pair);ids.add(edge.id);
+  }
+ }
+ return true;
+}
+function graphExample(){
+ const rows=[
+  ['Монетизация','Где игрок встречается с покупками и что получает взамен?',['экономика','монетизация'],760,430],
+  ['Магазин','Точка входа в каталог предложений.',['интерфейс','монетизация'],410,230],
+  ['Косметика','Внешний вид без изменения характеристик.',['контент','монетизация'],1070,220],
+  ['Реклама за награду','Добровольный просмотр с заранее известной наградой.',['реклама','монетизация'],440,620],
+  ['Валюта','Источники, траты и баланс мягкой валюты.',['экономика'],1080,610],
+  ['Наборы','Пакеты косметики и стартовые предложения.',['контент','монетизация'],730,100],
+  ['Прогрессия','Открытие новых уровней и возможностей.',['геймплей'],1370,430],
+  ['Аналитика','Показы, конверсия, покупки и выдача наград.',['данные'],740,790],
+  ['Главное меню','Вход в игру, магазин и настройки.',['интерфейс'],170,120],
+  ['Платёжный SDK','Запрос покупки, проверка и подтверждение.',['интеграции'],160,380],
+  ['Выдача награды','Награда выдаётся один раз после подтверждения.',['экономика'],180,790],
+  ['Инвентарь','Хранение приобретённой косметики.',['данные'],1350,120],
+  ['Уровни','Основной игровой цикл и условия завершения.',['геймплей'],1390,780]
+ ];
+ const nodes=rows.map(([title,body,tags,x,y])=>({id:uid(),title,body,tags,x,y,links:[]}));
+ const pairs=[[0,1,'idea'],[0,2,'idea'],[0,3,'idea'],[0,4,'data'],[0,5,'idea'],[1,5,'reference'],[1,9,'dependency'],[2,11,'data'],[3,10,'dependency'],[10,4,'data'],[4,6,'dependency'],[6,12,'reference'],[8,1,'reference'],[9,7,'data'],[3,7,'data'],[5,2,'reference'],[0,7,'data'],[4,7,'data']];
+ return {nodes,edges:pairs.map(([from,to,kind])=>({id:uid(),from:nodes[from].id,to:nodes[to].id,kind}))};
 }

@@ -153,6 +153,7 @@ function calendarView(){
 function bodyView(){
  if(view==='kanban'||view==='mine')return boards();
  if(view==='calendar')return calendarView();
+ if(view==='graph')return graphView();
  if(view==='canvas'){
  const notes=scoped('notes');
  return heading('Доска',btn('newnote','plus','Заметка','primary'),'canvas',notes.length)+`<div class="canvas-scroll"><div class="canvas" style="min-width:${Math.max(750,...notes.map(n=>n.x+290))}px;min-height:${Math.max(450,...notes.map(n=>n.y+230))}px">${notes.map(n=>`<article class="sticky ${n.color}" data-sticky="${n.id}" style="left:${n.x}px;top:${n.y}px"><div class="sticky-handle" title="Перетащить заметку">⠿</div><button data-act="open" ${did(n.id)}><h3>${e(n.title)}</h3><p>${e(n.body)}</p>${fieldSummary("note",n)}</button>${hasField("note","links")&&definitions(folder,"note").find(d=>d.id==="links").visible?linksHtml(n.links):""}</article>`).join('')}</div></div>`;
@@ -220,7 +221,7 @@ function detail(id){
  let content='';
  content+=fieldSummary(type,t,false);
  if((type==='note'||type==='message')&&t.body)content+=`<p class="description">${e(t.body)}</p>`;
- if(type==='task')content+=`<p class="assigned">${e(boardStages(folder).find(s=>s.id===t.stage).name)}</p>`;
+ if(type==='task')content+=`<label class="card-stage">Столбец<select data-card-stage="${e(id)}" data-revision="${t.posRev||0}">${boardStages(folder).map(s=>option(s.id,s.name,t.stage)).join('')}</select></label>`;
  if(type==='event')content+=`<p class="assigned">${shortDate(t.day)}</p>`;
  if(type==='file')content+='<section id="file-preview"></section>';
  const back=[];for(const key of Object.values(collections))for(const x of db[key])if(x.links.includes(id))back.push(x.id);
@@ -356,7 +357,7 @@ document.addEventListener('click',async ev=>{
  case 'copylink':{const t=lookup(db,id);const url=new URL(location.href);const f=db.folders.find(x=>x.id===t.item.folder);url.hash='/'+f.project+'/'+f.id+'/'+typeView[t.type]+'/'+id;
  try{await navigator.clipboard.writeText(url.href);notify('Ссылка скопирована');}catch{modal('url','Ссылка на объект',input('url','Адрес в этом пространстве',url.href));dlg.querySelector('input').select();}break;}
  case 'remove':modal('confirm','Удалить объект?',`<p class="muted">Будет удалён объект «${e(labelOf(lookup(db,id).item))}» и ссылки на него в этом пространстве.</p><div class="form-actions">${btn('dismiss','','Отмена')}${btn('confirmremove','trash','Удалить','danger',did(id))}</div>`);break;
- case 'confirmremove':if(await alter(d=>{const ref=lookup(d,id);if(!ref)return;d[collections[ref.type]]=d[collections[ref.type]].filter(x=>x.id!==id);for(const key of Object.values(collections))for(const x of d[key])x.links=x.links.filter(k=>k!==id);})){route(view,folder.id,'',true);notify('Объект удалён');}break;
+ case 'confirmremove':if(await alter(d=>{const ref=lookup(d,id);if(!ref)return;d[collections[ref.type]]=d[collections[ref.type]].filter(x=>x.id!==id);for(const key of Object.values(collections))for(const x of d[key])x.links=x.links.filter(k=>k!==id);for(const f of d.folders)for(const n of folderGraph(f).nodes)n.links=n.links.filter(k=>k!==id);})){route(view,folder.id,'',true);notify('Объект удалён');}break;
  case 'samples':chooseFileSample();break;
  case 'fill-sample':sampleEditor(fileSamples.find(sample=>sample.name===id));break;
  case 'edit-content':sampleEditor(null,lookup(db,id).item);break;
@@ -398,6 +399,17 @@ document.addEventListener('submit',async ev=>{
 });
 document.addEventListener('change',async ev=>{
  const f=ev.target;
+ if(f.matches('[data-card-stage]')){
+  const id=f.dataset.cardStage, stage=f.value, expected=Number(f.dataset.revision);
+  f.disabled=true;
+  const ok=await alter(d=>{
+   const task=lookup(d,id)?.item;
+   if(!task||(task.posRev||0)!==expected)throw Error('Карточку уже переместили в другой вкладке. Выберите столбец ещё раз.');
+   const first=d.tasks.find(t=>t.folder===task.folder&&t.stage===stage&&t.id!==id);
+   moveTask(d,id,stage,first?.id);
+  });
+  if(ok){render();detail(id);}else{const task=lookup(db,id)?.item;f.disabled=false;if(task){f.value=task.stage;f.dataset.revision=task.posRev||0;}}
+ }
  if(f.name==='kind'&&f.form?.id==='field-form')$('#choices-label').hidden=f.value!=='choice';
  if(f.id==='upload'){await uploadFiles(f.files);f.value='';}
  if(f.id==='import-file'&&f.files.length){
@@ -414,16 +426,45 @@ document.addEventListener('keydown',ev=>{
 });
 dlg.addEventListener('cancel',ev=>{ev.preventDefault();dismiss();});
 dlg.addEventListener('click',ev=>{if(ev.target===dlg){const r=dlg.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)dismiss();}});
-function clearDrops(){document.querySelectorAll('.drop-target,.drop-before,.drop-after,.dragging').forEach(el=>el.classList.remove('drop-target','drop-before','drop-after','dragging'));}
+let dragPoint=null, dragFrame=0, dragTime=0;
+function stopDragScroll(){cancelAnimationFrame(dragFrame);dragFrame=0;dragTime=0;dragPoint=null;}
+function clearDrops(){document.querySelectorAll('.drop-target,.drop-top,.drop-before,.drop-after,.dragging').forEach(el=>el.classList.remove('drop-target','drop-top','drop-before','drop-after','dragging'));}
+function markDrop(target,y){
+ document.querySelectorAll('.drop-target,.drop-top,.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-target','drop-top','drop-before','drop-after'));
+ const lane=target?.closest('[data-lane]');if(!lane)return;
+ lane.classList.add('drop-target');
+ const card=target.closest('[data-card]');
+ if(!card)lane.classList.add('drop-top');
+ else if(card.dataset.card!==dragged){const r=card.getBoundingClientRect();card.classList.add(y<r.top+r.height/2?'drop-before':'drop-after');}
+}
+function scrollDrag(time){
+ if(!dragged||!dragPoint){stopDragScroll();return;}
+ const content=$('#content'),r=content?.getBoundingClientRect();
+ const dt=dragTime?Math.min(time-dragTime,40):16;dragTime=time;
+ if(r&&dragPoint.x>=r.left&&dragPoint.x<=r.right&&dragPoint.y>=r.top&&dragPoint.y<=r.bottom){
+  const speed=(p,lo,hi)=>p<lo+65?-Math.min(1,(lo+65-p)/65):p>hi-65?Math.min(1,(p-hi+65)/65):0;
+  const scale=r.width/content.offsetWidth;
+  content.scrollBy(speed(dragPoint.x,r.left,r.right)*dt*.95/scale,speed(dragPoint.y,r.top,r.bottom)*dt*.95/scale);
+  markDrop(document.elementFromPoint(dragPoint.x,dragPoint.y),dragPoint.y);
+ }
+ dragFrame=requestAnimationFrame(scrollDrag);
+}
 document.addEventListener('dragstart',ev=>{const c=ev.target.closest('[data-card]');if(!c)return;dragged=c.dataset.card;dragVersion=lookup(db,dragged)?.item.posRev||0;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged);c.classList.add('dragging');});
-document.addEventListener('dragover',ev=>{const lane=ev.target.closest('[data-lane]');if(!dragged||!lane)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';document.querySelectorAll('.drop-target,.drop-before,.drop-after').forEach(el=>el.classList.remove('drop-target','drop-before','drop-after'));lane.classList.add('drop-target');const c=ev.target.closest('[data-card]');if(c&&c.dataset.card!==dragged)c.classList.add(ev.clientY<c.getBoundingClientRect().top+c.offsetHeight/2?'drop-before':'drop-after');});
+document.addEventListener('dragover',ev=>{
+ if(!dragged)return;
+ dragPoint={x:ev.clientX,y:ev.clientY};if(!dragFrame)dragFrame=requestAnimationFrame(scrollDrag);
+ if(!ev.target.closest('[data-lane]')){markDrop(null,0);return;}
+ ev.preventDefault();ev.dataTransfer.dropEffect='move';markDrop(ev.target,ev.clientY);
+});
+document.addEventListener('dragleave',ev=>{if(!ev.relatedTarget){stopDragScroll();markDrop(null,0);}});
 document.addEventListener('drop',async ev=>{
  const lane=ev.target.closest('[data-lane]');
  if(!dragged||!lane)return;
  ev.preventDefault();
  const id=dragged,expected=dragVersion,card=ev.target.closest('[data-card]');
- const before=card?(ev.clientY<card.getBoundingClientRect().top+card.offsetHeight/2?card.dataset.card:card.nextElementSibling?.dataset.card):null;
- dragged='';clearDrops();
+ const rect=card?.getBoundingClientRect();
+ const before=card?(ev.clientY<rect.top+rect.height/2?card.dataset.card:card.nextElementSibling?.dataset.card):db.tasks.find(t=>t.folder===folder.id&&t.stage===lane.dataset.lane&&t.id!==id)?.id;
+ dragged='';stopDragScroll();clearDrops();
  if(card?.dataset.card===id)return;
  await alter(d=>{
   const current=lookup(d,id)?.item;
@@ -432,10 +473,11 @@ document.addEventListener('drop',async ev=>{
  });
  render();
 });
-document.addEventListener('dragend',()=>{dragged='';clearDrops();});
+document.addEventListener('dragend',()=>{dragged='';stopDragScroll();clearDrops();});
 let stick=null;
-document.addEventListener('pointerdown',ev=>{const handle=ev.target.closest('.sticky-handle');if(!handle||ev.button!==0)return;const el=handle.parentElement;stick={el,dx:ev.clientX-el.offsetLeft,dy:ev.clientY-el.offsetTop};handle.setPointerCapture(ev.pointerId);ev.preventDefault();});
-document.addEventListener('pointermove',ev=>{if(!stick)return;const {el,dx,dy}=stick;el.style.left=Math.max(0,Math.min(el.parentElement.clientWidth-el.offsetWidth,ev.clientX-dx))+'px';el.style.top=Math.max(0,Math.min(el.parentElement.clientHeight-el.offsetHeight,ev.clientY-dy))+'px';});
+function stickyPoint(el,ev){const p=el.parentElement,r=p.getBoundingClientRect(),scale=r.width/p.offsetWidth;return {x:(ev.clientX-r.left)/scale,y:(ev.clientY-r.top)/scale};}
+document.addEventListener('pointerdown',ev=>{const handle=ev.target.closest('.sticky-handle');if(!handle||ev.button!==0)return;const el=handle.parentElement,p=stickyPoint(el,ev);stick={el,dx:p.x-el.offsetLeft,dy:p.y-el.offsetTop};handle.setPointerCapture(ev.pointerId);ev.preventDefault();});
+document.addEventListener('pointermove',ev=>{if(!stick)return;const {el,dx,dy}=stick,p=stickyPoint(el,ev);el.style.left=Math.max(0,Math.min(el.parentElement.clientWidth-el.offsetWidth,p.x-dx))+'px';el.style.top=Math.max(0,Math.min(el.parentElement.clientHeight-el.offsetHeight,p.y-dy))+'px';});
 document.addEventListener('pointerup',async()=>{if(!stick)return;const el=stick.el;stick=null;const x=el.offsetLeft,y=el.offsetTop,id=el.dataset.sticky;await alter(d=>{const n=lookup(d,id)?.item;if(n)Object.assign(n,{x,y});});render();});
 document.addEventListener('pointercancel',()=>{if(stick){stick=null;render();}});
 window.addEventListener('hashchange',paintRoute);
@@ -447,7 +489,7 @@ window.addEventListener('storage',ev=>{
   db=incoming;
   const previousFolder=folder?.id;
   readRoute();
-  if(dragged||stick)return;
+  if(dragged||stick||graphGesture)return;
   if(!dlg.open){
    const input=$('#chat-form textarea');
    const draft=input&&previousFolder===folder?.id&&{text:input.value,start:input.selectionStart,end:input.selectionEnd,focused:document.activeElement===input};
@@ -458,5 +500,5 @@ window.addEventListener('storage',ev=>{
  }catch{}
 });
 function reminders(){const now=Date.now();for(const x of db.events){if(!x.remind)continue;const due=new Date(x.day+'T'+x.time).getTime(),key=x.id+'/'+due+'/'+x.remind;if(now>=due-x.remind*60000&&now<=due&&!reminded.has(key)){reminded.add(key);notify('Скоро: '+x.title+' · '+x.time);}}}
-paintRoute();reminders();setInterval(reminders,30000);
+initGraph();paintRoute();reminders();setInterval(reminders,30000);
 if(damaged||volatile)notify(damaged?'Сохранённые данные не удалось прочитать. Доступен импорт копии.':'Браузер запретил сохранение. Данные останутся до закрытия вкладки.');
