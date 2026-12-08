@@ -71,7 +71,7 @@ function initCanvas(){
  document.addEventListener('pointerup',async()=>{
   if(canvasPan)saveCanvasViewport(canvasPan.fid);canvasPan=null;if(!stick)return;const s=stick;stick=null;stopCanvasFrame();
   clearTimeout(canvasSaveTimers.get(s.fid));canvasSaveTimers.delete(s.fid);
-  await alter(d=>{const n=d.notes.find(n=>n.id===s.id&&n.folder===s.fid);if(n)Object.assign(n,{x:Math.round(s.x),y:Math.round(s.y)});const f=d.folders.find(f=>f.id===s.fid);if(f)f.canvasViewport={...canvasState(s.fid)};});render();
+  await alter(d=>{const n=d.notes.find(n=>n.id===s.id&&n.folder===s.fid);if(n)Object.assign(requireActive(n),{x:Math.round(s.x),y:Math.round(s.y)});const f=d.folders.find(f=>f.id===s.fid);if(f)f.canvasViewport={...canvasState(s.fid)};});render();
  });
  document.addEventListener('pointercancel',()=>{canvasPan=null;if(stick){stick=null;stopCanvasFrame();render();}});
 }

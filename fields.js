@@ -3,11 +3,11 @@ const fieldTypes = {text:'Текст',number:'Число',date:'Дата',choice
 const builtinFields = {
  task:{no:'Номер',owner:'Исполнитель',due:'Срок',tag:'Категория',body:'Описание',checks:'Чек-лист',comments:'Комментарии',links:'Связи',cover:'Обложка'},
  note:{links:'Связи'},event:{time:'Время',remind:'Напоминание',body:'Описание',links:'Связи'},
- message:{owner:'Автор',at:'Время отправки',links:'Связи'},file:{mime:'Тип файла',size:'Размер',links:'Связи'}
+ message:{owner:'Автор',at:'Время отправки',links:'Связи'},file:{mime:'Тип файла',size:'Размер',links:'Связи'},document:{owner:'Автор',updatedAt:'Обновлён',links:'Связи'}
 };
-const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:'message',files:'file'};
+const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:'message',files:'file',documents:'document'};
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
-const moduleKeys = ['kanban','canvas','calendar','chat','files','graph'];
+const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents'];
 function activeModules(f){return f?.modules || ['kanban'];}
 function moduleSettings(){
  const enabled=activeModules(folder);
@@ -59,6 +59,7 @@ function fieldValue(d,t){
  case 'owner':return person(v).name;
  case 'no':return taskCode(t);
  case 'at':return dayName(v)+' · '+clock(v);
+ case 'updatedAt':return dayName(v)+' · '+clock(v);
  case 'size':return Math.ceil(v/1024)+' КБ';
  case 'due':return shortDate(v);
  case 'remind':return v?'За '+v+' мин':'';
@@ -72,7 +73,7 @@ function fieldValue(d,t){
 function coverSource(id){
  if(Object.hasOwn(assetPaths,id))return assetPaths[id];
  const f=db.files.find(file=>file.id===id);
- if(!f||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(f.mime))return '';
+ if(!f||f.deletedAt||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(f.mime))return '';
  return Object.hasOwn(assetPaths,f.asset)?assetPaths[f.asset]:'data:'+f.mime+';base64,'+f.base64;
 }
 function fieldSummary(type,t,overview=true){

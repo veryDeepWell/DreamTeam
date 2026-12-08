@@ -9,9 +9,9 @@ function graphState(){
 function graphButton(action,label,cls='',extra=''){return `<button type="button" class="btn ${cls}" data-graph-act="${action}" ${extra}>${e(label)}</button>`;}
 function graphMatches(n){const s=graphState(),q=s.query.trim().toLocaleLowerCase('ru');return (!s.tag||n.tags.includes(s.tag))&&(!q||[n.title,n.body,...n.tags].join(' ').toLocaleLowerCase('ru').includes(q));}
 function graphView(){
- const g=folderGraph(folder),s=graphState(),tags=[...new Set(g.nodes.flatMap(n=>n.tags))].sort((a,b)=>a.localeCompare(b,'ru'));
+ const g=activeGraph(folder),s=graphState(),tags=[...new Set(g.nodes.flatMap(n=>n.tags))].sort((a,b)=>a.localeCompare(b,'ru'));
  if(s.tag&&!tags.includes(s.tag))s.tag='';
- return `<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('graph',18)}</span><h2>Граф ТЗ</h2><span class="quantity">${g.nodes.length}</span><span class="graph-beta">ПРОТОТИП</span></div><div class="actions">${!g.nodes.length?graphButton('example','Пример: монетизация'):''}${graphButton('new','+ Вершина','primary')}</div></div>
+ return `<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('graph',18)}</span><h2>Граф ТЗ</h2><span class="quantity">${g.nodes.length}</span><span class="graph-beta">ПРОТОТИП</span></div><div class="actions">${!folderGraph(folder).nodes.length?graphButton('example','Пример: монетизация'):''}${graphButton('new','+ Вершина','primary')}</div></div>
  <div class="graph-toolbar"><label class="graph-search">${icon('search',16)}<input id="graph-query" aria-label="Поиск по графу" placeholder="Найти идею, требование или тег…" value="${e(s.query)}"></label><select id="graph-tag" aria-label="Тег графа">${option('','Все теги',s.tag)}${tags.map(t=>option(t,t,s.tag)).join('')}</select><label class="graph-depth">Окружение<select id="graph-depth" aria-label="Глубина связей">${[['all','Весь граф'],['1','1 шаг'],['2','2 шага']].map(([v,t])=>option(v,t,s.depth)).join('')}</select></label></div>
  <div class="graph-workspace">${graphWorkspace()}</div>`;
 }
@@ -24,7 +24,7 @@ function graphNeighborhood(g,id,depth){
  return result;
 }
 function graphDrawing(){
- const g=folderGraph(folder),s=graphState(),selected=g.nodes.find(n=>n.id===s.selected);
+ const g=activeGraph(folder),s=graphState(),selected=g.nodes.find(n=>n.id===s.selected);
  const shown=selected&&s.depth!=='all'?graphNeighborhood(g,selected.id,Number(s.depth)):new Set(g.nodes.map(n=>n.id));
  const near=selected?graphNeighborhood(g,selected.id,1):null;
  const nodes=new Map(g.nodes.map(n=>[n.id,graphGesture?.id===n.id?{...n,x:graphGesture.x,y:graphGesture.y}:n]));
@@ -48,7 +48,8 @@ function graphDrawing(){
  return html;
 }
 function graphWorkspace(){
- const g=folderGraph(folder),s=graphState(),matches=g.nodes.filter(graphMatches),n=g.nodes.find(n=>n.id===s.selected);
+ const g=activeGraph(folder),s=graphState(),matches=g.nodes.filter(graphMatches),n=g.nodes.find(n=>n.id===s.selected);
+ if(!g.nodes.length&&folderGraph(folder).nodes.length)return `<div class="graph-empty">${icon('graph',54)}<h3>Вершины в архиве или корзине</h3><p>Их можно восстановить вместе со связями.</p><div class="actions">${lifeButton('manager','Архив и корзина')}${graphButton('new','Создать вершину','primary')}</div></div>`;
  if(!g.nodes.length)return `<div class="graph-empty">${icon('graph',54)}<h3>У каждой идеи есть связи</h3><p>Соберите требования, данные и зависимости в одну карту.<br>Выберите вершину, чтобы увидеть её окружение.</p><div class="actions">${graphButton('example','Посмотреть пример')}${graphButton('new','Создать вершину','primary')}</div></div>`;
  return `<aside class="graph-index"><div class="graph-panel-title">ВЕРШИНЫ <span>${matches.length} / ${g.nodes.length}</span></div><div class="graph-node-list">${matches.map(n=>`<button data-graph-act="select" data-id="${n.id}" class="graph-list-item ${n.id===s.selected?'selected':''}"><span class="graph-list-dot"></span><span><b>${e(n.title)}</b><small>${e(n.tags.map(t=>'#'+t).join(' '))||'Без тегов'}</small></span></button>`).join('')||'<p class="muted graph-no-results">Совпадений нет. Измените запрос или тег.</p>'}</div></aside>
  <section class="graph-map" aria-label="Карта связей"><svg id="graph-svg" viewBox="${s.camera.x} ${s.camera.y} ${s.camera.w} ${s.camera.h}" aria-label="Граф технического задания">${graphDrawing()}</svg><div class="graph-map-caption">${g.nodes.length} вершин <span>·</span> ${g.edges.length} связей</div><div class="graph-zoom">${graphButton('zoom-out','−','','aria-label="Отдалить граф"')}${graphButton('fit','Вписать')}${graphButton('zoom-in','+','','aria-label="Приблизить граф"')}</div><div class="graph-legend">${Object.entries(graphRelations).map(([k,v])=>`<span><i style="background:${graphColors[k]}"></i>${v}</span>`).join('')}</div></section>
@@ -60,28 +61,30 @@ function graphInspector(n,g){
 }
 function refreshGraph(){const root=$('.graph-workspace');if(root)root.innerHTML=graphWorkspace();}
 function graphSelect(id){
- const s=graphState(),c=s.camera,n=folderGraph(folder).nodes.find(n=>n.id===id);s.selected=id;
+ const s=graphState(),c=s.camera,n=activeGraph(folder).nodes.find(n=>n.id===id);s.selected=id;
  if(n&&(n.x<c.x+50||n.x>c.x+c.w-50||n.y<c.y+50||n.y>c.y+c.h-100)){c.x=n.x-c.w/2;c.y=n.y-c.h/2;}
  refreshGraph();
 }
 function graphFit(){
- const nodes=folderGraph(folder).nodes,s=graphState();if(!nodes.length)return;
+ const nodes=activeGraph(folder).nodes,s=graphState();if(!nodes.length)return;
  const xs=nodes.map(n=>n.x),ys=nodes.map(n=>n.y),x=Math.min(...xs)-150,y=Math.min(...ys)-100;
  s.camera={x,y,w:Math.max(500,Math.max(...xs)-x+150),h:Math.max(400,Math.max(...ys)-y+160)};
  refreshGraph();
 }
 function graphEditor(id=''){
  const n=folderGraph(folder).nodes.find(n=>n.id===id)||{},c=graphState().camera;
- const objects=Object.values(collections).flatMap(k=>db[k]).filter(t=>t.folder===folder.id);
+ if(id&&!isActive(n)){notify('Сначала верните вершину в работу.');return;}
+ const objects=Object.values(collections).flatMap(k=>db[k]).filter(t=>t.folder===folder.id&&!t.deletedAt||(n.links||[]).includes(t.id));
  modal('graph-editor',id?'Редактировать вершину':'Новая вершина',`<form id="graph-node-form" data-folder="${folder.id}" ${did(id)}>${input('title','Название',n.title,'text',true)}${textarea('body','Описание',n.body)}${input('tags','Теги через запятую',(n.tags||[]).join(', '))}<label>Ссылки на объекты папки<select name="links" multiple size="${Math.min(5,Math.max(2,objects.length))}">${objects.map(t=>`<option value="${t.id}" ${(n.links||[]).includes(t.id)?'selected':''}>${e(labelOf(t))}</option>`).join('')}</select><small>Ctrl / ⌘ — выбрать несколько объектов.</small></label><input type="hidden" name="x" value="${c.x+c.w/2}"><input type="hidden" name="y" value="${c.y+c.h/2}">${saveBar(id?'Сохранить':'Создать')}</form>`);
  $('#graph-node-form [name="title"]').focus();
 }
 function graphDetail(id){
  const g=folderGraph(folder),n=g.nodes.find(n=>n.id===id);if(!n)return;
+ if(n.deletedAt){deletedObjectDetail(id);return;}
  graphSelect(id);
  const edges=g.edges.filter(v=>v.from===id||v.to===id);
  const connections=edges.map(edge=>{const out=edge.from===id,target=g.nodes.find(v=>v.id===(out?edge.to:edge.from));return `<button class="result" data-graph-act="describe" ${did(target.id)}><span><b>${e(target.title)}</b><small>${out?'Исходящая':'Входящая'} · ${graphRelations[edge.kind]}</small></span>${icon('chevron',14)}</button>`;}).join('');
- modal('graph-detail',n.title,`<div class="graph-tags">${n.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</div><div class="graph-full-description">${e(n.body)||'<span class="muted">Описание пока не добавлено.</span>'}</div><div class="detail-tools">${graphButton('edit','Редактировать','',did(id))}</div><section class="detail-section"><h3>Связанные вершины</h3>${connections||'<p class="muted">Связей пока нет.</p>'}</section><section class="detail-section"><h3>Объекты проекта</h3>${linksHtml(n.links)||'<p class="muted">Ссылок пока нет.</p>'}</section>`,true);
+ modal('graph-detail',n.title,`${lifeStateBanner(n)}<div class="graph-tags">${n.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</div><div class="graph-full-description">${e(n.body)||'<span class="muted">Описание пока не добавлено.</span>'}</div><div class="detail-tools">${isActive(n)?graphButton('edit','Редактировать','',did(id)):''}${lifeObjectTools(id)}</div><section class="detail-section"><h3>Связанные вершины</h3>${connections||'<p class="muted">Связей пока нет.</p>'}</section><section class="detail-section"><h3>Объекты проекта</h3>${linksHtml(n.links)||'<p class="muted">Ссылок пока нет.</p>'}</section>`,true);
 }
 function graphPoint(svg,ev){return new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());}
 function graphZoom(factor,point){
@@ -104,10 +107,10 @@ function initGraph(){
    if(await alter(d=>{const f=d.folders.find(f=>f.id===fid);if(folderGraph(f).nodes.length)throw Error('В графе уже есть вершины.');f.graph=graphExample();})){graphState().selected=folderGraph(folder).nodes[0].id;render();graphFit();}return;
   }
   if(a==='remove'){
-   modal('graph-remove','Удалить вершину?',`<p>Вершина и её связи будут удалены из графа. Объекты проекта сохранятся.</p><div class="form-actions">${btn('dismiss','','Отмена')}${graphButton('confirm-remove','Удалить','danger',did(id))}</div>`);return;
+   requestLifeAction('trash',[id]);return;
   }
-  if(a==='confirm-remove'||a==='unlink'){
-   if(await alter(d=>{const g=d.folders.find(f=>f.id===fid).graph;if(!g)return;if(a==='confirm-remove'){g.nodes=g.nodes.filter(n=>n.id!==id);g.edges=g.edges.filter(v=>v.from!==id&&v.to!==id);}else g.edges=g.edges.filter(v=>v.id!==id);})){if(a==='confirm-remove'){closeDialog();graphState().selected='';}render();}
+  if(a==='unlink'){
+   if(await alter(d=>{const g=d.folders.find(f=>f.id===fid).graph;if(!g)return;const edge=g.edges.find(e=>e.id===id);if(edge){requireActive(g.nodes.find(n=>n.id===edge.from));requireActive(g.nodes.find(n=>n.id===edge.to));}g.edges=g.edges.filter(v=>v.id!==id);})){render();}
   }
  });
  document.addEventListener('input',ev=>{if(ev.target.id==='graph-query'){graphState().query=ev.target.value;refreshGraph();}});
@@ -119,10 +122,10 @@ function initGraph(){
   try{
    if(f.id==='graph-node-form'){
     const id=f.dataset.id||uid(),tags=[...new Set(String(data.get('tags')).split(',').map(t=>t.trim()).filter(Boolean))];
-    const ok=await alter(d=>{const target=d.folders.find(v=>v.id===fid);if(!target)throw Error('Папка удалена.');const g=target.graph??={nodes:[],edges:[]};let n=g.nodes.find(v=>v.id===id);if(f.dataset.id&&!n)throw Error('Вершина удалена в другой вкладке.');if(!n){n={id,x:Number(data.get('x')),y:Number(data.get('y'))};g.nodes.push(n);}Object.assign(n,{title:String(data.get('title')).trim(),body:String(data.get('body')).trim(),tags,links:data.getAll('links')});});
+    const ok=await alter(d=>{const target=d.folders.find(v=>v.id===fid);if(!target)throw Error('Папка удалена.');const g=target.graph??={nodes:[],edges:[]};let n=g.nodes.find(v=>v.id===id);if(f.dataset.id&&!n)throw Error('Вершина удалена в другой вкладке.');if(n)requireActive(n);if(!n){n={id,x:Number(data.get('x')),y:Number(data.get('y'))};g.nodes.push(n);}Object.assign(n,{title:String(data.get('title')).trim(),body:String(data.get('body')).trim(),tags,links:data.getAll('links')});});
     if(ok){closeDialog();graphState().selected=id;render();}
    }else{
-    const ok=await alter(d=>{const g=d.folders.find(v=>v.id===fid).graph,from=f.dataset.source,to=String(data.get('target')),kind=String(data.get('kind'));if(!g?.nodes.some(n=>n.id===from)||!g.nodes.some(n=>n.id===to))throw Error('Одна из вершин удалена.');if(g.edges.some(v=>v.from===from&&v.to===to&&v.kind===kind))throw Error('Такая связь уже существует.');g.edges.push({id:uid(),from,to,kind});});
+    const ok=await alter(d=>{const g=d.folders.find(v=>v.id===fid).graph,from=f.dataset.source,to=String(data.get('target')),kind=String(data.get('kind'));requireActive(g?.nodes.find(n=>n.id===from));requireActive(g.nodes.find(n=>n.id===to));if(g.edges.some(v=>v.from===from&&v.to===to&&v.kind===kind))throw Error('Такая связь уже существует.');g.edges.push({id:uid(),from,to,kind});});
     if(ok)refreshGraph();
    }
   }finally{delete f.dataset.graphBusy;}
@@ -143,7 +146,7 @@ function initGraph(){
  });
  document.addEventListener('pointerup',async ev=>{
   const d=graphGesture;if(!d)return;graphGesture=null;
-  if(d.id&&d.moved){await alter(db=>{const n=folderGraph(db.folders.find(f=>f.id===d.fid)).nodes.find(n=>n.id===d.id);if(n)Object.assign(n,{x:d.x,y:d.y});});refreshGraph();}
+  if(d.id&&d.moved){await alter(db=>{const n=folderGraph(db.folders.find(f=>f.id===d.fid)).nodes.find(n=>n.id===d.id);if(n)Object.assign(requireActive(n),{x:d.x,y:d.y});});refreshGraph();}
   else if(d.id)graphDetail(d.id);
  });
  document.addEventListener('pointercancel',()=>{if(graphGesture){graphGesture=null;refreshGraph();}});

@@ -83,6 +83,7 @@ async function saveSample(form, download) {
   const id = form.dataset.id || uid();
   const ok = await alter(data => {
     const current = data.files.find(f => f.id === id);
+    if(current){requireActive(current);if(current.folder!==form.folderId)throw Error('Файл перемещён. Откройте редактор заново.');}
     if (form.dataset.id && (!current || current.base64 !== form.originalSource || current.title !== form.originalName)) {
       throw Error('Файл изменился в другой вкладке. Скопируйте свои правки и откройте актуальную версию.');
     }

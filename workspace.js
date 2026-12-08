@@ -1,7 +1,7 @@
 'use strict';
 // The same versioned document is used by local storage and every JSON export.
 // Flat arrays in the UI are an in-memory projection of this document.
-const workspaceSections={kanban:'tasks',canvas:'notes',calendar:'events',chat:'messages',files:'files'};
+const workspaceSections={kanban:'tasks',canvas:'notes',calendar:'events',chat:'messages',files:'files',documents:'documents'};
 function packWorkspace(model){
  const d=structuredClone(model);
  const projects=d.projects.map(project=>{
@@ -15,13 +15,14 @@ function packWorkspace(model){
   });
   return {...project,folders};
  });
- return {format:'dreamteam-local',version:3,workspace:{teamName:d.teamName,people:d.people,projects}};
+ return {format:'dreamteam-local',version:3,workspace:{teamName:d.teamName,people:d.people,...(d.settings?{settings:d.settings}:{}),projects}};
 }
 function unpackWorkspace(document){
  const object=v=>v&&typeof v==='object'&&!Array.isArray(v),w=document.workspace;
  const error=()=>{throw Error('Некорректная структура JSON DreamTeam версии 3.');};
  if(!object(w)||!Array.isArray(w.projects)||!Array.isArray(w.people))error();
- const d={format:'dreamteam-local',version:2,teamName:w.teamName,people:structuredClone(w.people),projects:[],folders:[],tasks:[],notes:[],events:[],messages:[],files:[]};
+ const d={format:'dreamteam-local',version:2,teamName:w.teamName,people:structuredClone(w.people),projects:[],folders:[],tasks:[],notes:[],events:[],messages:[],files:[],documents:[]};
+ if(w.settings!==undefined)d.settings=structuredClone(w.settings);
  for(const project of w.projects){
   if(!object(project)||!Array.isArray(project.folders))error();
   const {folders,...settings}=structuredClone(project);d.projects.push(settings);
@@ -31,6 +32,7 @@ function unpackWorkspace(document){
    if(!object(data.graph))error();
    d.folders.push({...config,project:project.id,graph:data.graph,...(data.canvas.viewport?{canvasViewport:data.canvas.viewport}:{})});
    for(const [section,key] of Object.entries(workspaceSections)){
+    if(section==='documents'&&data[section]===undefined)continue;
     if(!object(data[section])||!Array.isArray(data[section].items))error();
     for(const item of data[section].items){if(!object(item)||Object.hasOwn(item,'folder'))error();d[key].push({...item,folder:f.id});}
    }
@@ -38,16 +40,17 @@ function unpackWorkspace(document){
  }
  return d;
 }
-function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[...Object.keys(workspaceSections),'graph'],includeLinked=true}={}){
+function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[...Object.keys(workspaceSections),'graph'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
  const selectedFolders=new Set(folderIds),selectedSections=new Set(sections),included=new Set(),records=new Map();
  for(const key of Object.values(collections))for(const item of model[key])records.set(item.id,{key,item});
- for(const [section,key] of Object.entries(workspaceSections))if(selectedSections.has(section))for(const t of model[key])if(selectedFolders.has(t.folder))included.add(t.id);
+ const eligible=item=>item.deletedAt?includeDeleted:item.archivedAt?includeArchived:true;
+ for(const [section,key] of Object.entries(workspaceSections))if(selectedSections.has(section))for(const t of model[key])if(selectedFolders.has(t.folder)&&eligible(t))included.add(t.id);
  const graphFolders=new Set(selectedSections.has('graph')?folderIds.filter(id=>model.folders.some(f=>f.id===id)):[]);
  const primaryCount=included.size;
  if(includeLinked){
-  for(const f of model.folders.filter(f=>graphFolders.has(f.id)))for(const n of folderGraph(f).nodes)for(const id of n.links)if(records.has(id))included.add(id);
+  for(const f of model.folders.filter(f=>graphFolders.has(f.id)))for(const n of folderGraph(f).nodes.filter(eligible))for(const id of n.links)if(records.has(id)&&eligible(records.get(id).item))included.add(id);
   // Iterating a Set visits entries appended during traversal, including cycles.
-  for(const id of included){const item=records.get(id)?.item;if(!item)continue;for(const target of [...item.links,item.cover])if(records.has(target))included.add(target);}
+  for(const id of included){const item=records.get(id)?.item;if(!item)continue;for(const target of [...objectLinks(model,item),item.cover])if(records.has(target)&&eligible(records.get(target).item))included.add(target);}
  }
  const d=structuredClone(model);
  for(const key of Object.values(collections))d[key]=d[key].filter(t=>included.has(t.id));
@@ -55,12 +58,14 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[.
  d.folders=d.folders.filter(f=>usedFolders.has(f.id));
  for(const f of d.folders){
   if(!graphFolders.has(f.id))delete f.graph;
+  if(f.graph){f.graph.nodes=f.graph.nodes.filter(eligible);const ids=new Set(f.graph.nodes.map(n=>n.id));f.graph.edges=f.graph.edges.filter(e=>ids.has(e.from)&&ids.has(e.to));}
   if(f.graph)for(const n of f.graph.nodes)n.links=n.links.filter(id=>included.has(id));
   const available=new Set([...(selectedFolders.has(f.id)?selectedSections:[]),...Object.entries(workspaceSections).filter(([,key])=>d[key].some(t=>t.folder===f.id)).map(([section])=>section)]);
   const modules=activeModules(f).filter(k=>available.has(k));f.modules=modules.length?modules:[...available].slice(0,1);if(!f.modules.length)f.modules=['kanban'];
  }
  for(const key of Object.values(collections))for(const item of d[key]){
   item.links=item.links.filter(id=>included.has(id));
+  if(key==='documents')for(const block of item.blocks)if(block.kind!=='code')block.text=block.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [target,label]=inside.split('|'),ref=resolveWiki(model,target,item.folder);return ref&&!included.has(ref.item.id)?label||ref.item.title||target:token;});
   if(key==='tasks'&&item.cover&&!Object.hasOwn(assetPaths,item.cover)&&!included.has(item.cover))item.cover='';
  }
  const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id));
