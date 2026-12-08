@@ -71,6 +71,7 @@ function seed() {
   projects:[],folders:[],tasks:[],notes:[],events:[],messages:[],files:[]};
 }
 function upgradeWorkspace(data, cleanDemo = false) {
+ if(data?.format==='dreamteam-local'&&data.version===3)return unpackWorkspace(data);
  if (data?.version !== 1 || data.format !== 'dreamteam-local') return data;
  const next = structuredClone(data);
  const base = seed();
@@ -113,6 +114,7 @@ function upgradeWorkspace(data, cleanDemo = false) {
 }
 function lookup(db,id){for(const [type,key] of Object.entries(collections)){const item=db[key].find(x=>x.id===id);if(item)return {type,item};}return null;}
 function validModel(db){
+ if(db?.format==='dreamteam-local'&&db.version===3){try{return validModel(unpackWorkspace(db));}catch{return false;}}
  const str=v=>typeof v==='string', arr=Array.isArray, num=Number.isFinite,ids=new Set();
  const owned=v=>db.people.some(p=>p.id===v),day=v=>str(v)&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&isoDay(new Date(v+'T12:00:00'))===v;
  if(!db||db.format!=='dreamteam-local'||db.version!==2)return false;
@@ -134,6 +136,7 @@ function validModel(db){
  if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)))return false;
  if(!validProperties(db))return false;
  if(!validGraphs(db))return false;
+ if(db.folders.some(f=>f.canvasViewport!==undefined&&(!f.canvasViewport||!num(f.canvasViewport.x)||!num(f.canvasViewport.y)||!num(f.canvasViewport.zoom)||f.canvasViewport.zoom<.15||f.canvasViewport.zoom>3)))return false;
  return db.files.every(f=>str(f.mime)&&(Object.hasOwn(assetPaths,f.asset)||(Number.isSafeInteger(f.size)&&f.size>=0&&str(f.base64)&&f.base64.length===4*Math.ceil(f.size/3)&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.base64))));
 }
 function moveTask(db,id,stage,beforeId){

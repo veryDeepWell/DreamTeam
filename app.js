@@ -13,7 +13,7 @@ const taskCode=t=>'DT-'+String(t.no).padStart(3,'0');
 const labelOf=x=>x.title||x.body.slice(0,75);
 const empty=(ico,title,text)=>`<div class="empty">${icon(ico,30)}<strong>${e(title)}</strong><span>${e(text)}</span></div>`;
 let db=seed(), volatile=false, damaged=false, currentUser='self';
-try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const previous=JSON.parse(raw),saved=upgradeWorkspace(previous,true);if(!validModel(saved))throw Error('format');db=saved;if(previous.version!==saved.version)localStorage.setItem(STORAGE_KEY,JSON.stringify(saved));}else localStorage.setItem(STORAGE_KEY,JSON.stringify(db));}catch(err){if(err.name==='SyntaxError'||err.message==='format')damaged=true;else volatile=true;}
+try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const previous=JSON.parse(raw),saved=upgradeWorkspace(previous,true);if(!validModel(saved))throw Error('format');db=saved;if(previous.version!==3)localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(saved)));}else localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(db)));}catch(err){if(['SecurityError','QuotaExceededError'].includes(err.name))volatile=true;else damaged=true;}
 try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
 let project,folder,view,objectId,month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
 let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set(),closedFolders=new Set(),collapsed=false;
@@ -49,7 +49,7 @@ async function alter(fn,replacement=false){
    const next=raw?upgradeWorkspace(JSON.parse(raw),true):structuredClone(db);
    if(replacement)for(const k of Object.keys(next))delete next[k];
    fn(next);if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
-   if(!volatile)localStorage.setItem(STORAGE_KEY,JSON.stringify(next));
+   if(!volatile)localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(next)));
    db=next;damaged=false;readRoute();return true;
   }catch(err){notify(err.name==='QuotaExceededError'?'Хранилище браузера заполнено. Выгрузите копию и удалите лишние файлы.':err.message);return false;}
  };
@@ -117,6 +117,7 @@ function render(){
  const position=viewScroll.get(renderedView);
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
+ if(view==='canvas')paintCanvas();
  document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id);}
@@ -154,10 +155,7 @@ function bodyView(){
  if(view==='kanban'||view==='mine')return boards();
  if(view==='calendar')return calendarView();
  if(view==='graph')return graphView();
- if(view==='canvas'){
- const notes=scoped('notes');
- return heading('Доска',btn('newnote','plus','Заметка','primary'),'canvas',notes.length)+`<div class="canvas-scroll"><div class="canvas" style="min-width:${Math.max(750,...notes.map(n=>n.x+290))}px;min-height:${Math.max(450,...notes.map(n=>n.y+230))}px">${notes.map(n=>`<article class="sticky ${n.color}" data-sticky="${n.id}" style="left:${n.x}px;top:${n.y}px"><div class="sticky-handle" title="Перетащить заметку">⠿</div><button data-act="open" ${did(n.id)}><h3>${e(n.title)}</h3><p>${e(n.body)}</p>${fieldSummary("note",n)}</button>${hasField("note","links")&&definitions(folder,"note").find(d=>d.id==="links").visible?linksHtml(n.links):""}</article>`).join('')}</div></div>`;
- }
+ if(view==='canvas')return canvasView();
  if(view==='chat'){
  const msgs=scoped('messages');
  return heading('Чат проекта','','chat',msgs.length)+`<div class="chat-panel"><div class="chat-messages">${msgs.length?msgs.map(m=>`<article class="message" id="msg-${m.id}"><div><div class="message-by">${fieldSummary('message',m)}${tool('open','dots','Открыть сообщение',did(m.id))}</div><p>${e(m.body)}</p></div></article>`).join(''):empty('chat','Обсуждение ещё не началось','Отправьте первое сообщение в этот чат.')}</div><form id="chat-form" class="composer"><textarea name="body" aria-label="Сообщение" placeholder="Сообщение команде…" required maxlength="5000" rows="2"></textarea><button class="btn primary" aria-label="Отправить">${icon('send',17)}</button></form></div>`;
@@ -288,8 +286,7 @@ async function recordAction(type,data,id){
   if(type==='task'){
    d.tasks.push({id:targetId,folder:f,no:nextNumber(d),links:[],comments:[],checks:[],cover:'',owner:view==='mine'?currentUser:'',tag:'',due:'',body:'',...data});
   }else if(type==='note'){
-   const n=d.notes.filter(x=>x.folder===f).length;
-   d.notes.push({id:targetId,folder:f,links:[],x:50+(n%3)*255,y:50+Math.floor(n/3)*175,...data});
+   d.notes.push({id:targetId,folder:f,links:[],...canvasNewPosition(f),...data});
   }else if(type==='event'){d.events.push({id:targetId,folder:f,links:[],body:'',remind:0,time:'12:00',...data});}
  });
  if(!ok)return;closeDialog();
@@ -311,8 +308,8 @@ async function uploadFiles(files){
   if(added.length&&await alter(d=>{d.files.push(...added);})){render();notify('Загружено файлов: '+added.length);}
  }catch(err){notify(err.message);}
 }
-function downloadJson(){
- const url=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+function downloadJson(snapshot=packWorkspace(db)){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}));
  const a=document.createElement('a');a.href=url;a.download='dreamteam-'+nearDay(0)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 document.addEventListener('click',async ev=>{
@@ -363,9 +360,9 @@ document.addEventListener('click',async ev=>{
  case 'edit-content':sampleEditor(null,lookup(db,id).item);break;
  case 'upload':$('#upload').click();break;
  case 'transfer':showTransfer();break;
- case 'export':downloadJson();break;
+ case 'export':exportModal();break;
  case 'import':$('#import-file').click();break;
- case 'confirmimport':if(pendingImport&&await alter(d=>Object.assign(d,pendingImport),true)){pendingImport=null;filterOwner='';filterTag='';propertyFilters={};closeDialog();if(db.folders.length)route('kanban',db.folders[0].id,'',true);else paintRoute();notify('Пространство восстановлено');}break;
+ case 'confirmimport':if(pendingImport)resetCanvasState();if(pendingImport&&await alter(d=>Object.assign(d,pendingImport),true)){pendingImport=null;filterOwner='';filterTag='';propertyFilters={};graphStates.clear();viewScroll.clear();renderedView='';closeDialog();if(db.folders.length)route('kanban',db.folders[0].id,'',true);else paintRoute();notify('Пространство восстановлено');}break;
  }
 });
 document.addEventListener('submit',async ev=>{
@@ -474,22 +471,16 @@ document.addEventListener('drop',async ev=>{
  render();
 });
 document.addEventListener('dragend',()=>{dragged='';stopDragScroll();clearDrops();});
-let stick=null;
-function stickyPoint(el,ev){const p=el.parentElement,r=p.getBoundingClientRect(),scale=r.width/p.offsetWidth;return {x:(ev.clientX-r.left)/scale,y:(ev.clientY-r.top)/scale};}
-document.addEventListener('pointerdown',ev=>{const handle=ev.target.closest('.sticky-handle');if(!handle||ev.button!==0)return;const el=handle.parentElement,p=stickyPoint(el,ev);stick={el,dx:p.x-el.offsetLeft,dy:p.y-el.offsetTop};handle.setPointerCapture(ev.pointerId);ev.preventDefault();});
-document.addEventListener('pointermove',ev=>{if(!stick)return;const {el,dx,dy}=stick,p=stickyPoint(el,ev);el.style.left=Math.max(0,Math.min(el.parentElement.clientWidth-el.offsetWidth,p.x-dx))+'px';el.style.top=Math.max(0,Math.min(el.parentElement.clientHeight-el.offsetHeight,p.y-dy))+'px';});
-document.addEventListener('pointerup',async()=>{if(!stick)return;const el=stick.el;stick=null;const x=el.offsetLeft,y=el.offsetTop,id=el.dataset.sticky;await alter(d=>{const n=lookup(d,id)?.item;if(n)Object.assign(n,{x,y});});render();});
-document.addEventListener('pointercancel',()=>{if(stick){stick=null;render();}});
 window.addEventListener('hashchange',paintRoute);
 window.addEventListener('storage',ev=>{
  if(ev.key!==STORAGE_KEY||!ev.newValue)return;
  try{
-  const incoming=JSON.parse(localStorage.getItem(STORAGE_KEY));
+  const incoming=upgradeWorkspace(JSON.parse(localStorage.getItem(STORAGE_KEY)));
   if(!validModel(incoming))return;
   db=incoming;
   const previousFolder=folder?.id;
   readRoute();
-  if(dragged||stick||graphGesture)return;
+  if(dragged||stick||canvasPan||graphGesture)return;
   if(!dlg.open){
    const input=$('#chat-form textarea');
    const draft=input&&previousFolder===folder?.id&&{text:input.value,start:input.selectionStart,end:input.selectionEnd,focused:document.activeElement===input};
@@ -500,5 +491,5 @@ window.addEventListener('storage',ev=>{
  }catch{}
 });
 function reminders(){const now=Date.now();for(const x of db.events){if(!x.remind)continue;const due=new Date(x.day+'T'+x.time).getTime(),key=x.id+'/'+due+'/'+x.remind;if(now>=due-x.remind*60000&&now<=due&&!reminded.has(key)){reminded.add(key);notify('Скоро: '+x.title+' · '+x.time);}}}
-initGraph();paintRoute();reminders();setInterval(reminders,30000);
+initGraph();initCanvas();initTransfer();paintRoute();reminders();setInterval(reminders,30000);
 if(damaged||volatile)notify(damaged?'Сохранённые данные не удалось прочитать. Доступен импорт копии.':'Браузер запретил сохранение. Данные останутся до закрытия вкладки.');

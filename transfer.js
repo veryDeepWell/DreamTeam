@@ -1,0 +1,32 @@
+'use strict';
+function exportModal(){
+ const folders=db.projects.map(p=>`<fieldset class="export-project"><legend><label class="check"><input type="checkbox" data-export-project="${p.id}" checked>${e(p.title)}</label></legend>${db.folders.filter(f=>f.project===p.id).map(f=>`<label class="check export-folder"><input type="checkbox" name="folder" value="${f.id}" data-project="${p.id}" checked>${e(f.title)}</label>`).join('')}</fieldset>`).join('');
+ modal('export','Экспорт JSON',`<form id="export-form"><p class="muted">Выберите данные для одного файла DreamTeam. Формат одинаков для полной копии и отдельных разделов.</p><div class="export-columns"><section><h3>Проекты и папки</h3><div class="export-selection">${folders||'<p class="muted">Проектов пока нет.</p>'}</div></section><section><h3>Содержимое</h3>${[...Object.keys(workspaceSections),'graph'].map(key=>`<label class="check"><input type="checkbox" name="section" value="${key}" checked>${moduleNames[key]}</label>`).join('')}<label class="check export-linked"><input type="checkbox" name="includeLinked" checked>Включить связанные объекты</label><small class="muted">По ссылкам могут добавиться объекты из других папок и разделов. Если отключить, ссылки на исключённые данные будут удалены из копии.</small></section></div><div id="export-preview" role="status"></div><div class="form-actions">${btn('export-all','','Выбрать всё')}${btn('dismiss','','Отмена')}<button type="submit" class="btn primary">Скачать JSON</button></div></form>`,true);
+ updateExportPreview();
+}
+function exportSelection(form){const data=new FormData(form);return {folderIds:data.getAll('folder'),sections:data.getAll('section'),includeLinked:data.has('includeLinked')};}
+function exportSnapshot(form){
+ const selection=exportSelection(form);
+ if(db.folders.length&&!selection.folderIds.length)throw Error('Выберите хотя бы одну папку.');
+ if(!selection.sections.length)throw Error('Выберите хотя бы один раздел.');
+ const result=selectWorkspace(db,selection),snapshot=packWorkspace(result.model);
+ snapshot.export={createdAt:new Date().toISOString(),selection};
+ return {...result,snapshot};
+}
+function updateExportPreview(){
+ const form=$('#export-form');if(!form)return;const target=$('#export-preview'),submit=form.querySelector('[type="submit"]');
+ try{
+  const {model:d,linkedCount}=exportSnapshot(form),nodes=d.folders.reduce((n,f)=>n+folderGraph(f).nodes.length,0);
+  target.textContent=`Проектов: ${d.projects.length} · папок: ${d.folders.length} · задач: ${d.tasks.length} · заметок: ${d.notes.length} · событий: ${d.events.length} · сообщений: ${d.messages.length} · файлов: ${d.files.length} · вершин: ${nodes}${linkedCount?' · добавлено по ссылкам: '+linkedCount:''}`;submit.disabled=false;
+ }catch(error){target.textContent=error.message;submit.disabled=true;}
+}
+function initTransfer(){
+ document.addEventListener('click',ev=>{if(ev.target.closest('[data-act="export-all"]')){document.querySelectorAll('#export-form input[type="checkbox"]').forEach(el=>{el.checked=true;el.indeterminate=false;});updateExportPreview();}});
+ document.addEventListener('change',ev=>{
+  const el=ev.target,form=el.closest('#export-form');if(!form)return;
+  if(el.dataset.exportProject)form.querySelectorAll(`[data-project="${el.dataset.exportProject}"]`).forEach(input=>input.checked=el.checked);
+  for(const p of form.querySelectorAll('[data-export-project]')){const all=[...form.querySelectorAll(`[data-project="${p.dataset.exportProject}"]`)];p.checked=all.every(e=>e.checked);p.indeterminate=all.some(e=>e.checked)&&!p.checked;}
+  updateExportPreview();
+ });
+ document.addEventListener('submit',ev=>{const form=ev.target;if(form.id!=='export-form')return;ev.preventDefault();try{downloadJson(exportSnapshot(form).snapshot);}catch(error){notify(error.message);}});
+}

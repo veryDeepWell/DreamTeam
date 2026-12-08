@@ -76,6 +76,13 @@ function graphEditor(id=''){
  modal('graph-editor',id?'Редактировать вершину':'Новая вершина',`<form id="graph-node-form" data-folder="${folder.id}" ${did(id)}>${input('title','Название',n.title,'text',true)}${textarea('body','Описание',n.body)}${input('tags','Теги через запятую',(n.tags||[]).join(', '))}<label>Ссылки на объекты папки<select name="links" multiple size="${Math.min(5,Math.max(2,objects.length))}">${objects.map(t=>`<option value="${t.id}" ${(n.links||[]).includes(t.id)?'selected':''}>${e(labelOf(t))}</option>`).join('')}</select><small>Ctrl / ⌘ — выбрать несколько объектов.</small></label><input type="hidden" name="x" value="${c.x+c.w/2}"><input type="hidden" name="y" value="${c.y+c.h/2}">${saveBar(id?'Сохранить':'Создать')}</form>`);
  $('#graph-node-form [name="title"]').focus();
 }
+function graphDetail(id){
+ const g=folderGraph(folder),n=g.nodes.find(n=>n.id===id);if(!n)return;
+ graphSelect(id);
+ const edges=g.edges.filter(v=>v.from===id||v.to===id);
+ const connections=edges.map(edge=>{const out=edge.from===id,target=g.nodes.find(v=>v.id===(out?edge.to:edge.from));return `<button class="result" data-graph-act="describe" ${did(target.id)}><span><b>${e(target.title)}</b><small>${out?'Исходящая':'Входящая'} · ${graphRelations[edge.kind]}</small></span>${icon('chevron',14)}</button>`;}).join('');
+ modal('graph-detail',n.title,`<div class="graph-tags">${n.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</div><div class="graph-full-description">${e(n.body)||'<span class="muted">Описание пока не добавлено.</span>'}</div><div class="detail-tools">${graphButton('edit','Редактировать','',did(id))}</div><section class="detail-section"><h3>Связанные вершины</h3>${connections||'<p class="muted">Связей пока нет.</p>'}</section><section class="detail-section"><h3>Объекты проекта</h3>${linksHtml(n.links)||'<p class="muted">Ссылок пока нет.</p>'}</section>`,true);
+}
 function graphPoint(svg,ev){return new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());}
 function graphZoom(factor,point){
  const s=graphState(),c=s.camera,w=Math.max(250,Math.min(10000,c.w*factor)),ratio=w/c.w,p=point||{x:c.x+c.w/2,y:c.y+c.h/2};
@@ -87,6 +94,7 @@ function initGraph(){
   const b=ev.target.closest('[data-graph-act]');if(!b)return;
   const a=b.dataset.graphAct,id=b.dataset.id,fid=folder.id;
   if(a==='select'){graphSelect(id);return;}
+  if(a==='describe'){graphDetail(id);return;}
   if(a==='clear'){graphSelect('');return;}
   if(a==='new'||a==='edit'){graphEditor(a==='edit'?id:'');return;}
   if(a==='tag'){graphState().tag=b.dataset.tag;render();return;}
@@ -136,8 +144,8 @@ function initGraph(){
  document.addEventListener('pointerup',async ev=>{
   const d=graphGesture;if(!d)return;graphGesture=null;
   if(d.id&&d.moved){await alter(db=>{const n=folderGraph(db.folders.find(f=>f.id===d.fid)).nodes.find(n=>n.id===d.id);if(n)Object.assign(n,{x:d.x,y:d.y});});refreshGraph();}
-  else if(d.id)graphSelect(d.id);
+  else if(d.id)graphDetail(d.id);
  });
  document.addEventListener('pointercancel',()=>{if(graphGesture){graphGesture=null;refreshGraph();}});
- document.addEventListener('keydown',ev=>{const n=ev.target.closest('[data-graph-node]');if(n&&['Enter',' '].includes(ev.key)){ev.preventDefault();graphSelect(n.dataset.graphNode);}});
+ document.addEventListener('keydown',ev=>{const n=ev.target.closest('[data-graph-node]');if(n&&['Enter',' '].includes(ev.key)){ev.preventDefault();graphDetail(n.dataset.graphNode);}});
 }

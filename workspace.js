@@ -1,0 +1,69 @@
+'use strict';
+// The same versioned document is used by local storage and every JSON export.
+// Flat arrays in the UI are an in-memory projection of this document.
+const workspaceSections={kanban:'tasks',canvas:'notes',calendar:'events',chat:'messages',files:'files'};
+function packWorkspace(model){
+ const d=structuredClone(model);
+ const projects=d.projects.map(project=>{
+  const folders=d.folders.filter(f=>f.project===project.id).map(folder=>{
+   const {project:projectId,graph,canvasViewport,...settings}=folder;
+   const data={};
+   for(const [section,key] of Object.entries(workspaceSections))data[section]={items:d[key].filter(t=>t.folder===folder.id).map(({folder,...item})=>item)};
+   data.graph=graph||{nodes:[],edges:[]};
+   if(canvasViewport)data.canvas.viewport=canvasViewport;
+   return {...settings,modules:[...activeModules(folder)],data};
+  });
+  return {...project,folders};
+ });
+ return {format:'dreamteam-local',version:3,workspace:{teamName:d.teamName,people:d.people,projects}};
+}
+function unpackWorkspace(document){
+ const object=v=>v&&typeof v==='object'&&!Array.isArray(v),w=document.workspace;
+ const error=()=>{throw Error('Некорректная структура JSON DreamTeam версии 3.');};
+ if(!object(w)||!Array.isArray(w.projects)||!Array.isArray(w.people))error();
+ const d={format:'dreamteam-local',version:2,teamName:w.teamName,people:structuredClone(w.people),projects:[],folders:[],tasks:[],notes:[],events:[],messages:[],files:[]};
+ for(const project of w.projects){
+  if(!object(project)||!Array.isArray(project.folders))error();
+  const {folders,...settings}=structuredClone(project);d.projects.push(settings);
+  for(const f of folders){
+   if(!object(f)||!object(f.data)||Object.keys(f.data).some(k=>!Object.hasOwn(workspaceSections,k)&&k!=='graph'))error();
+   const {data,...config}=f;
+   if(!object(data.graph))error();
+   d.folders.push({...config,project:project.id,graph:data.graph,...(data.canvas.viewport?{canvasViewport:data.canvas.viewport}:{})});
+   for(const [section,key] of Object.entries(workspaceSections)){
+    if(!object(data[section])||!Array.isArray(data[section].items))error();
+    for(const item of data[section].items){if(!object(item)||Object.hasOwn(item,'folder'))error();d[key].push({...item,folder:f.id});}
+   }
+  }
+ }
+ return d;
+}
+function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[...Object.keys(workspaceSections),'graph'],includeLinked=true}={}){
+ const selectedFolders=new Set(folderIds),selectedSections=new Set(sections),included=new Set(),records=new Map();
+ for(const key of Object.values(collections))for(const item of model[key])records.set(item.id,{key,item});
+ for(const [section,key] of Object.entries(workspaceSections))if(selectedSections.has(section))for(const t of model[key])if(selectedFolders.has(t.folder))included.add(t.id);
+ const graphFolders=new Set(selectedSections.has('graph')?folderIds.filter(id=>model.folders.some(f=>f.id===id)):[]);
+ const primaryCount=included.size;
+ if(includeLinked){
+  for(const f of model.folders.filter(f=>graphFolders.has(f.id)))for(const n of folderGraph(f).nodes)for(const id of n.links)if(records.has(id))included.add(id);
+  // Iterating a Set visits entries appended during traversal, including cycles.
+  for(const id of included){const item=records.get(id)?.item;if(!item)continue;for(const target of [...item.links,item.cover])if(records.has(target))included.add(target);}
+ }
+ const d=structuredClone(model);
+ for(const key of Object.values(collections))d[key]=d[key].filter(t=>included.has(t.id));
+ const usedFolders=new Set([...selectedFolders,...Object.values(collections).flatMap(k=>d[k].map(t=>t.folder))]);
+ d.folders=d.folders.filter(f=>usedFolders.has(f.id));
+ for(const f of d.folders){
+  if(!graphFolders.has(f.id))delete f.graph;
+  if(f.graph)for(const n of f.graph.nodes)n.links=n.links.filter(id=>included.has(id));
+  const available=new Set([...(selectedFolders.has(f.id)?selectedSections:[]),...Object.entries(workspaceSections).filter(([,key])=>d[key].some(t=>t.folder===f.id)).map(([section])=>section)]);
+  const modules=activeModules(f).filter(k=>available.has(k));f.modules=modules.length?modules:[...available].slice(0,1);if(!f.modules.length)f.modules=['kanban'];
+ }
+ for(const key of Object.values(collections))for(const item of d[key]){
+  item.links=item.links.filter(id=>included.has(id));
+  if(key==='tasks'&&item.cover&&!Object.hasOwn(assetPaths,item.cover)&&!included.has(item.cover))item.cover='';
+ }
+ const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id));
+ if(!validModel(d))throw Error('Не удалось собрать выбранные данные для экспорта.');
+ return {model:d,linkedCount:included.size-primaryCount};
+}

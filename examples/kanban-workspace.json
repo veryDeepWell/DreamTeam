@@ -1,65 +1,81 @@
 {
   "format": "dreamteam-local",
-  "version": 2,
-  "teamName": "Рабочее пространство",
-  "people": [
-    {
-      "id": "self",
-      "name": "Я",
-      "initials": "Я",
-      "tone": "lime"
-    }
-  ],
-  "projects": [
-    {
-      "id": "sample-project",
-      "title": "Плейтест",
-      "description": "",
-      "tone": "lime"
-    }
-  ],
-  "folders": [
-    {
-      "id": "sample-folder",
-      "project": "sample-project",
-      "title": "Проверки",
-      "sprint": "Канбан",
-      "modules": [
-        "kanban"
-      ],
-      "fields": {
-        "task": [
+  "version": 3,
+  "workspace": {
+    "teamName": "Рабочее пространство",
+    "people": [
+      {
+        "id": "self",
+        "name": "Я",
+        "initials": "Я",
+        "tone": "lime"
+      }
+    ],
+    "projects": [
+      {
+        "id": "sample-project",
+        "title": "Плейтест",
+        "description": "",
+        "tone": "lime",
+        "folders": [
           {
-            "id": "prop_hours",
-            "kind": "number",
-            "name": "Оценка, ч",
-            "active": true,
-            "visible": true
+            "id": "sample-folder",
+            "title": "Проверки",
+            "sprint": "Канбан",
+            "modules": [
+              "kanban"
+            ],
+            "fields": {
+              "task": [
+                {
+                  "id": "prop_hours",
+                  "kind": "number",
+                  "name": "Оценка, ч",
+                  "active": true,
+                  "visible": true
+                }
+              ]
+            },
+            "data": {
+              "kanban": {
+                "items": [
+                  {
+                    "id": "sample-task",
+                    "no": 1,
+                    "title": "Проверить восстановление ворот",
+                    "stage": "backlog",
+                    "tag": "",
+                    "owner": "",
+                    "due": "",
+                    "body": "",
+                    "checks": [],
+                    "comments": [],
+                    "links": [],
+                    "cover": "",
+                    "prop_hours": "2"
+                  }
+                ]
+              },
+              "canvas": {
+                "items": []
+              },
+              "calendar": {
+                "items": []
+              },
+              "chat": {
+                "items": []
+              },
+              "files": {
+                "items": []
+              },
+              "graph": {
+                "nodes": [],
+                "edges": []
+              }
+            }
           }
         ]
       }
-    }
-  ],
-  "tasks": [
-    {
-      "id": "sample-task",
-      "folder": "sample-folder",
-      "no": 1,
-      "title": "Проверить восстановление ворот",
-      "stage": "backlog",
-      "tag": "",
-      "owner": "",
-      "due": "",
-      "body": "",
-      "checks": [],
-      "comments": [],
-      "links": [],
-      "cover": "",
-      "prop_hours": "2"
-    }
-  ],
-  "notes": [],
-  "events": [],
-  "messages": [],
-  "files": []
+    ]
+  }
 }

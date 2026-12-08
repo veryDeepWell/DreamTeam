@@ -1099,6 +1099,37 @@ footer>span,.footer-progress {
   background-size:18px 18px;
 }
 
+.content:has(>.canvas-scroll) {display:flex;flex-direction:column;overflow:hidden;}
+.content:has(>.canvas-scroll)>.toolbar {flex:none;}
+.canvas-scroll {position:relative;flex:1;min-height:380px;overflow:hidden;background-color:#1c211e;background-image:radial-gradient(#455044 1px,transparent 1px);background-size:18px 18px;touch-action:none;cursor:grab;}
+.canvas-scroll:active {cursor:grabbing;}
+.canvas-scroll .canvas {position:absolute;inset:0;width:100%;height:100%;background:none;transform-origin:0 0;}
+.canvas-scroll .sticky {cursor:default;}
+.canvas-hint {position:absolute;top:14px;left:16px;pointer-events:none;color:var(--quiet);font-size:10px;background:#1c211ed9;padding:5px 8px;border-radius:4px;}
+.canvas-controls {position:absolute;bottom:16px;right:16px;display:flex;align-items:center;gap:4px;border:1px solid #495143;background:#21291f;border-radius:7px;box-shadow:0 4px 15px #0004;padding:3px;cursor:default;}
+.canvas-controls .btn {border:0;background:transparent;font-size:11px;}
+.canvas-controls .btn:hover {background:#36452b;}
+#canvas-scale {font:10px var(--mono);color:var(--muted);min-width:40px;text-align:center;}
+.graph-full-description {white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.75;margin:18px 0;}
+.graph-tags>span {font-size:11px;padding:4px 7px;background:#303e28;color:var(--lime);border-radius:4px;}
+.export-columns {display:grid;grid-template-columns:1fr 1fr;gap:24px;}
+.export-columns h3 {font-size:13px;font-weight:600;margin:8px 0 15px;}
+.export-selection {max-height:330px;overflow:auto;scrollbar-width:thin;}
+.export-project {border:1px solid var(--line);border-radius:6px;padding:10px;margin:0 0 12px;min-width:0;}
+.export-project legend {padding:0 5px;max-width:100%;}
+.export-folder {margin:8px 0 8px 8px;}
+.export-linked {margin:20px 0 10px;}
+.export-columns .check {margin-bottom:10px;overflow-wrap:anywhere;}
+#export-form label.check {display:flex;align-items:center;gap:8px;}
+.export-columns small {font-size:11px;line-height:1.6;}
+#export-preview {font-size:12px;line-height:1.8;background:#171c18;border:1px solid var(--line);border-radius:6px;padding:12px;color:var(--muted);}
+@media(max-width:560px) {
+ .export-columns {grid-template-columns:1fr;gap:8px;}
+ .canvas-controls {right:8px;bottom:8px;gap:0;}
+ .canvas-controls .btn {padding:5px 7px;}
+ .canvas-hint {font-size:9px;left:8px;}
+}
+
 .sticky {
   position:absolute;
   width:225px;
