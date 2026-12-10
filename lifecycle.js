@@ -40,7 +40,8 @@ function requestLifeAction(action,ids){
 }
 async function executeLifeAction(){
  const action=pendingLifeAction;if(!action)return;const button=dlg.querySelector('[data-life-act="confirm-action"]');if(button?.disabled)return;if(button)button.disabled=true;
- const ok=await alter(d=>{for(const id of action.ids){const r=lifeLookup(d,id);if(!r||(r.item.lifecycleRev||0)!==action.revisions[id])throw Error('Состояние объекта изменилось. Обновите список и повторите действие.');}if(action.action==='purge')purgeObjects(d,action.ids);else for(const id of action.ids)changeObjectState(d,id,action.action,action.revisions[id]);});
+ const rows=action.ids.map(id=>lookup(db,id)),canvasFolder=rows[0]?.item.folder,canvasOnly=action.action!=='purge'&&rows.every(r=>r?.type==='note'&&r.item.folder===canvasFolder),write=canvasOnly?fn=>canvasTransaction(canvasFolder,fn):alter;
+ const ok=await write(d=>{for(const id of action.ids){const r=lifeLookup(d,id);if(!r||(r.item.lifecycleRev||0)!==action.revisions[id])throw Error('Состояние объекта изменилось. Обновите список и повторите действие.');}if(action.action==='purge')purgeObjects(d,action.ids);else for(const id of action.ids)changeObjectState(d,id,action.action,action.revisions[id]);});
  if(!ok){if(button)button.disabled=false;return;}
  pendingLifeAction=null;closeDialog();render();
  if(action.manager)lifecycleManager();
@@ -50,10 +51,12 @@ async function executeLifeAction(){
 }
 function moveObjectModal(id){
  const r=lookup(db,id);if(!r||r.item.deletedAt){notify('Сначала восстановите объект.');return;}
+ if(r.type==='message'&&r.item.threadId){notify('Ответ переносится вместе с веткой. Откройте исходное сообщение.');return;}
  const options=db.folders.filter(f=>f.id!==r.item.folder).map(f=>[f.id,db.projects.find(p=>p.id===f.project).title+' / '+f.title]);
  if(!options.length){notify('Создайте ещё одну папку для переноса.');return;}
  modal('move-object','Переместить объект',`<form id="move-object-form" ${did(id)} data-revision="${r.item.lifecycleRev||0}"><p>${e(labelOf(r.item))}</p>${select('folder','Целевая папка',options,options[0][0])}<div id="move-object-stage"></div><label class="check"><input name="enableModule" type="checkbox" checked>Показать раздел «${moduleNames[typeView[r.type]]}» в целевой папке</label><p class="muted">ID и связи сохранятся. Пользовательские поля переедут со значениями; новые поля будут скрыты в обзоре. Конфликтующие схемы полей сохранятся раздельно.</p>${saveBar('Переместить')}</form>`);
  updateMoveStages();
+ if(r.type==='message'){const count=db.messages.filter(m=>m.threadId===id).length;const p=document.createElement('p');p.className='dialog-notice';p.textContent='Сообщение и вся ветка ('+count+' ответов) перейдут в канал «Общий» целевой папки. ID, состояния и вложения сохранятся.';$('#move-object-form').prepend(p);}
 }
 function updateMoveStages(){const form=$('#move-object-form');if(!form)return;const r=lookup(db,form.dataset.id),target=db.folders.find(f=>f.id===form.elements.folder.value);$('#move-object-stage').innerHTML=r?.type==='task'?select('stage','Столбец целевого канбана',boardStages(target).map(s=>[s.id,s.name]),boardStages(target).some(s=>s.id===r.item.stage)?r.item.stage:boardStages(target)[0].id):'';}
 async function cleanupTrash(){if(damaged||!expiredObjectIds(db).length)return;const ok=await alter(d=>purgeObjects(d,expiredObjectIds(d)));if(ok){if(!dlg.open)render();else if(dialogKind==='lifecycle')refreshLifeManager();else if(dialogKind==='deleted-detail'){closeDialog();if(folder)route(view,folder.id,'',true);}}}

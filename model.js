@@ -131,18 +131,20 @@ function validModel(db){
  }
  const ps=new Set(db.projects.map(x=>x.id)),fs=new Set(db.folders.map(x=>x.id));
  if(db.projects.some(x=>!str(x.description)||!db.folders.some(f=>f.project===x.id))||db.folders.some(f=>!ps.has(f.project)||!str(f.sprint)))return false;
- if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||!['gray','amber','violet','green'].includes(s.tone)))))return false;
+ if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||(!['gray','amber','violet','green'].includes(s.tone)||s.complete!==undefined&&typeof s.complete!=='boolean')))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;
  if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!boardStages(db.folders.find(f=>f.id===t.folder)).some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;
- if(db.notes.some(n=>!str(n.body)||!num(n.x)||!num(n.y)||!['mint','violet','peach'].includes(n.color)))return false;
- if(db.events.some(e=>!day(e.day)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)||!str(e.body)||![0,5,10,30,60].includes(e.remind)))return false;
- if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)))return false;
+ if(db.notes.some(n=>!str(n.body)||!num(n.x)||!num(n.y)||!['mint','violet','peach'].includes(n.color)||!validCanvasElement(n)||!validCanvasRelations(n,db)))return false;
+ if(db.events.some(e=>!validCalendarEvent(e)||e.participants?.some(id=>!owned(id))))return false;
+ if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)||!Number.isFinite(new Date(m.at).getTime())))return false;
+ if(!validChat(db))return false;
  if(!validProperties(db))return false;
  if(!validGraphs(db))return false;
  if(!validDocuments(db))return false;
  if(db.settings!==undefined&&(!db.settings||typeof db.settings!=='object'||Array.isArray(db.settings)||db.settings.trashRetentionDays!==undefined&&(!Number.isInteger(db.settings.trashRetentionDays)||db.settings.trashRetentionDays<0||db.settings.trashRetentionDays>365)))return false;
+ if(db.settings?.calendarTimeZone!==undefined&&!calValidZone(db.settings.calendarTimeZone))return false;
  if(db.folders.some(f=>f.canvasViewport!==undefined&&(!f.canvasViewport||!num(f.canvasViewport.x)||!num(f.canvasViewport.y)||!num(f.canvasViewport.zoom)||f.canvasViewport.zoom<.15||f.canvasViewport.zoom>3)))return false;
- return db.files.every(f=>str(f.mime)&&(Object.hasOwn(assetPaths,f.asset)||(Number.isSafeInteger(f.size)&&f.size>=0&&str(f.base64)&&f.base64.length===4*Math.ceil(f.size/3)&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.base64))));
+ return db.files.every(f=>validFileRecord(f,db.people));
 }
 function moveTask(db,id,stage,beforeId){
  const index=db.tasks.findIndex(t=>t.id===id);
@@ -196,7 +198,7 @@ function graphExample(){
 }
 const documentBlockTypes={paragraph:'Абзац',h1:'Заголовок 1',h2:'Заголовок 2',h3:'Заголовок 3',h4:'Заголовок 4',h5:'Заголовок 5',h6:'Заголовок 6',bullet:'Список',number:'Нумерованный список',check:'Чек-лист',quote:'Цитата',code:'Код',table:'Таблица',divider:'Разделитель'};
 function validDocuments(model){
- return model.documents.every(d=>Number.isSafeInteger(d.revision)&&d.revision>0&&Number.isFinite(d.createdAt)&&Number.isFinite(d.updatedAt)&&model.people.some(p=>p.id===d.owner)&&Array.isArray(d.tags)&&d.tags.length<=30&&d.tags.every(t=>typeof t==='string'&&t.trim()&&t.length<=80)&&new Set(d.tags).size===d.tags.length&&Array.isArray(d.blocks)&&d.blocks.length<=2000&&new Set(d.blocks.map(b=>b?.id)).size===d.blocks.length&&d.blocks.every(b=>b&&typeof b.id==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(b.id)&&Object.hasOwn(documentBlockTypes,b.kind)&&typeof b.text==='string'&&b.text.length<=200000&&(b.kind!=='check'||typeof b.checked==='boolean'))&&d.blocks.reduce((n,b)=>n+b.text.length,0)<=1000000);
+ return model.documents.every(d=>typeof d.title==='string'&&d.title.trim()&&Number.isSafeInteger(d.revision)&&d.revision>0&&Number.isFinite(d.createdAt)&&Number.isFinite(d.updatedAt)&&model.people.some(p=>p.id===d.owner)&&Array.isArray(d.tags)&&d.tags.length<=30&&d.tags.every(t=>typeof t==='string'&&t.trim()&&t.length<=80)&&new Set(d.tags).size===d.tags.length&&Array.isArray(d.blocks)&&d.blocks.length<=2000&&new Set(d.blocks.map(b=>b?.id)).size===d.blocks.length&&d.blocks.every(b=>b&&typeof b.id==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(b.id)&&Object.hasOwn(documentBlockTypes,b.kind)&&typeof b.text==='string'&&b.text.length<=200000&&(b.kind!=='check'||typeof b.checked==='boolean'))&&d.blocks.reduce((n,b)=>n+b.text.length,0)<=1000000&&validDocumentHistory(d,model));
 }
 function resolveWiki(model,target,sourceFolder=''){
  const [key,anchor='']=target.trim().split('#');let ref=lookup(model,key);
@@ -208,7 +210,13 @@ function resolveWiki(model,target,sourceFolder=''){
 function objectText(item){return [item.title,item.body,...(item.tags||[]),...(item.blocks||[]).map(b=>b.text)].filter(Boolean).join(' ');}
 function objectLinks(model,item){
  const ids=new Set(item.links||[]);
+   if(item.canvasKind==='image'&&item.imageFile)ids.add(item.imageFile);
+   if(item.canvasFrame)ids.add(item.canvasFrame);
+   if(item.canvasKind==='frame')for(const member of model.notes)if(member.canvasFrame===item.id&&member.folder===item.folder)ids.add(member.id);
+   for(const anchor of [item.arrowFrom,item.arrowTo])if(anchor?.id)ids.add(anchor.id);
+ if(model.messages.some(m=>m.id===item.id)){for(const a of item.attachments||[])ids.add(a.fileId);if(item.threadId)ids.add(item.threadId);if(item.replyTo)ids.add(item.replyTo);for(const reply of model.messages)if(reply.threadId===item.id)ids.add(reply.id);}
  for(const b of item.blocks||[]){if(b.kind==='code')continue;for(const m of b.text.replace(/`[^`]*`/g,'').matchAll(/!?\[\[([^\]\n]+)\]\]/g)){const ref=resolveWiki(model,m[1].split('|')[0],item.folder);if(ref)ids.add(ref.item.id);}}
+ for(const version of item.history||[]){for(const id of version.links||[])ids.add(id);for(const b of version.blocks||[])if(b.kind!=='code')for(const m of b.text.replace(/`[^`]*`/g,'').matchAll(/!?\[\[([^\]\n]+)\]\]/g)){const ref=resolveWiki(model,m[1].split('|')[0],version.sourceFolder||item.folder);if(ref)ids.add(ref.item.id);}}
  return [...ids];
 }
 function markdownBlocks(source){
@@ -242,14 +250,17 @@ function documentMarkdown(doc){
   return b.text;
  }).join('\n\n')+'\n';
 }
-function commitDocument(model,draft,expectedRevision){
+function commitDocument(model,draft,expectedRevision,options={}){
  const old=model.documents.find(d=>d.id===draft.id);
  if(old)requireActive(old);
  if(old&&old.folder!==draft.folder)throw Error('Документ перемещён в другую папку. Откройте редактор заново.');
  if(expectedRevision&&!old)throw Error('Документ удалён в другой вкладке. Черновик остался в редакторе.');
  if(old&&old.revision!==expectedRevision)throw Error('Документ изменён в другой вкладке. Сравните сохранённый текст с черновиком перед повторной записью.');
- const now=Date.now(),item={...old,...structuredClone(draft),links:old?.links||draft.links||[],revision:(old?.revision||0)+1,createdAt:old?.createdAt||now,updatedAt:now};
+ const now=Date.now(),item={...old,...structuredClone(draft),links:options.restoreLinks?draft.links||[]:old?.links||draft.links||[],revision:(old?.revision||0)+1,createdAt:old?.createdAt||now,updatedAt:now};
+ if(options.replaceProps)for(const key of Object.keys(item).filter(propertyKey))if(!Object.hasOwn(draft,key))delete item[key];
  delete item.expectedRevision;
+ if(old){if(JSON.stringify(documentContent(old))===JSON.stringify(documentContent(item)))return old;rotateDocumentVersion(item,old,options.actor||draft.owner,options.reason||'Редактирование',now);}
+ else{item.history=[];item.versionId=uid();item.versionAt=now;item.versionBy=options.actor||draft.owner;item.versionReason=options.reason||'Создание документа';}
  if(old)for(const key of ['archivedAt','deletedAt','lifecycleRev']){delete item[key];if(old[key]!==undefined)item[key]=old[key];}
  if(old)Object.assign(old,item);else model.documents.push(item);
  return item;
@@ -281,12 +292,13 @@ function purgeObjects(model,ids){
 }
 function trashRetentionDays(model){return model.settings?.trashRetentionDays??30;}
 function expiredObjectIds(model,now=Date.now()){const days=trashRetentionDays(model);return days?lifeRecords(model).filter(r=>r.item.deletedAt&&now-r.item.deletedAt>=days*86400000).map(r=>r.item.id):[];}
-function moveWorkspaceObject(model,id,targetFolder,stage,expected){
+function moveWorkspaceObject(model,id,targetFolder,stage,expected,chatSingle=false){
  const ref=lookup(model,id),target=model.folders.find(f=>f.id===targetFolder);if(!ref||!target)throw Error('Объект или папка недоступны.');
  const item=ref.item,source=model.folders.find(f=>f.id===item.folder);
- if(item.deletedAt)throw Error('Сначала восстановите объект из корзины.');
+ if(item.deletedAt&&!chatSingle)throw Error('Сначала восстановите объект из корзины.');
  if(expected!==undefined&&(item.lifecycleRev||0)!==expected)throw Error('Объект уже перемещён или изменил состояние. Откройте окно переноса заново.');
  if(source.id===target.id)return item;
+ if(ref.type==='message'&&!chatSingle)return moveChatThread(model,id,targetFolder,stage,expected);
  if(ref.type==='task'&&!boardStages(target).some(s=>s.id===stage))throw Error('Выберите столбец целевого канбана.');
  const definitionsToAdd=[],remap=[];
  for(const key of Object.keys(item).filter(propertyKey)){
@@ -294,14 +306,260 @@ function moveWorkspaceObject(model,id,targetFolder,stage,expected){
   const existing=definitions(target,ref.type).find(d=>d.id===key);
   const compatible=existing&&existing.kind===definition.kind&&(existing.kind!=='choice'||JSON.stringify(existing.options)===JSON.stringify(definition.options));
   if(compatible)continue;
-  const newKey=existing?'prop_'+uid():key;
-  definitionsToAdd.push({...structuredClone(definition),id:newKey,active:true,visible:false});if(newKey!==key)remap.push([key,newKey]);
+  const reusable=existing&&definitions(target,ref.type).find(d=>d.name===definition.name&&d.kind===definition.kind&&(d.kind!=='choice'||JSON.stringify(d.options)===JSON.stringify(definition.options)));
+  const newKey=reusable?reusable.id:existing?'prop_'+uid():key;
+  if(!reusable)definitionsToAdd.push({...structuredClone(definition),id:newKey,active:true,visible:false});if(newKey!==key)remap.push([key,newKey]);
  }
  if(definitionsToAdd.length){target.fields??={};target.fields[ref.type]??=[];target.fields[ref.type].push(...definitionsToAdd);}
- for(const doc of model.documents){let changed=false;for(const b of doc.blocks)if(b.kind!=='code')b.text=b.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [key,...label]=inside.split('|'),r=resolveWiki(model,key,doc.folder);if(!r||(doc.id!==id&&r.item.id!==id)||key.split('#')[0]===r.item.id)return token;changed=true;return (token.startsWith('!')?'!':'')+'[['+r.item.id+(r.anchor?'#'+r.anchor:'')+'|'+(label.join('|')||r.item.title||key)+']]';});if(changed&&doc.id!==id){doc.revision++;doc.updatedAt=Date.now();}}
+ for(const doc of model.documents){const before=structuredClone(doc);let changed=false;for(const b of doc.blocks)if(b.kind!=='code')b.text=b.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [key,...label]=inside.split('|'),r=resolveWiki(model,key,doc.folder);if(!r||(doc.id!==id&&r.item.id!==id)||key.split('#')[0]===r.item.id)return token;changed=true;return (token.startsWith('!')?'!':'')+'[['+r.item.id+(r.anchor?'#'+r.anchor:'')+'|'+(label.join('|')||r.item.title||key)+']]';});if(changed){rotateDocumentVersion(doc,before,doc.owner,'Обновление ссылок при переносе');if(doc.id!==id){doc.revision++;doc.updatedAt=Date.now();}}}
  for(const [oldKey,newKey] of remap){item[newKey]=item[oldKey];delete item[oldKey];}
  item.folder=target.id;item.lifecycleRev=(item.lifecycleRev||0)+1;
  if(ref.type==='task'){item.stage=stage;item.posRev=(item.posRev||0)+1;const index=model.tasks.indexOf(item);model.tasks.splice(index,1);const first=model.tasks.findIndex(t=>t.folder===target.id&&t.stage===stage);if(first<0)model.tasks.push(item);else model.tasks.splice(first,0,item);}
  if(ref.type==='document'){item.revision++;item.updatedAt=Date.now();}
  return item;
+}
+
+function canvasCanRotate(n){return n.canvasKind!=='frame'&&!(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo));}
+function validCanvasRotation(n){return n.rotation===undefined||Number.isFinite(n.rotation)&&n.rotation>=-180&&n.rotation<=180&&(canvasCanRotate(n)||n.rotation===0);}
+function canvasNormalizeAngle(value){return ((value+180)%360+360)%360-180;}
+function canvasRotatePoint(point,center,degrees){const angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),x=point.x-center.x,y=point.y-center.y;return {x:center.x+x*c-y*s,y:center.y+x*s+y*c};}
+function canvasUnionBounds(boxes){const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));return {x,y,width:Math.max(...boxes.map(b=>b.x+b.width))-x,height:Math.max(...boxes.map(b=>b.y+b.height))-y};}
+function canvasElementBounds(model,n,sizes){
+ if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))return canvasArrowGeometry(model,n,sizes);
+ const size=n.canvasKind?canvasElementSize(n):sizes?.get(n.id)||canvasElementSize(n),center={x:n.x+size.width/2,y:n.y+size.height/2},points=[[0,0],[size.width,0],[0,size.height],[size.width,size.height]].map(([x,y])=>canvasRotatePoint({x:n.x+x,y:n.y+y},center,n.rotation||0));
+ return canvasUnionBounds(points.map(p=>({...p,width:0,height:0})));
+}
+function canvasResizeGeometry(original,point,grip={x:0,y:0}){
+ const rotation=original.rotation||0,center={x:original.x+original.width/2,y:original.y+original.height/2},fixed=canvasRotatePoint(original,center,rotation),delta=canvasRotatePoint({x:point.x-grip.x,y:point.y-grip.y},fixed,-rotation),width=Math.max(40,Math.min(4000,delta.x-fixed.x)),height=Math.max(40,Math.min(4000,delta.y-fixed.y)),nextCenter=canvasRotatePoint({x:fixed.x+width/2,y:fixed.y+height/2},fixed,rotation);
+ return {x:nextCenter.x-width/2,y:nextCenter.y-height/2,width,height};
+}
+function validCanvasElement(n){
+ if(!validCanvasRotation(n)||!validCanvasAutoProperties(n))return false;
+ if(n.canvasKind===undefined)return true;
+ return ['rect','ellipse','diamond','arrow','image','frame','line','draw'].includes(n.canvasKind)&&Number.isFinite(n.width)&&n.width>=40&&n.width<=4000&&Number.isFinite(n.height)&&n.height>=40&&n.height<=4000&&/^#[a-fA-F0-9]{6}$/.test(n.stroke)&&typeof n.arrowBack==='boolean'&&typeof n.arrowDown==='boolean'&&(n.arrowAxis===undefined||['diagonal','horizontal','vertical'].includes(n.arrowAxis))&&(n.canvasKind!=='image'||typeof n.imageFile==='string'&&typeof n.imageVersion==='string')&&validCanvasStroke(n);
+}
+function validCanvasStroke(n){
+ if(!['line','draw'].includes(n.canvasKind))return n.canvasPoints===undefined&&n.strokeWidth===undefined;
+ const points=n.canvasPoints;
+ return Number.isFinite(n.strokeWidth)&&n.strokeWidth>=1&&n.strokeWidth<=20&&Array.isArray(points)&&points.length>=2&&points.length<=2048&&(n.canvasKind!=='line'||points.length===2)&&points.every(p=>Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&v>=0&&v<=1))&&points.some(p=>p[0]!==points[0][0]||p[1]!==points[0][1]);
+}
+function canvasStrokeRecord({id,folder,kind,stroke='#c3ed89',strokeWidth=3},points){
+ if(!['line','draw'].includes(kind)||!Array.isArray(points)||points.length<2||points.length>2048||kind==='line'&&points.length!==2||points.some(p=>!p||!Number.isFinite(p.x)||!Number.isFinite(p.y))||!/^#[a-fA-F0-9]{6}$/.test(stroke)||!Number.isFinite(strokeWidth)||strokeWidth<1||strokeWidth>20)throw Error('Проверьте точки, цвет и толщину линии.');
+ const left=Math.min(...points.map(p=>p.x)),right=Math.max(...points.map(p=>p.x)),top=Math.min(...points.map(p=>p.y)),bottom=Math.max(...points.map(p=>p.y)),pad=strokeWidth/2+2;
+ if(right-left<1&&bottom-top<1)return null;
+ const width=Math.max(40,right-left+pad*2),height=Math.max(40,bottom-top+pad*2),x=left-(width-(right-left))/2,y=top-(height-(bottom-top))/2;
+ if(!Number.isFinite(width)||!Number.isFinite(height)||!Number.isFinite(x)||!Number.isFinite(y)||width>4000||height>4000)throw Error('Линия не помещается в рамку до 4000 × 4000. Разделите рисунок на несколько штрихов.');
+ const record={id,folder,title:kind==='line'?'Линия':'Рисунок',body:'',color:'mint',links:[],canvasKind:kind,x,y,width,height,stroke,strokeWidth,arrowBack:false,arrowDown:true,canvasPoints:points.map(p=>[(p.x-x)/width,(p.y-y)/height])};
+ if(!validCanvasElement(record))throw Error('Некорректная геометрия линии.');return record;
+}
+function canvasElementSize(n){return {width:n.canvasKind||n.canvasSizing?n.width:225,height:n.canvasKind||n.canvasSizing?n.height:160};}
+function validCanvasRelations(n,model){if(n.canvasSizing){const parent=canvasAutoParent(model,n);if(parent&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'&&((n.rotation||0)!==0||n.canvasGroup||canvasAutoMode(n,a)==='fill'&&canvasAutoMode(parent,a)==='hug')))return false;}const id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(n.canvasGroup!==undefined&&!id(n.canvasGroup))return false;if(n.canvasFrame!==undefined){if(!id(n.canvasFrame)||n.canvasKind==='frame'||n.canvasFrame===n.id)return false;const target=lookup(model,n.canvasFrame);if(target&&(target.type!=='note'||target.item.canvasKind!=='frame'))return false;}return ['arrowFrom','arrowTo'].every(key=>n[key]===undefined||n[key]===null||n.canvasKind==='arrow'&&n[key]&&id(n[key].id)&&n[key].id!==n.id&&['left','right','top','bottom'].includes(n[key].side));}
+function canvasArrowGeometry(model,n,sizes){
+ const w=n.width,h=n.height;let a={x:n.x+(n.arrowAxis==='vertical'?w/2:n.arrowBack?w-12:12),y:n.y+(n.arrowAxis==='horizontal'?h/2:n.arrowDown?12:h-12)},b={x:n.x+(n.arrowAxis==='vertical'?w/2:n.arrowBack?12:w-12),y:n.y+(n.arrowAxis==='horizontal'?h/2:n.arrowDown?h-12:12)};let missing=false;
+ const resolve=(anchor,fallback)=>{if(!anchor)return fallback;const target=model.notes.find(t=>t.id===anchor.id&&t.folder===n.folder&&isActive(t)&&t.canvasKind!=='arrow');if(!target){missing=true;return fallback;}const size=target.canvasKind?canvasElementSize(target):sizes?.get(target.id)||canvasElementSize(target),side=anchor.side;return canvasRotatePoint({x:target.x+(side==='left'?0:side==='right'?size.width:size.width/2),y:target.y+(side==='top'?0:side==='bottom'?size.height:size.height/2)},{x:target.x+size.width/2,y:target.y+size.height/2},target.rotation||0);};a=resolve(n.arrowFrom,a);b=resolve(n.arrowTo,b);
+ const x=Math.min(a.x,b.x)-20,y=Math.min(a.y,b.y)-20;return {x,y,width:Math.max(40,Math.abs(a.x-b.x)+40),height:Math.max(40,Math.abs(a.y-b.y)+40),a:{x:a.x-x,y:a.y-y},b:{x:b.x-x,y:b.y-y},missing};
+}
+function canvasMovePlan(model,folderId,ids){
+ const wanted=new Set(ids),active=model.notes.filter(n=>n.folder===folderId&&isActive(n)),groups=new Set(),frames=new Set();let size=-1;
+ while(size!==wanted.size){size=wanted.size;for(const n of active)if(wanted.has(n.id)){if(n.canvasGroup)groups.add(n.canvasGroup);if(n.canvasKind==='frame')frames.add(n.id);}for(const n of active)if(groups.has(n.canvasGroup)||frames.has(n.canvasFrame))wanted.add(n.id);}
+ const groupStamps=canvasMembershipStamps(active,'canvasGroup'),frameStamps=canvasMembershipStamps(active,'canvasFrame');
+ return active.filter(n=>wanted.has(n.id)).map(n=>({id:n.id,x:n.x,y:n.y,expected:boardStamp(n),group:n.canvasGroup||'',groupStamp:n.canvasGroup?groupStamps.get(n.canvasGroup):'',frameStamp:n.canvasKind==='frame'?frameStamps.get(n.id)||'[]':undefined,folderId}));
+}
+function canvasMembershipStamp(notes,key,id){return boardStamp(notes.filter(n=>isActive(n)&&n[key]===id).map(n=>n.id).sort());}
+function canvasMembershipStamps(notes,key){const groups=new Map();for(const n of notes)if(isActive(n)&&n[key]){if(!groups.has(n[key]))groups.set(n[key],[]);groups.get(n[key]).push(n.id);}return new Map([...groups].map(([id,members])=>[id,boardStamp(members.sort())]));}
+function validateCanvasPlan(model,plan){
+ if(!plan.length)throw Error('Выберите элементы доски.');
+ const notes=new Map(model.notes.map(n=>[n.id,n])),folders=new Map();for(const p of plan){const n=requireActive(notes.get(p.id));if(n.folder!==p.folderId||boardStamp(n)!==p.expected)throw Error('Элемент или группа изменились. Повторите действие.');if(!folders.has(p.folderId)){const active=model.notes.filter(n=>n.folder===p.folderId);folders.set(p.folderId,{groups:canvasMembershipStamps(active,'canvasGroup'),frames:canvasMembershipStamps(active,'canvasFrame')});}const stamps=folders.get(p.folderId);if(p.group&&(stamps.groups.get(p.group)||'[]')!==p.groupStamp)throw Error('Состав группы изменился. Повторите действие.');if(p.frameStamp!==undefined&&(stamps.frames.get(p.id)||'[]')!==p.frameStamp)throw Error('Состав фрейма изменился. Повторите действие.');}
+}
+function moveCanvasBatch(model,plan,dx,dy){if(!Number.isFinite(dx)||!Number.isFinite(dy)||plan.some(p=>!Number.isFinite(p.x+dx)||!Number.isFinite(p.y+dy)))throw Error('Некорректное перемещение.');validateCanvasPlan(model,plan);if(dx||dy)canvasAssertFreeTransform(model,plan);for(const p of plan)Object.assign(model.notes.find(n=>n.id===p.id),{x:p.x+dx,y:p.y+dy});}
+
+function canvasChange(before,after,folderId){
+ const a=before.filter(n=>n.folder===folderId),b=after.filter(n=>n.folder===folderId),ids=new Set([...a,...b].map(n=>n.id)),changes=[];
+ for(const id of ids){const old=a.find(n=>n.id===id)||null,next=b.find(n=>n.id===id)||null;if(boardStamp(old)!==boardStamp(next))changes.push({id,before:structuredClone(old),after:structuredClone(next)});}
+ const oldOrder=a.map(n=>n.id),newOrder=b.map(n=>n.id),ordered=boardStamp(oldOrder)!==boardStamp(newOrder),records=changes.flatMap(c=>[c.before,c.after]).filter(Boolean);
+ const state=(list,key,ids)=>Object.fromEntries([...ids].map(id=>[id,list.filter(n=>isActive(n)&&n[key]===id).map(n=>n.id).sort()])),groupIds=new Set(records.map(n=>n.canvasGroup).filter(Boolean)),frameIds=new Set(records.flatMap(n=>[n.canvasFrame,n.canvasKind==='frame'?n.id:null]).filter(Boolean));
+ return changes.length||ordered?{folderId,changes,oldOrder,newOrder,ordered,groups:{before:state(a,'canvasGroup',groupIds),after:state(b,'canvasGroup',groupIds)},frames:{before:state(a,'canvasFrame',frameIds),after:state(b,'canvasFrame',frameIds)}}:null;
+}
+function applyCanvasChange(model,change,undo){
+ const expected=undo?'after':'before',desired=undo?'before':'after',order=undo?change.oldOrder:change.newOrder,expectedOrder=undo?change.newOrder:change.oldOrder;
+ for(const [section,key,label] of [['groups','canvasGroup','группы'],['frames','canvasFrame','фрейма']])for(const [id,ids] of Object.entries(change[section]?.[expected]||{}))if(canvasMembershipStamp(model.notes.filter(n=>n.folder===change.folderId),key,id)!==boardStamp(ids))throw Error('Состав '+label+' изменён. Отмена недоступна.');
+ if(!model.folders.some(f=>f.id===change.folderId))throw Error('Папка отсутствует.');
+ if(change.ordered&&boardStamp(model.notes.filter(n=>n.folder===change.folderId).map(n=>n.id))!==boardStamp(expectedOrder))throw Error('Порядок доски изменён. Отмена недоступна.');
+ for(const c of change.changes){const current=model.notes.find(n=>n.id===c.id)||null;if(boardStamp(current)!==boardStamp(c[expected])||!current&&c[desired]&&lookup(model,c.id))throw Error('Объект изменён после действия. Отмена не перезаписывает новые правки.');}
+ const next=structuredClone(model);
+ for(const c of change.changes){const at=next.notes.findIndex(n=>n.id===c.id);if(at>=0){if(c[desired])next.notes[at]=structuredClone(c[desired]);else next.notes.splice(at,1);}else if(c[desired])next.notes.push(structuredClone(c[desired]));}
+ const rank=new Map(order.map((id,i)=>[id,i]));if(change.ordered)next.notes=[...next.notes.filter(n=>n.folder!==change.folderId),...next.notes.filter(n=>n.folder===change.folderId).sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))];
+ if(!validModel(next))throw Error('Действие несовместимо с текущими данными.');Object.assign(model,next);
+}
+function commitCanvasElement(model,record,expected,framePlan){
+ const old=model.notes.find(n=>n.id===record.id);
+ if(expected!==undefined){requireActive(old);if(boardStamp(old)!==expected)throw Error('Элемент изменён или перемещён. Откройте редактор заново.');}else if(old)throw Error('Элемент уже существует.');
+ const next=structuredClone(model);
+ if(old?.canvasKind==='frame'&&(old.x!==record.x||old.y!==record.y)){if(!framePlan||!framePlan.some(p=>p.id===old.id))throw Error('Обновите состав фрейма перед перемещением.');moveCanvasBatch(next,framePlan,record.x-old.x,record.y-old.y);}
+ const index=next.notes.findIndex(n=>n.id===record.id);if(index<0)next.notes.push(structuredClone(record));else next.notes[index]=structuredClone(record);
+ reflowCanvasLayouts(next);
+ if(!validModel(next))throw Error('Проверьте размеры и свойства элемента.');Object.assign(model,next);return record;
+}
+function canvasFrameBounds(model,ids,sizes){
+ const notes=model.notes.filter(n=>ids.includes(n.id));if(!notes.length)throw Error('Выберите элементы для фрейма.');
+ const boxes=notes.map(n=>canvasElementBounds(model,n,sizes));
+ const x=Math.floor(Math.min(...boxes.map(n=>n.x))-32),y=Math.floor(Math.min(...boxes.map(n=>n.y))-64),width=Math.max(240,Math.ceil(Math.max(...boxes.map(n=>n.x+n.width))+32-x)),height=Math.max(160,Math.ceil(Math.max(...boxes.map(n=>n.y+n.height))+32-y));
+ if(width>4000||height>4000)throw Error('Выбор не помещается во фрейм до 4000 × 4000. Сблизьте элементы.');return {x,y,width,height};
+}
+function setCanvasFrameMembers(model,plan,frameId,expected){
+ validateCanvasPlan(model,plan);const members=plan.map(p=>model.notes.find(n=>n.id===p.id));if(members.some(n=>n.canvasKind==='frame'))throw Error('Вложенные фреймы не поддерживаются.');
+ const target=frameId?requireActive(model.notes.find(n=>n.id===frameId)):null;
+ if(target&&(target.canvasKind!=='frame'||target.folder!==plan[0].folderId||boardStamp(target)!==expected))throw Error('Фрейм изменён или недоступен. Откройте выбор заново.');
+ const next=structuredClone(model);for(const p of plan){const n=next.notes.find(n=>n.id===p.id);if(frameId)n.canvasFrame=frameId;else delete n.canvasFrame;}
+ reflowCanvasLayouts(next);
+ if(!validModel(next))throw Error('Не удалось изменить состав фрейма.');Object.assign(model,next);
+}
+function createCanvasFrame(model,record,plan){
+ validateCanvasPlan(model,plan);if(record.canvasKind!=='frame')throw Error('Выберите тип «Фрейм».');const next=structuredClone(model);commitCanvasElement(next,record);setCanvasFrameMembers(next,plan,record.id,boardStamp(record));Object.assign(model,next);return record;
+}
+function canvasTransformContext(model,folderId){return boardStamp({fields:model.folders.find(f=>f.id===folderId)?.fields?.note||[],people:model.people});}
+function makeCanvasTransformPlan(model,folderId,ids,sizes){
+ const members=canvasMovePlan(model,folderId,ids);validateCanvasPlan(model,members);const notes=new Map(model.notes.map(n=>[n.id,n])),parents=new Map(members.map(p=>[p.id,p.id]));if(ids.some(id=>!parents.has(id)))throw Error('Часть выбранных элементов недоступна.');
+ const geometry=members.map(p=>{const n=notes.get(p.id),size=n.canvasKind?canvasElementSize(n):sizes?.get(n.id)||canvasElementSize(n);if(!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0)throw Error('Не удалось определить размеры элемента.');return {id:n.id,x:n.x,y:n.y,...size,rotation:n.rotation||0,rotatable:canvasCanRotate(n)};});
+ const root=id=>{let key=id;while(parents.get(key)!==key)key=parents.get(key);while(parents.get(id)!==id){const next=parents.get(id);parents.set(id,key);id=next;}return key;},join=(a,b)=>parents.set(root(a),root(b)),groups=new Map();
+ for(const p of members){const n=notes.get(p.id);if(n.canvasGroup){if(groups.has(n.canvasGroup))join(n.id,groups.get(n.canvasGroup));else groups.set(n.canvasGroup,n.id);}if(n.canvasFrame&&parents.has(n.canvasFrame))join(n.id,n.canvasFrame);}
+ const components=new Map();for(const p of members){const key=root(p.id);if(!components.has(key))components.set(key,[]);components.get(key).push(p.id);}
+ const units=[...components.values()].map(ids=>({ids,bounds:canvasUnionBounds(ids.map(id=>canvasElementBounds(model,notes.get(id),sizes)))}));
+ return {folderId,members,geometry,units,bounds:canvasUnionBounds(units.map(u=>u.bounds)),context:canvasTransformContext(model,folderId)};
+}
+function validateCanvasTransformPlan(model,plan){validateCanvasPlan(model,plan.members);if(canvasTransformContext(model,plan.folderId)!==plan.context)throw Error('Поля или участники изменились. Откройте действие заново.');}
+function canvasRotationPatches(plan,degrees){
+ if(!Number.isFinite(degrees)||Math.abs(degrees)>360)throw Error('Укажите угол от −360 до 360°.');
+ if(plan.geometry.some(n=>!n.rotatable))throw Error('Фреймы и привязанные стрелки не поворачиваются. Выберите другие элементы или отвяжите стрелки.');
+ const angle=canvasNormalizeAngle(degrees),center={x:plan.bounds.x+plan.bounds.width/2,y:plan.bounds.y+plan.bounds.height/2};if(!angle)return [];
+ return plan.geometry.map(n=>{const next=canvasRotatePoint({x:n.x+n.width/2,y:n.y+n.height/2},center,angle);return {id:n.id,x:next.x-n.width/2,y:next.y-n.height/2,rotation:canvasNormalizeAngle(n.rotation+angle)};});
+}
+function commitCanvasTransformPatches(model,patches){
+ const next=structuredClone(model);for(const patch of patches){const n=next.notes.find(n=>n.id===patch.id);Object.assign(n,patch);if(patch.rotation===0)delete n.rotation;}
+ reflowCanvasLayouts(next);
+ if(!validModel(next))throw Error('Преобразование несовместимо с текущими данными.');Object.assign(model,next);
+}
+function rotateCanvasBatch(model,plan,degrees){validateCanvasTransformPlan(model,plan);commitCanvasTransformPatches(model,canvasRotationPatches(plan,degrees));}
+function canvasArrangementPatches(model,plan,operation){
+ canvasAssertFreeTransform(model,plan.members);
+ validateCanvasTransformPlan(model,plan);const names=['left','center','right','top','middle','bottom','distribute-x','distribute-y'];if(!names.includes(operation))throw Error('Выберите выравнивание.');const distribute=operation.startsWith('distribute-');if(plan.units.length<(distribute?3:2))throw Error(distribute?'Для распределения нужны три независимых объекта или группы.':'Выберите хотя бы два независимых объекта или группы.');
+ for(const unit of plan.units)for(const id of unit.ids){const n=model.notes.find(n=>n.id===id);if(n.canvasKind==='arrow'&&[n.arrowFrom,n.arrowTo].some(a=>a&&!unit.ids.includes(a.id)))throw Error('Выберите стрелку вместе с её целями в одной группе или отвяжите концы перед выравниванием.');}
+ const horizontal=['left','center','right','distribute-x'].includes(operation),axis=horizontal?'x':'y',size=horizontal?'width':'height',shifts=new Map();
+ if(distribute){const units=plan.units.map((unit,index)=>({...unit,index})).sort((a,b)=>a.bounds[axis]-b.bounds[axis]||a.index-b.index),first=units[0].bounds,last=units.at(-1).bounds,gap=Math.max(0,(last[axis]+last[size]-first[axis]-units.reduce((sum,u)=>sum+u.bounds[size],0))/(units.length-1));let cursor=first[axis];for(const unit of units){for(const id of unit.ids)shifts.set(id,cursor-unit.bounds[axis]);cursor+=unit.bounds[size]+gap;}}
+ else{const factor=['center','middle'].includes(operation)?0.5:['right','bottom'].includes(operation)?1:0,target=plan.bounds[axis]+plan.bounds[size]*factor;for(const unit of plan.units)for(const id of unit.ids)shifts.set(id,target-unit.bounds[axis]-unit.bounds[size]*factor);}
+ const patches=plan.geometry.map(n=>({id:n.id,x:n.x+(horizontal?shifts.get(n.id):0),y:n.y+(horizontal?0:shifts.get(n.id))}));return patches;
+}
+function arrangeCanvasBatch(model,plan,operation){commitCanvasTransformPatches(model,canvasArrangementPatches(model,plan,operation));}
+function validateCanvasLayoutUnits(model,plan){for(const unit of plan.units)for(const id of unit.ids){const n=model.notes.find(n=>n.id===id);if(n.canvasKind==='arrow'&&[n.arrowFrom,n.arrowTo].some(a=>a&&!unit.ids.includes(a.id)))throw Error('Объедините привязанную стрелку с её целями или отвяжите концы перед компоновкой.');}}
+function canvasPackPatches(plan,axis,gap){
+ if(!['x','y'].includes(axis)||!Number.isFinite(gap)||gap<0||gap>4000)throw Error('Укажите зазор от 0 до 4000.');if(plan.units.length<2)throw Error('Для ряда или колонки нужны две независимые единицы.');
+ const cross=axis==='x'?'y':'x',size=axis==='x'?'width':'height',ordered=plan.units.map((unit,index)=>({...unit,index})).sort((a,b)=>a.bounds[axis]-b.bounds[axis]||a.index-b.index),shifts=new Map();let cursor=ordered[0].bounds[axis];
+ for(const unit of ordered){for(const id of unit.ids)shifts.set(id,{[axis]:cursor-unit.bounds[axis],[cross]:plan.bounds[cross]-unit.bounds[cross]});cursor+=unit.bounds[size]+gap;}
+ return plan.geometry.map(n=>({id:n.id,x:n.x+shifts.get(n.id).x,y:n.y+shifts.get(n.id).y}));
+}
+function packCanvasBatch(model,plan,axis,gap){validateCanvasTransformPlan(model,plan);canvasAssertFreeTransform(model,plan.members);validateCanvasLayoutUnits(model,plan);commitCanvasTransformPatches(model,canvasPackPatches(plan,axis,gap));}
+function makeCanvasFrameFitPlan(model,frameId,sizes){
+ const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');const children=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n));if(!children.length)throw Error('В активном фрейме нет содержимого.');
+ return {frameId,transform:makeCanvasTransformPlan(model,frame.folder,[frame.id],sizes),bounds:canvasUnionBounds(children.map(n=>canvasElementBounds(model,n,sizes)))};
+}
+function canvasFrameFitPatch(plan,padding){
+ if(!Number.isFinite(padding)||padding<0||padding>4000)throw Error('Укажите отступ от 0 до 4000.');const b=plan.bounds,width=Math.max(40,b.width+padding*2),height=Math.max(40,b.height+padding*2+32);if(width>4000||height>4000)throw Error('Содержимое с отступами не помещается во фрейм до 4000 × 4000.');return {id:plan.frameId,x:b.x-padding,y:b.y-padding-32,width,height};
+}
+function fitCanvasFrame(model,plan,padding){validateCanvasTransformPlan(model,plan.transform);if(model.notes.find(n=>n.id===plan.frameId)?.canvasLayout)throw Error('Размером управляет автокомпоновка. Выберите Hug в настройках фрейма.');commitCanvasTransformPatches(model,[canvasFrameFitPatch(plan,padding)]);}
+// Persistent, flat frame layout. Layer order and layout order are independent.
+function canvasAutoPadding(value=16){return typeof value==='number'?{top:value,right:value,bottom:value,left:value}:structuredClone(value);}
+function canvasAutoMode(n,axis){return n.canvasSizing?.[axis]||'fixed';}
+function validCanvasAutoProperties(n){
+ const object=v=>v&&typeof v==='object'&&!Array.isArray(v),padding=p=>object(p)&&Object.keys(p).length===4&&['top','right','bottom','left'].every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=4000);
+ if(n.canvasPadding!==undefined&&(!padding(n.canvasPadding)||['frame','arrow','image','line','draw'].includes(n.canvasKind)))return false;
+ if(n.canvasSizing!==undefined){const s=n.canvasSizing;if(!object(s)||Object.keys(s).some(k=>!['width','height','minWidth','maxWidth','minHeight','maxHeight'].includes(k)))return false;
+  for(const [axis,min,max] of [['width','minWidth','maxWidth'],['height','minHeight','maxHeight']]){if(!['fixed','hug','fill'].includes(s[axis]))return false;for(const k of [min,max])if(s[k]!==undefined&&(!Number.isFinite(s[k])||s[k]<40||s[k]>4000))return false;if((s[min]??40)>(s[max]??4000))return false;if(s[axis]==='hug'&&['arrow','image','line','draw'].includes(n.canvasKind))return false;}
+  if(!Number.isFinite(n.width)||n.width<40||n.width>4000||!Number.isFinite(n.height)||n.height<40||n.height>4000)return false;
+  if(n.canvasKind==='frame'&&['width','height'].some(a=>s[a]==='fill'||s[a]==='hug'&&!n.canvasLayout))return false;
+  if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo)&&['width','height'].some(a=>s[a]!=='fixed'))return false;
+ }
+ if(n.canvasLayout!==undefined){const l=n.canvasLayout;if(n.canvasKind!=='frame'||!object(l)||Object.keys(l).some(k=>!['axis','gap','padding','align','order'].includes(k))||!['x','y'].includes(l.axis)||!Number.isFinite(l.gap)||l.gap<0||l.gap>4000||!padding(l.padding)||!['start','center','end'].includes(l.align)||!Array.isArray(l.order)||l.order.length>20000||new Set(l.order).size!==l.order.length||l.order.some(id=>typeof id!=='string'||!/^[-a-zA-Z0-9_]{1,140}$/.test(id)))return false;}
+ return true;
+}
+function canvasAutoLimit(n,axis,value){const capital=axis==='width'?'Width':'Height';return Math.round(Math.max(n.canvasSizing?.['min'+capital]??40,Math.min(n.canvasSizing?.['max'+capital]??4000,value))*100000)/100000;}
+function canvasAutoText(n,width,measure=(text,part)=>Array.from(text).length*(part==='title'?8.5:7)){
+ const p=n.canvasPadding||canvasAutoPadding(16),parts=n.canvasKind?[[n.title,'shape',20]]:[[n.title,'title',22],[n.body,'body',20]],inner=width===undefined?Infinity:Math.max(1,width-p.left-p.right);
+ let natural=0,height=0;
+ for(const [text,part,lineHeight] of parts){if(part==='body'&&!text)continue;let lines=0;for(const paragraph of String(text).split('\n')){natural=Math.max(natural,measure(paragraph,part));let line='';for(const word of paragraph.split(/(\s+)/)){if(line&&measure(line+word,part)>inner){lines++;line='';}for(const char of word){if(line&&measure(line+char,part)>inner){lines++;line='';}line+=char;}}lines++;}height+=lines*lineHeight;}
+ return {width:natural+p.left+p.right,height:height+p.top+p.bottom+(n.canvasKind?0:6)};
+}
+function canvasAutoUnits(model,frame){
+ const members=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n)),groups=new Map(),units=[];
+ for(const n of members){if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))continue;let unit=n.canvasGroup&&groups.get(n.canvasGroup);if(!unit){unit={ids:[],notes:[]};units.push(unit);if(n.canvasGroup)groups.set(n.canvasGroup,unit);}unit.ids.push(n.id);unit.notes.push(n);}
+ const rank=new Map(frame.canvasLayout.order.map((id,i)=>[id,i]));units.sort((a,b)=>Math.min(...a.ids.map(id=>rank.get(id)??Infinity))-Math.min(...b.ids.map(id=>rank.get(id)??Infinity)));
+ return units;
+}
+function canvasAutoDistribute(entries,available,axis){
+ let pending=[...entries],remaining=available;
+ while(pending.length){const share=remaining/pending.length,lower=pending.filter(n=>canvasAutoLimit(n,axis,share)>share+.00001),bounded=lower.length?lower:pending.filter(n=>canvasAutoLimit(n,axis,share)<share-.00001);if(!bounded.length){for(const n of pending)n[axis]=canvasAutoLimit(n,axis,share);break;}for(const n of bounded){n[axis]=canvasAutoLimit(n,axis,share);remaining-=n[axis];}pending=pending.filter(n=>!bounded.includes(n));}
+}
+function canvasAutoFrame(model,frame,measure){
+ const l=frame.canvasLayout,all=model.notes.filter(n=>n.canvasFrame===frame.id&&n.folder===frame.folder),known=new Set(all.map(n=>n.id));
+ l.order=[...l.order.filter(id=>known.has(id)),...all.filter(n=>!l.order.includes(n.id)).map(n=>n.id)];
+ const units=canvasAutoUnits(model,frame),p=l.padding,innerWidth=()=>Math.max(0,frame.width-p.left-p.right),innerHeight=()=>Math.max(0,frame.height-32-p.top-p.bottom);
+ for(const a of ['width','height'])frame[a]=canvasAutoLimit(frame,a,frame[a]);
+ if(canvasAutoMode(frame,'width')==='fill'||canvasAutoMode(frame,'height')==='fill')throw Error('Фрейм без родительской компоновки не может иметь размер Fill.');
+ const active=model.notes.filter(n=>n.folder===frame.folder&&isActive(n));
+ for(const u of units)for(const n of u.notes){
+  if(!n.canvasKind&&!n.canvasSizing){const size=canvasElementSize(n);n.canvasSizing={width:'fixed',height:'fixed'};Object.assign(n,size);}
+  if(n.canvasGroup&&active.some(t=>t.canvasGroup===n.canvasGroup&&t.canvasFrame!==frame.id))throw Error('Группа пересекает границу компоновки. Поместите всю группу в один фрейм.');
+  if((n.rotation||u.notes.length>1)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Для Hug/Fill разгруппируйте элемент и сбросьте его поворот. Группы и повёрнутые элементы сохраняют свой размер.');
+  for(const a of ['width','height'])if(canvasAutoMode(n,a)==='fill'&&canvasAutoMode(frame,a)==='hug')throw Error('Hug у фрейма и Fill у ребёнка по одной оси образуют цикл. Задайте фрейму фиксированный размер.');
+  if(canvasAutoMode(n,'width')==='hug')n.width=canvasAutoLimit(n,'width',canvasAutoText(n,undefined,measure).width);
+ }
+ const singles=units.filter(u=>u.notes.length===1).map(u=>u.notes[0]),bounds=u=>canvasUnionBounds(u.notes.map(n=>canvasElementBounds(model,n))),total=(axis)=>units.reduce((sum,u)=>sum+bounds(u)[axis],0)+Math.max(0,units.length-1)*l.gap;
+ const fillWidths=singles.filter(n=>canvasAutoMode(n,'width')==='fill');
+ if(l.axis==='x'){const fillIds=new Set(fillWidths.map(n=>n.id)),fixed=units.filter(u=>!fillIds.has(u.ids[0])).reduce((sum,u)=>sum+bounds(u).width,0);canvasAutoDistribute(fillWidths,innerWidth()-fixed-Math.max(0,units.length-1)*l.gap,'width');}
+ else for(const n of fillWidths)n.width=canvasAutoLimit(n,'width',innerWidth());
+ if(canvasAutoMode(frame,'width')==='hug')frame.width=canvasAutoLimit(frame,'width',(l.axis==='x'?total('width'):Math.max(0,...units.map(u=>bounds(u).width)))+p.left+p.right);
+ for(const n of singles)if(canvasAutoMode(n,'height')==='hug')n.height=canvasAutoLimit(n,'height',canvasAutoText(n,n.width,measure).height);
+ const fillHeights=singles.filter(n=>canvasAutoMode(n,'height')==='fill');
+ if(l.axis==='y'){const fillIds=new Set(fillHeights.map(n=>n.id)),fixed=units.filter(u=>!fillIds.has(u.ids[0])).reduce((sum,u)=>sum+bounds(u).height,0);canvasAutoDistribute(fillHeights,innerHeight()-fixed-Math.max(0,units.length-1)*l.gap,'height');}
+ else for(const n of fillHeights)n.height=canvasAutoLimit(n,'height',innerHeight());
+ if(canvasAutoMode(frame,'height')==='hug')frame.height=canvasAutoLimit(frame,'height',(l.axis==='y'?total('height'):Math.max(0,...units.map(u=>bounds(u).height)))+32+p.top+p.bottom);
+ let cursor=l.axis==='x'?frame.x+p.left:frame.y+32+p.top;const factor=l.align==='center'?.5:l.align==='end'?1:0;
+ for(const u of units){const b=bounds(u),x=l.axis==='x'?cursor:frame.x+p.left+(innerWidth()-b.width)*factor,y=l.axis==='y'?cursor:frame.y+32+p.top+(innerHeight()-b.height)*factor,dx=x-b.x,dy=y-b.y;for(const n of u.notes){n.x=Math.round((n.x+dx)*100000)/100000;n.y=Math.round((n.y+dy)*100000)/100000;}cursor+=(l.axis==='x'?b.width:b.height)+l.gap;}
+}
+function reflowCanvasLayouts(model,measure){
+ if(!model.notes.some(n=>n.canvasLayout||n.canvasSizing))return;
+ const next={...model,notes:structuredClone(model.notes)};
+ for(const n of next.notes)if(!validCanvasAutoProperties(n))throw Error('Проверьте параметры автокомпоновки и размеров.');
+ for(const n of next.notes.filter(isActive))if(n.canvasSizing&&n.canvasKind!=='frame'){
+  if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Привязанная стрелка следует за целями и не поддерживает Hug/Fill.');
+  for(const a of ['width','height']){if(canvasAutoMode(n,a)==='hug')n[a]=canvasAutoLimit(n,a,canvasAutoText(n,a==='height'?canvasElementSize(n).width:undefined,measure)[a]);else n[a]=canvasAutoLimit(n,a,n[a]);}
+ }
+ for(const frame of next.notes.filter(n=>n.canvasLayout&&isActive(n)))canvasAutoFrame(next,frame,measure);
+ model.notes=next.notes;
+}
+function makeCanvasAutoPlan(model,frameId){const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');return {frameId,folderId:frame.folder,expected:boardStamp(frame),members:boardStamp(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id)),context:canvasTransformContext(model,frame.folder)};}
+function validateCanvasAutoPlan(model,plan){const current=makeCanvasAutoPlan(model,plan.frameId);if(boardStamp(current)!==boardStamp(plan))throw Error('Фрейм, состав или параметры изменились. Обновите действие.');}
+function configureCanvasAuto(model,plan,layout,sizing){
+ validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);
+ if(layout)frame.canvasLayout=structuredClone(layout);else delete frame.canvasLayout;
+ frame.canvasSizing=structuredClone(sizing);if(!layout&&['width','height'].some(a=>canvasAutoMode(frame,a)!=='fixed'))throw Error('Включите ряд или колонку для размера фрейма Hug.');
+ reflowCanvasLayouts(next);if(!validModel(next))throw Error('Проверьте параметры компоновки.');model.notes=next.notes;
+}
+function reorderCanvasAuto(model,plan,id,pointOrStep){
+ if(typeof pointOrStep==='number'?!Number.isSafeInteger(pointOrStep):!pointOrStep||!Number.isFinite(pointOrStep.x)||!Number.isFinite(pointOrStep.y))throw Error('Некорректный порядок или положение элемента.');
+ validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);if(!frame.canvasLayout)throw Error('Компоновка отключена.');const units=canvasAutoUnits(next,frame),at=units.findIndex(u=>u.ids.includes(id));if(at<0)throw Error('Элемент не участвует в компоновке.');const [unit]=units.splice(at,1),axis=frame.canvasLayout.axis;
+ const to=typeof pointOrStep==='number'?Math.max(0,Math.min(units.length,at+pointOrStep)):units.filter(u=>{const b=canvasUnionBounds(u.notes.map(n=>canvasElementBounds(next,n)));return pointOrStep[axis]>b[axis]+b[axis==='x'?'width':'height']/2;}).length;
+ units.splice(to,0,unit);const flow=units.flatMap(u=>u.ids),others=frame.canvasLayout.order.filter(id=>!flow.includes(id));frame.canvasLayout.order=[...flow,...others];reflowCanvasLayouts(next);model.notes=next.notes;
+}
+function canvasAutoParent(model,n){return n?.canvasFrame&&model.notes.find(f=>f.id===n.canvasFrame&&f.folder===n.folder&&f.canvasLayout&&isActive(f));}
+function canvasAssertFreeTransform(model,members){const ids=new Set(members.map(p=>p.id));if(members.some(p=>{const frame=canvasAutoParent(model,model.notes.find(n=>n.id===p.id));return frame&&!ids.has(frame.id);}))throw Error('Положение задаёт автокомпоновка. Меняйте порядок детей, gap или настройки фрейма.');}
+function canvasSegmentDistance(point,a,b){const dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0;return Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);}
+function canvasHitTest(model,n,point,sizes,tolerance=4){
+ const size=n.canvasKind?canvasElementSize(n):sizes?.get(n.id)||canvasElementSize(n),center={x:n.x+size.width/2,y:n.y+size.height/2},local=canvasRotatePoint(point,center,-(n.rotation||0)),x=local.x-n.x,y=local.y-n.y,w=size.width,h=size.height;
+ if(n.canvasKind==='arrow'){const g=canvasArrowGeometry(model,n,sizes),points=[g.a,g.b].map(p=>canvasRotatePoint({x:p.x+g.x,y:p.y+g.y},center,n.rotation||0));return canvasSegmentDistance(point,...points)<=tolerance+2;}
+ if(['line','draw'].includes(n.canvasKind)){const points=n.canvasPoints.map(p=>({x:n.x+p[0]*w,y:n.y+p[1]*h}));return points.slice(1).some((p,i)=>canvasSegmentDistance(local,points[i],p)<=tolerance+n.strokeWidth/2);}
+ if(x < -tolerance||x>w+tolerance||y < -tolerance||y>h+tolerance)return false;
+ if(n.canvasKind==='frame')return y<=32||x<=tolerance||x>=w-tolerance||y>=h-tolerance;
+ if(n.canvasKind==='ellipse')return ((x-w/2)/(w/2+tolerance))**2+((y-h/2)/(h/2+tolerance))**2<=1;
+ if(n.canvasKind==='diamond')return Math.abs(x-w/2)/(w/2+tolerance)+Math.abs(y-h/2)/(h/2+tolerance)<=1;
+ return true;
 }

@@ -7,7 +7,7 @@ const vm=require('node:vm');
 const os=require('node:os');
 const {chromium}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core');
 const root=path.resolve(__dirname,'..'),ctx=vm.createContext({structuredClone,URL});
-for(const file of ['model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
+for(const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
 const fixture=ctx.seed();
 fixture.projects.push({id:'project',title:'DreamTeam · Прототип',description:'Рабочее пространство команды'});
 fixture.folders.push({id:'board',project:'project',title:'Разработка игры',sprint:'Текущие задачи',modules:['kanban','graph','canvas']});
@@ -65,8 +65,8 @@ const server=http.createServer((req,res)=>{
   const note=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes[0]);assert.ok(Math.abs(note.x-160)<3&&Math.abs(note.y-120)<3,'whiteboard coordinates respect scale');
   // Travel beyond the former rectangle, including left/up of the origin.
   const viewport=await page.locator('.canvas-scroll').boundingBox();
-  for(let i=0;i<5;i++){await page.mouse.move(viewport.x+80,viewport.y+140);await page.mouse.down();await page.mouse.move(viewport.x+viewport.width-120,viewport.y+viewport.height-120,{steps:6});await page.mouse.up();}
-  await page.locator('[data-act="newnote"]').click();await page.locator('#editor [name="title"]').fill('Beyond the old board');await page.locator('#editor button[type="submit"]').click();
+  await page.keyboard.down('Space');for(let i=0;i<5;i++){await page.mouse.move(viewport.x+80,viewport.y+140);await page.mouse.down();await page.mouse.move(viewport.x+viewport.width-120,viewport.y+viewport.height-120,{steps:6});await page.mouse.up();}
+  await page.keyboard.up('Space');await page.locator('[data-act="newnote"]').click();await page.locator('#editor [name="title"]').fill('Beyond the old board');await page.locator('#editor button[type="submit"]').click();
   await page.waitForFunction(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes.length===2);
   const far=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes.at(-1));assert.ok(far.x<-1000&&far.y<0,'notes can live outside the old board in negative coordinates');
   await page.locator('[data-canvas-act="fit"]').click();
@@ -120,7 +120,7 @@ const server=http.createServer((req,res)=>{
   await page.keyboard.press('Escape');await page.locator('[data-act="transfer"]').click();
   linked.workspace.projects[0].folders[0].data.canvas.viewport={x:1234,y:-5678,zoom:.5};
   await page.locator('#import-file').setInputFiles({name:'partial.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(linked))});
-  await page.locator('[data-act="confirmimport"]').click();await page.waitForSelector('.task');
+  await page.locator('#workspace-import-mode').selectOption('replace');await page.locator('#workspace-import-replace-ack').check();await page.locator('[data-act="confirmimport"]').click();await page.waitForFunction(()=>db.tasks.length===1&&dialogKind!=='workspace-import');await page.goto(base+'/#/project/board/kanban');await page.waitForSelector('.task');
   assert.equal(await page.locator('.task').count(),1);
   await page.locator('[data-act="modules"]').click();await page.locator('[name="module_canvas"]').check();await page.locator('#modules-form [type="submit"]').click();
   await page.goto(base+'/#/project/board/canvas');await page.waitForSelector('.canvas');assert.ok((await page.locator('.canvas').getAttribute('style')).includes('scale(0.5)'),'import restores its own camera instead of a stale cached viewport');

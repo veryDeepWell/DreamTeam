@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const ctx=vm.createContext({structuredClone,URL});
-for(const file of ['model.js','fields.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ctx);
+for(const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ctx);
 function fixture(){const d=ctx.seed();d.projects.push({id:'project',title:'Project',description:''});d.folders.push({id:'folder',project:'project',title:'Folder',sprint:'Sprint',modules:['kanban','graph']});return d;}
 test('old workspaces and optional graph survive JSON round trip and disabled module',()=>{
  const d=fixture();assert.ok(ctx.validModel(d));d.folders[0].graph=ctx.graphExample();assert.ok(ctx.validModel(d));

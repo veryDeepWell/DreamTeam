@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path'),vm=require('node:vm'),os=require('node:os');
 const {chromium}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core');
 const root=path.resolve(__dirname,'..'),ctx=vm.createContext({structuredClone,URL});
-for(const file of ['model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
+for(const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
 const fixture=ctx.seed();fixture.teamName='DreamTeam';fixture.people[0].name='Максим';fixture.people[0].initials='М';
 fixture.projects.push({id:'project',title:'Проект игры',description:'Документы, механики и связанные задачи'});
 fixture.folders.push({id:'design',project:'project',title:'Геймдизайн',sprint:'Разработка',modules:['kanban','files','graph']});

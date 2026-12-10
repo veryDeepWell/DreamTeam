@@ -4,10 +4,10 @@ let stick=null,canvasPan=null,canvasFrame=0,canvasTime=0;
 const canvasSaveTimers=new Map();
 function canvasState(id=folder.id){if(!canvasStates.has(id))canvasStates.set(id,{...(db.folders.find(f=>f.id===id)?.canvasViewport||{x:0,y:0,zoom:1})});return canvasStates.get(id);}
 function saveCanvasViewport(fid=folder.id){clearTimeout(canvasSaveTimers.get(fid));const camera={...canvasState(fid)};canvasSaveTimers.set(fid,setTimeout(()=>{canvasSaveTimers.delete(fid);alter(d=>{const f=d.folders.find(f=>f.id===fid);if(f)f.canvasViewport=camera;});},200));}
-function resetCanvasState(){for(const timer of canvasSaveTimers.values())clearTimeout(timer);canvasSaveTimers.clear();canvasStates.clear();stick=null;canvasPan=null;stopCanvasFrame();}
+function resetCanvasState(){cancelCanvasInteraction(false);cancelCanvasLayout();cancelCanvasRotation(false);resetCanvasDrawing();for(const timer of canvasSaveTimers.values())clearTimeout(timer);canvasSaveTimers.clear();canvasStates.clear();canvasSelections.clear();canvasHistories.clear();canvasMarquee=null;stick=null;canvasPan=null;stopCanvasFrame();}
 function canvasView(){
- const notes=scoped('notes');
- return heading('Доска',btn('newnote','plus','Заметка','primary'),'canvas',notes.length)+`<div class="canvas-scroll" aria-label="Свободная доска"><div class="canvas">${notes.map(n=>`<article class="sticky ${n.color}" data-sticky="${n.id}" style="left:${n.x}px;top:${n.y}px"><div class="sticky-handle" title="Перетащить заметку">⠿</div><button data-act="open" ${did(n.id)}><h3>${e(n.title)}</h3><p>${e(n.body)}</p>${fieldSummary('note',n)}</button>${hasField('note','links')&&definitions(folder,'note').find(d=>d.id==='links').visible?linksHtml(n.links):''}</article>`).join('')}</div><div class="canvas-hint">Тяните фон для перемещения · колесо — масштаб</div><div class="canvas-controls"><button data-canvas-act="out" class="btn" aria-label="Отдалить доску">−</button><span id="canvas-scale">100%</span><button data-canvas-act="in" class="btn" aria-label="Приблизить доску">+</button><button data-canvas-act="fit" class="btn">Все заметки</button><button data-canvas-act="home" class="btn">К началу</button></div></div>`;
+ const notes=scoped('notes').sort((a,b)=>Number(b.canvasKind==='frame')-Number(a.canvasKind==='frame'));
+ return heading('Доска',canvasCreateButtons()+btn('newnote','plus','Заметка','primary'),'canvas',notes.length)+canvasFrameNavigation()+canvasDrawingSettings()+`<div class="canvas-scroll" tabindex="0" aria-label="Свободная доска"><div class="canvas">${notes.map(n=>n.canvasKind?canvasElementArticle(n):`<article class="sticky ${n.color} ${n.canvasSizing||n.canvasPadding?'has-canvas-sizing':''}" data-sticky="${n.id}" style="left:${n.x}px;top:${n.y}px;transform:rotate(${n.rotation||0}deg)${canvasAutoElementStyle(n)}">${canvasRotationHandle(n)}<div class="sticky-handle" title="Перетащить заметку">⠿</div><button data-act="open" ${did(n.id)}><h3>${e(n.title)}</h3><p>${e(n.body)}</p>${fieldSummary('note',n)}</button>${hasField('note','links')&&definitions(folder,'note').find(d=>d.id==='links').visible?linksHtml(n.links):''}</article>`).join('')}</div>${canvasTransformControls()}<div class="canvas-hint">Тяните для выделения · пробел — камера · двойной щелчок — правка</div><div class="canvas-controls"><button data-canvas-act="out" class="btn" aria-label="Отдалить доску">−</button><span id="canvas-scale">100%</span><button data-canvas-act="in" class="btn" aria-label="Приблизить доску">+</button><button data-canvas-act="fit" class="btn">Вся доска</button><button data-canvas-act="home" class="btn">К началу</button></div></div>`;
 }
 function paintCanvas(){
  const el=$('.canvas-scroll'),plane=el?.querySelector('.canvas');if(!plane)return;
@@ -27,6 +27,7 @@ function canvasNewPosition(fid){
  return {x:c.x+50,y:c.y+50};
 }
 function canvasZoom(factor,ev){
+ if(canvasStrokeGesture||canvasRotateGesture)return;
  const c=canvasState(),el=$('.canvas-scroll');if(!el)return;
  const p=ev?canvasPoint(ev,false):{x:el.clientWidth/2,y:el.clientHeight/2},zoom=Math.max(.15,Math.min(3,c.zoom*factor));
  c.x+=p.x/c.zoom-p.x/zoom;c.y+=p.y/c.zoom-p.y/zoom;c.zoom=zoom;paintCanvas();
@@ -35,15 +36,14 @@ function canvasZoom(factor,ev){
 function canvasFit(){
  const el=$('.canvas-scroll'),notes=scoped('notes'),c=canvasState();if(!el)return;
  if(!notes.length){Object.assign(c,{x:0,y:0,zoom:1});paintCanvas();saveCanvasViewport();return;}
- const left=Math.min(...notes.map(n=>n.x)),top=Math.min(...notes.map(n=>n.y));
- const right=Math.max(...notes.map(n=>n.x+225)),bottom=Math.max(...notes.map(n=>n.y+(el.querySelector(`[data-sticky="${n.id}"]`)?.offsetHeight||160)));
+ const sizes=canvasFrameSizes(),bounds=canvasUnionBounds(notes.map(n=>canvasElementBounds(db,n,sizes))),left=bounds.x,top=bounds.y,right=left+bounds.width,bottom=top+bounds.height;
  const zoom=Math.max(.15,Math.min(1.5,(el.clientWidth-100)/(right-left),(el.clientHeight-100)/(bottom-top)));
  Object.assign(c,{zoom,x:(left+right)/2-el.clientWidth/zoom/2,y:(top+bottom)/2-el.clientHeight/zoom/2});paintCanvas();saveCanvasViewport();
 }
 function moveSticky(){
  if(!stick||!$('.canvas-scroll'))return;
- const p=canvasPoint(stick.pointer);stick.x=p.x-stick.dx;stick.y=p.y-stick.dy;
- stick.el.style.left=stick.x+'px';stick.el.style.top=stick.y+'px';
+ const p=canvasPoint(stick.pointer);if(stick.resize){Object.assign(stick,canvasResizeGeometry(stick.original,p,stick.grip));Object.assign(stick.el.style,{left:stick.x+'px',top:stick.y+'px',width:stick.width+'px',height:stick.height+'px'});paintCanvasConnections();return;}stick.x=p.x-stick.dx;stick.y=p.y-stick.dy;if(stick.autoPlan){try{const preview={...db,notes:structuredClone(db.notes)},n=db.notes.find(n=>n.id===stick.id),size=canvasElementSize(n);reorderCanvasAuto(preview,stick.autoPlan,stick.id,{x:stick.x+size.width/2,y:stick.y+size.height/2});reflowCanvasLayouts(preview,canvasAutoMeasure);canvasApplyLayoutPreview(preview.notes.filter(n=>n.folder===stick.fid).map(n=>({id:n.id,x:n.x,y:n.y,...(n.canvasKind||n.canvasSizing?{width:n.width,height:n.height}:{})})));}catch{}return;}
+ stick.el.style.left=stick.x+'px';stick.el.style.top=stick.y+'px';if(stick.members){const origin=stick.members.find(p=>p.id===stick.id);for(const member of stick.members){const el=document.querySelector('.canvas [data-sticky="'+member.id+'"]');if(el){el.style.left=member.x+stick.x-origin.x+'px';el.style.top=member.y+stick.y-origin.y+'px';}}}paintCanvasConnections();
 }
 function stopCanvasFrame(){cancelAnimationFrame(canvasFrame);canvasFrame=0;canvasTime=0;}
 function scrollCanvasDrag(time){
@@ -55,23 +55,26 @@ function scrollCanvasDrag(time){
  paintCanvas();moveSticky();canvasFrame=requestAnimationFrame(scrollCanvasDrag);
 }
 function initCanvas(){
- document.addEventListener('click',ev=>{const b=ev.target.closest('[data-canvas-act]');if(!b)return;const a=b.dataset.canvasAct;if(a==='in'||a==='out')canvasZoom(a==='in'?1.2:1/1.2);if(a==='fit')canvasFit();if(a==='home'){Object.assign(canvasState(),{x:0,y:0,zoom:1});paintCanvas();saveCanvasViewport();}});
- document.addEventListener('wheel',ev=>{if(!ev.target.closest('.canvas-scroll')||ev.target.closest('.canvas-controls'))return;ev.preventDefault();canvasZoom(ev.deltaY>0?1/1.12:1.12,ev);},{passive:false});
- document.addEventListener('pointerdown',ev=>{
-  const viewport=ev.target.closest('.canvas-scroll');if(!viewport||ev.button!==0||ev.target.closest('.canvas-controls'))return;
-  const handle=ev.target.closest('.sticky-handle');
-  if(handle){const el=handle.parentElement,p=canvasPoint(ev);stick={el,id:el.dataset.sticky,fid:folder.id,dx:p.x-el.offsetLeft,dy:p.y-el.offsetTop,x:el.offsetLeft,y:el.offsetTop,pointer:{clientX:ev.clientX,clientY:ev.clientY}};canvasFrame=requestAnimationFrame(scrollCanvasDrag);}
-  else{if(ev.target.closest('.sticky'))return;canvasPan={fid:folder.id,point:canvasPoint(ev,false),origin:{...canvasState()}};}
-  viewport.setPointerCapture(ev.pointerId);ev.preventDefault();
+ document.addEventListener('click',ev=>{const b=ev.target.closest('[data-canvas-act]');if(!b||canvasStrokeGesture||canvasRotateGesture||stick)return;const a=b.dataset.canvasAct;if(a==='in'||a==='out')canvasZoom(a==='in'?1.2:1/1.2);if(a==='fit')canvasFit();if(a==='home'){Object.assign(canvasState(),{x:0,y:0,zoom:1});paintCanvas();saveCanvasViewport();}});
+ document.addEventListener('wheel',ev=>{if(!ev.target.closest('.canvas-scroll')||ev.target.closest('.canvas-controls,.canvas-transform-tools'))return;ev.preventDefault();if(!canvasStrokeGesture&&!canvasRotateGesture&&!stick&&!canvasSelectGesture)canvasZoom(ev.deltaY>0?1/1.12:1.12,ev);},{passive:false});
+ document.addEventListener('pointerdown',async ev=>{
+  let viewport=ev.target.closest('.canvas-scroll');if(!viewport||![0,1].includes(ev.button)||ev.target.closest('.canvas-controls,.canvas-transform-tools'))return;
+  if(canvasLayoutDraft||canvasAutoDraft||canvasLayoutSaving||canvasNudge){if(canvasNudge)await canvasFinishNudge();await canvasFinishLayoutDraft();viewport=document.querySelector('.canvas-scroll');if(!viewport)return;if(!canvasPointersDown.has(ev.pointerId)){const n=canvasPick(ev);if(n)canvasSelectObject(n.id,ev.shiftKey);return;}}
+  if(canvasInteractionPointerDown(ev)||canvasDrawPointerDown(ev)||canvasRotatePointerDown(ev))return;
+  const handle=ev.target.closest('.canvas-resize');
+  if(handle){const el=handle.parentElement,p=canvasPoint(ev),record=db.notes.find(n=>n.id===el.dataset.sticky);stick={el,id:record.id,fid:folder.id,pointerId:ev.pointerId,dx:p.x-record.x,dy:p.y-record.y,x:record.x,y:record.y,pointer:{clientX:ev.clientX,clientY:ev.clientY},expected:boardStamp(record),autoPlan:record.canvasLayout?makeCanvasAutoPlan(db,record.id):canvasAutoParent(db,record)?makeCanvasAutoPlan(db,record.canvasFrame):null,resize:true,width:record.width,height:record.height,original:{x:record.x,y:record.y,width:record.width,height:record.height,rotation:record.rotation||0}};const center={x:record.x+record.width/2,y:record.y+record.height/2},edge=canvasRotatePoint({x:record.x+record.width,y:record.y+record.height},center,record.rotation||0);stick.grip={x:p.x-edge.x,y:p.y-edge.y};canvasFrame=requestAnimationFrame(scrollCanvasDrag);viewport.setPointerCapture(ev.pointerId);viewport.focus({preventScroll:true});ev.preventDefault();return;}
+  canvasToolsPointerDown(ev);
  });
  document.addEventListener('pointermove',ev=>{
-  if(stick){stick.pointer={clientX:ev.clientX,clientY:ev.clientY};moveSticky();}
-  if(canvasPan){if(!$('.canvas-scroll')||folder.id!==canvasPan.fid){canvasPan=null;return;}const p=canvasPoint(ev,false),c=canvasState(),o=canvasPan.origin;c.x=o.x-(p.x-canvasPan.point.x)/o.zoom;c.y=o.y-(p.y-canvasPan.point.y)/o.zoom;paintCanvas();}
+  if(canvasPan){if(ev.pointerId!==canvasPan.pointerId)return;if(view!=='canvas'||folder.id!==canvasPan.fid||!canvasPan.viewport.isConnected){cancelCanvasInteraction();return;}const p=canvasPoint(ev,false),c=canvasState(),o=canvasPan.origin;c.x=o.x-(p.x-canvasPan.point.x)/o.zoom;c.y=o.y-(p.y-canvasPan.point.y)/o.zoom;paintCanvas();return;}
+  if(canvasDrawPointerMove(ev)||canvasRotatePointerMove(ev)||canvasInteractionPointerMove(ev)||canvasToolsPointerMove(ev))return;
+  if(stick&&stick.pointerId===ev.pointerId){stick.pointer={clientX:ev.clientX,clientY:ev.clientY};moveSticky();}
  });
- document.addEventListener('pointerup',async()=>{
-  if(canvasPan)saveCanvasViewport(canvasPan.fid);canvasPan=null;if(!stick)return;const s=stick;stick=null;stopCanvasFrame();
-  clearTimeout(canvasSaveTimers.get(s.fid));canvasSaveTimers.delete(s.fid);
-  await alter(d=>{const n=d.notes.find(n=>n.id===s.id&&n.folder===s.fid);if(n)Object.assign(requireActive(n),{x:Math.round(s.x),y:Math.round(s.y)});const f=d.folders.find(f=>f.id===s.fid);if(f)f.canvasViewport={...canvasState(s.fid)};});render();
+ document.addEventListener('pointerup',async ev=>{
+  if(canvasPan){if(canvasPan.pointerId===ev.pointerId){saveCanvasViewport(canvasPan.fid);canvasPan=null;}return;}
+  if(await canvasDrawPointerUp(ev)||await canvasRotatePointerUp(ev)||canvasInteractionPointerUp(ev)||canvasToolsPointerUp(ev))return;
+  if(!stick||stick.pointerId!==ev.pointerId)return;const s=stick;stick=null;stopCanvasFrame();clearTimeout(canvasSaveTimers.get(s.fid));canvasSaveTimers.delete(s.fid);
+  await canvasTransaction(s.fid,d=>{const n=d.notes.find(n=>n.id===s.id&&n.folder===s.fid);requireActive(n);if(boardStamp(n)!==s.expected)throw Error('Элемент изменён в другой вкладке. Повторите перемещение.');if(s.resize){if(s.autoPlan)validateCanvasAutoPlan(d,s.autoPlan);Object.assign(n,{x:s.x,y:s.y,width:s.width,height:s.height});if(n.canvasSizing)for(const axis of ['width','height'])if(Math.abs(s[axis]-s.original[axis])>.00001)n.canvasSizing[axis]='fixed';}else if(s.autoPlan){const size=canvasElementSize(n);reorderCanvasAuto(d,s.autoPlan,s.id,{x:s.x+size.width/2,y:s.y+size.height/2});}else{const origin=s.members.find(p=>p.id===s.id);moveCanvasBatch(d,s.members,s.x-origin.x,s.y-origin.y);}const f=d.folders.find(f=>f.id===s.fid);if(f)f.canvasViewport={...canvasState(s.fid)};});render();
  });
- document.addEventListener('pointercancel',()=>{canvasPan=null;if(stick){stick=null;stopCanvasFrame();render();}});
+ document.addEventListener('pointercancel',ev=>{canvasDrawPointerCancel(ev);canvasRotatePointerCancel(ev);if([canvasSelectGesture,stick,canvasPan,canvasMarquee].some(g=>g?.pointerId===ev.pointerId))cancelCanvasInteraction();});
 }

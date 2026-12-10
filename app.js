@@ -15,7 +15,7 @@ const empty=(ico,title,text)=>`<div class="empty">${icon(ico,30)}<strong>${e(tit
 let db=seed(), volatile=false, damaged=false, currentUser='self';
 try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const previous=JSON.parse(raw),saved=upgradeWorkspace(previous,true);if(!validModel(saved))throw Error('format');db=saved;if(previous.version!==3)localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(saved)));}else localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(db)));}catch(err){if(['SecurityError','QuotaExceededError'].includes(err.name))volatile=true;else damaged=true;}
 try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
-let project,folder,view,objectId,objectAnchor='',month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
+let project,folder,view,objectId,objectAnchor='',eventOccurrence='',fileVersionId='',documentVersionId='',month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
 let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set(),closedFolders=new Set(),collapsed=false;
 let propertyFilters = {};
 let editBase = null;
@@ -48,7 +48,7 @@ async function alter(fn,replacement=false){
    const raw=volatile||replacement?null:localStorage.getItem(STORAGE_KEY);
    const next=raw?upgradeWorkspace(JSON.parse(raw),true):structuredClone(db);
    if(replacement)for(const k of Object.keys(next))delete next[k];
-   fn(next);if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
+   fn(next);if(!replacement)reflowCanvasLayouts(next,canvasAutoMeasure);if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
    if(!volatile)localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(next)));
    db=next;damaged=false;readRoute();return true;
   }catch(err){notify(err.name==='QuotaExceededError'?'Хранилище браузера заполнено. Выгрузите копию и удалите лишние файлы.':err.message);return false;}
@@ -57,34 +57,37 @@ async function alter(fn,replacement=false){
 }
 function readRoute(){
  const [path,query='']=location.hash.replace(/^#/,'').split('?');
- const [,p,f,v,id]=path.split('/');objectAnchor=new URLSearchParams(query).get('anchor')||'';
+ const [,p,f,v,id]=path.split('/');objectAnchor=new URLSearchParams(query).get('anchor')||'';eventOccurrence=new URLSearchParams(query).get('occurrence')||'';fileVersionId=new URLSearchParams(query).get('version')||'';documentVersionId=fileVersionId;
  project=db.projects.find(x=>x.id===p)||db.projects[0];
  if(!project){folder=null;view='kanban';objectId='';return;}
  folder=db.folders.find(x=>x.id===f)||db.folders.find(x=>x.project===project.id);
  project=db.projects.find(x=>x.id===folder.project);
  view=Object.hasOwn(moduleNames,v)?v:'kanban';const ref=lookup(db,id);objectId=ref?id:'';
- if(ref){const actual=db.folders.find(f=>f.id===ref.item.folder);if(folder.id!==actual.id){filterOwner='';filterTag='';propertyFilters={};}folder=actual;project=db.projects.find(p=>p.id===actual.project);view=ref.type==='task'&&v==='mine'?'mine':typeView[ref.type];const canonical='#/'+project.id+'/'+folder.id+'/'+view+'/'+id+(objectAnchor?'?anchor='+encodeURIComponent(objectAnchor):'');if(location.hash!==canonical)history.replaceState(null,'',canonical);}
+ if(ref){const actual=db.folders.find(f=>f.id===ref.item.folder);if(folder.id!==actual.id){filterOwner='';filterTag='';propertyFilters={};}folder=actual;project=db.projects.find(p=>p.id===actual.project);view=ref.type==='task'&&v==='mine'?'mine':typeView[ref.type];const params=new URLSearchParams();if(objectAnchor)params.set('anchor',objectAnchor);if(ref.type==='event'&&eventOccurrence)params.set('occurrence',eventOccurrence);if(['file','document'].includes(ref.type)&&fileVersionId)params.set('version',fileVersionId);const canonical='#/'+project.id+'/'+folder.id+'/'+view+'/'+id+(params.size?'?'+params:'');if(location.hash!==canonical)history.replaceState(null,'',canonical);}
  if(!objectId&&!activeModules(folder).includes(view==='mine'?'kanban':view))view=activeModules(folder)[0];
 }
-function route(v=view,f=folder?.id,id='',replace=false,anchor=''){
+function route(v=view,f=folder?.id,id='',replace=false,anchor='',occurrence='',version=''){
  const dest=db.folders.find(x=>x.id===f);if(!dest)return;
  if(folder?.id!==f){filterOwner='';filterTag='';propertyFilters={};}
- const hash='#/'+dest.project+'/'+f+'/'+v+(id?'/'+id:'')+(anchor?'?anchor='+encodeURIComponent(anchor):'');
+ const params=new URLSearchParams();if(anchor)params.set('anchor',anchor);if(occurrence)params.set('occurrence',occurrence);if(version)params.set('version',version);
+ const hash='#/'+dest.project+'/'+f+'/'+v+(id?'/'+id:'')+(params.size?'?'+params:'');
  mobileNav=false;
  if(replace){history.replaceState(null,'',hash);paintRoute();}
  else if(location.hash===hash)paintRoute();else location.hash=hash;
 }
 function openObject(id,anchor=''){const entry=lookup(db,id);if(entry)route(entry.type==='task'&&view==='mine'&&entry.item.folder===folder?.id?'mine':typeView[entry.type],entry.item.folder,id,false,anchor);else notify('Объект недоступен');}
-function closeDialog(){if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
+function closeDialog(){closeFileViewer();if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
 function dismiss(){if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}closeDialog();if(objectId)route(view,folder.id,'',true);else lastFocus?.focus?.();}
 function modal(kind,title,content,wide=false){
+ if(canvasStrokeGesture)cancelCanvasStroke();if(canvasRotateGesture)cancelCanvasRotation();cancelCanvasInteraction();if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();
+ closeFileViewer();
  lastFocus=dlg.open?lastFocus:document.activeElement;
  if(dlg.open)dlg.close();if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}
  dialogKind=kind;dlg.className=wide?'wide':'';
  dlg.innerHTML=`<div class="dialog-top"><h2>${e(title)}</h2>${tool('dismiss','close','Закрыть')}</div><div class="dialog-body">${content}</div>`;
  dlg.showModal();
 }
-function paintRoute(){closeDialog();readRoute();render();if(objectId)detail(objectId);else if(project&&location.hash.split('?')[0].split('/')[4])modal('missing-object','Объект недоступен','<p class="muted">Объект удалён окончательно или отсутствует в этой копии пространства.</p>');}
+function paintRoute(){closeDialog();readRoute();render();if(objectId){if(view==='canvas')canvasFocusFrame(objectId);detail(objectId);}else if(project&&location.hash.split('?')[0].split('/')[4])modal('missing-object','Объект недоступен','<p class="muted">Объект удалён окончательно или отсутствует в этой копии пространства.</p>');}
 function localStatus(){return damaged?'Ошибка данных':volatile?'Только этот сеанс':'Локальный режим';}
 function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>isActive(t)&&t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
 function sidebar(){
@@ -98,13 +101,14 @@ function sidebar(){
  <div class="side-bottom"><button class="nav-item" data-life-act="manager">${icon('trash',16)} Архив и корзина</button><button class="nav-item" data-act="transfer">${icon('exchange',16)} Импорт и экспорт</button><button class="profile" data-act="team">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Локальный профиль</small></span>${icon('dots',16)}</button></div></aside>`;
 }
 function projectHeader(){
- const ts=scoped('tasks'),done=ts.filter(t=>t.stage==='done').length;
+ const ts=scoped('tasks'),done=ts.filter(t=>taskCompleted(db,t)).length;
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${icon('chevron',12)}<strong>${e(folder.title)}</strong></div><div class="top-actions"><button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  <section class="project-head"><div class="project-identity"><div class="project-art">${icon('box',31)}</div><div><h1>${e(project.title)}</h1><p>${e(project.description)}</p></div></div><button class="members" data-act="team" aria-label="Участники команды">${db.people.slice(0,4).map(p=>p.id).map(x=>avatar(x,true)).join('')}</button></section>
  <nav class="tabs" aria-label="Модули проекта">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${btn('modules','grid','Разделы','module-settings')}</nav>
  <div class="content" id="content">${bodyView()}</div><footer><span><i class="status-light"></i>${localStatus()}</span><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
 function render(){
+ captureChatView();
  const previousContent=$('#content'), previousSidebar=$('.side-scroll');
  if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft});
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
@@ -120,52 +124,38 @@ function render(){
  const position=viewScroll.get(renderedView);
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
- if(view==='canvas')paintCanvas();
+ if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
+ if(view==='chat')afterChatRender();
  document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id&&isActive(x));}
 function boardTasks(){
- const custom=enabledFields(folder,'task').filter(d=>propertyKey(d.id)&&propertyFilters[d.id]);
+ const custom=enabledFields(folder,'task').filter(d=>propertyKey(d.id)&&propertyFilters[d.id]),extra=boardState().filter,today=calZoneParts(Date.now(),calendarDefaultZone(db)).day;
  return scoped('tasks').filter(t=>(view!=='mine'||t.owner===currentUser)
   &&(!hasField('task','owner')||!filterOwner||t.owner===filterOwner)
   &&(!hasField('task','tag')||!filterTag||t.tag===filterTag)
-  &&custom.every(d=>t[d.id]===propertyFilters[d.id]));
+  &&custom.every(d=>t[d.id]===propertyFilters[d.id])&&boardTaskMatches(db,t,extra,today));
 }
 function card(t){
- return `<article class="task ${t.stage==='done'?'completed':''}" draggable="true" data-card="${t.id}"><button class="card-open" data-act="open" ${did(t.id)}><h3>${e(t.title)}</h3>${fieldSummary('task',t)}</button></article>`;
+ const s=boardState();return `<article class="task ${taskCompleted(db,t)?'completed':''} ${s.selected.has(t.id)?'is-selected':''}" draggable="${!s.selecting}" data-card="${t.id}">${boardSelectionBox(t)}<button class="card-open" data-act="open" ${did(t.id)}><h3>${e(t.title)}</h3>${fieldSummary('task',t)}</button></article>`;
 }
 function boards(){
- const ts=boardTasks();const filters=Boolean(filterOwner||filterTag||Object.keys(propertyFilters).length);
+ const ts=boardTasks(),selection=boardSelectionControls(ts);const filters=Boolean(filterOwner||filterTag||Object.keys(propertyFilters).length||boardFiltersActive());
  const toggle=`<div class="switch">${['board','list'].map(l=>`<button title="${l==='board'?'Колонки':'Список'}" aria-label="${l==='board'?'Колонки':'Список'}" aria-pressed="${layout===l}" data-act="layout" data-layout="${l}" class="${layout===l?'on':''}">${icon(l,15)}</button>`).join('')}</div>`;
- const toolbar=`<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('sprint',17)}</span><h2>${e(view==='mine'?'Мои задачи':folder.sprint)}</h2><span class="quantity">${ts.length}</span></div><div class="actions">${toggle}${fieldsButton()}${enabledFields(folder,'task').some(d=>d.id==='owner'||d.id==='tag'||propertyKey(d.id))?btn('filter','filter',filters?'Фильтр •':'Фильтр',filters?'filtered':''):''}${btn('newstage','plus','Столбец')}${btn('newtask','plus','Задача','primary')}</div></div>`;
- if(layout==='list')return toolbar+(ts.length?`<div class="list-panel">${ts.map(t=>`<button class="list-row" data-act="open" ${did(t.id)}><b>${e(t.title)}</b>${fieldSummary("task",t)}</button>`).join('')}</div>`:empty('mine','Задач пока нет','Создайте задачу или измените фильтр.'));
- return toolbar+`<div class="kanban">${boardStages(folder).map(s=>{const cards=ts.filter(t=>t.stage===s.id);return `<section class="lane" data-lane="${s.id}"><div class="lane-head"><span class="stage-icon ${s.tone}">${icon(s.icon,16)}</span><h3>${e(s.name)}</h3><span class="lane-count">${cards.length}</span>${tool('newtask','plus','Добавить в «'+s.name+'»',`data-stage="${s.id}"`)}</div><div class="lane-items">${cards.map(card).join('')}</div><button class="lane-add" data-act="newtask" data-stage="${s.id}">${icon('plus',14)} Добавить задачу</button></section>`;}).join('')}</div>`;
+ const toolbar=`<div class="toolbar"><div class="section-title"><span class="section-icon">${icon('sprint',17)}</span><h2>${e(view==='mine'?'Мои задачи':folder.sprint)}</h2><span class="quantity">${ts.length}</span></div><div class="actions">${toggle}${fieldsButton()}${btn('filter','filter',filters?'Фильтр •':'Фильтр',filters?'filtered':'')}${boardToolbar()}${btn('newstage','plus','Столбец')}${btn('newtask','plus','Задача','primary')}</div></div>`;
+ if(layout==='list')return toolbar+selection+(ts.length?boardList(ts):empty('mine','Задач пока нет','Создайте задачу или измените фильтр.'));
+ return toolbar+selection+`<div class="kanban">${boardStages(folder).map(s=>{const cards=ts.filter(t=>t.stage===s.id);return `<section class="lane" data-lane="${s.id}"><div class="lane-head"><span class="stage-icon ${s.tone}">${icon(s.icon,16)}</span><h3>${e(s.name)}</h3><span class="lane-count">${cards.length}</span>${tool('newtask','plus','Добавить в «'+s.name+'»',`data-stage="${s.id}"`)}</div><div class="lane-items">${cards.map(card).join('')}</div><button class="lane-add" data-act="newtask" data-stage="${s.id}">${icon('plus',14)} Добавить задачу</button></section>`;}).join('')}</div>`;
 }
 function heading(title,actions,ico,count){return `<div class="toolbar"><div class="section-title"><span class="section-icon">${icon(ico,17)}</span><h2>${e(title)}</h2>${count===undefined?'':`<span class="quantity">${count}</span>`}</div><div class="actions">${fieldsButton()}${actions}</div></div>`;}
-function calendarView(){
- const first=new Date(month.getFullYear(),month.getMonth(),1), start=new Date(first);start.setDate(1-(first.getDay()+6)%7);
- const cells=[],events=scoped('events'),tasks=scoped('tasks');
- const days=Math.ceil(((first.getDay()+6)%7+new Date(first.getFullYear(),first.getMonth()+1,0).getDate())/7)*7;
- for(let i=0;i<days;i++){
-  const d=new Date(start);d.setDate(start.getDate()+i);const date=isoDay(d);
-  const items=[...events.filter(x=>x.day===date).map(x=>[x,'event','']),...tasks.filter(x=>x.due===date&&x.stage!=='done').map(x=>[x,'task',''])];
-  cells.push(`<div class="day ${d.getMonth()!==month.getMonth()?'outside':''}"><button class="day-num ${date===nearDay(0)?'today':''}" data-act="newevent" data-day="${date}" title="Создать событие">${d.getDate()}</button>${items.map(([x,type,prefix])=>`<button class="cal-chip ${type}" data-act="open" ${did(x.id)} title="${e(x.title)}">${e(prefix+x.title)}${fieldSummary(type,x)}</button>`).join('')}</div>`);
- }
- const actions=tool('prevmonth','back','Предыдущий месяц')+btn('today','','Сегодня')+tool('nextmonth','arrow','Следующий месяц')+btn('newevent','plus','Событие','primary');
- return heading(month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'}),actions,'calendar')+`<div class="calendar-scroll"><div class="calendar">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=>'<div class="weekday">'+d+'</div>').join('')}${cells.join('')}</div></div>`;
-}
 function bodyView(){
  if(view==='kanban'||view==='mine')return boards();
- if(view==='calendar')return calendarView();
+ if(view==='calendar')return calendarScreen();
  if(view==='graph')return graphView();
  if(view==='documents')return documentsView();
  if(view==='canvas')return canvasView();
- if(view==='chat'){
- const msgs=scoped('messages');
- return heading('Чат проекта','','chat',msgs.length)+`<div class="chat-panel"><div class="chat-messages">${msgs.length?msgs.map(m=>`<article class="message" id="msg-${m.id}"><div><div class="message-by">${fieldSummary('message',m)}${tool('open','dots','Открыть сообщение',did(m.id))}</div><p>${e(m.body)}</p></div></article>`).join(''):empty('chat','Обсуждение ещё не началось','Отправьте первое сообщение в этот чат.')}</div><form id="chat-form" class="composer"><textarea name="body" aria-label="Сообщение" placeholder="Сообщение команде…" required maxlength="5000" rows="2"></textarea><button class="btn primary" aria-label="Отправить">${icon('send',17)}</button></form></div>`;
- }
+ if(view==='chat')return chatScreen();
  const files=scoped('files');
- return heading('Файлы проекта',btn('samples','file','Из образца')+btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Хранение в этом браузере</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong>${fieldSummary("file",f)}</button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
+ return heading('Файлы проекта',btn('samples','file','Из образца')+btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Оригиналы и версии в пространстве: ${fileSize(db.files.reduce((sum,f)=>sum+(f.size||0)+(f.versions||[]).reduce((n,v)=>n+(v.size||0),0),0))} · Хранение в этом браузере, место проверяется при сохранении</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong><small class="muted">${(f.versions||[]).length+1} верс.</small>${fieldSummary("file",f)}</button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
 }
 function linksHtml(ids){return ids.map(id=>{const r=lookup(db,id);return r?`<button class="related ${r.item.deletedAt?'is-deleted':''}" data-act="open" ${did(id)}>${icon(viewIcons[typeView[r.type]],14)}<span>${e(labelOf(r.item))}</span>${lifeBadge(r.item)}${icon('chevron',12)}</button>`:'<span class="related muted">Объект удалён или недоступен</span>';}).join('');}
 const input=(name,title,value='',type='text',required=false)=>`<label>${title}<input type="${type}" name="${name}" value="${e(value)}" ${required?'required':''} ${type==='text'?'maxlength="200"':''}></label>`;
@@ -174,6 +164,9 @@ const option=(value,label,selected)=>`<option value="${e(value)}" ${value===sele
 const select=(name,title,options,selected)=>`<label>${title}<select name="${name}">${options.map(([id,label])=>option(id,label,selected)).join('')}</select></label>`;
 const saveBar=(label='Сохранить')=>`<div class="form-actions">${btn('dismiss','','Отмена')}<button class="btn primary" type="submit">${e(label)}</button></div>`;
 function editor(type,id='',extras={}){
+ if(type==='note'&&id&&db.notes.find(n=>n.id===id)?.canvasKind){canvasElementEditor('',id);return;}
+ if(type==='event'){calendarEventEditor(id,'',extras);return;}
+ if(type==='message'){chatEditor(id);return;}
  const entry=id?lookup(db,id):null,t=entry?.item||{};
  editBase = id ? {original:{...t}, expected:{...t}} : null;
  let fields=input('title','Название',t.title,'text',true);
@@ -188,7 +181,6 @@ function editor(type,id='',extras={}){
    fields+=select('cover','Обложка',[['','Без обложки'],...(Object.hasOwn(assetPaths,t.cover)?[[t.cover,'Текущая обложка']]:[]),...images.map(f=>[f.id,f.title])],t.cover||'');
   }
  }
- if(type==='message')fields=textarea('body','Сообщение',t.body);
  if(type==='file')fields=input('title','Название файла',t.title,'text',true);
  if(type==='event'){
   fields+=input('day','Дата',t.day||extras.day||nearDay(0),'date',true);
@@ -204,37 +196,27 @@ function editor(type,id='',extras={}){
  modal('editor',id?'Редактирование':names[type],`<form id="editor" data-type="${type}" ${did(id)}>${fields}${saveBar(id?'Сохранить':'Создать')}</form>`);
  dlg.querySelector('input')?.focus();
 }
-function fileBlob(f){
- const bytes=Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0));
- return new Blob([bytes],{type:f.mime||'application/octet-stream'});
-}
-function preview(f){
- const src=Object.hasOwn(assetPaths,f.asset)?assetPaths[f.asset]:(previewUrl=URL.createObjectURL(fileBlob(f)));
- let html='';
- if(/^image\/(png|jpeg|webp|gif|avif|bmp|x-icon)$/i.test(f.mime))html=`<img class="preview-image" src="${src}" alt="${e(f.title)}">`;
- else if(f.mime==='application/pdf')html=`<iframe class="pdf" title="Просмотр PDF" src="${src}"></iframe>`;
- else if(/^(audio|video)\/[a-z0-9.+-]+$/i.test(f.mime)){const tag=f.mime.startsWith('audio/')?'audio':'video';html=`<${tag} controls src="${src}"></${tag}>`;}
- else if(/^text\//.test(f.mime)||/\.(txt|md|csv|json)$/i.test(f.title)){const bytes=Uint8Array.from(atob(f.base64||''),c=>c.charCodeAt(0)),text=new TextDecoder().decode(bytes.slice(0,200000));html=(bytes.length>200000?'<p class="muted">Предпросмотр первых 200 КБ. Полное содержимое доступно в оригинале.</p>':'')+(/\.md$/i.test(f.title)?`<div class="doc-reader markdown-preview">${documentBlocksHtml(markdownBlocks(text),{id:'',folder:f.folder},false)}</div>`:`<pre class="text-preview">${e(text)}</pre>`);}
- else html='<p class="muted">Для этого формата доступно скачивание оригинала.</p>';
- return html+`<a class="btn" download="${e(f.title)}" href="${src}">${icon('download',15)}Скачать оригинал</a>`;
-}
 function detail(id){
  const ref=lookup(db,id);if(!ref)return;const {type,item:t}=ref;
  if(t.deletedAt){deletedObjectDetail(id);return;}
+ if(type==='document'&&documentVersionId){openDocumentVersion(id,documentVersionId);return;}
  let content=lifeStateBanner(t);
  content+=fieldSummary(type,t,false);
- if((type==='note'||type==='message')&&t.body)content+=`<p class="description">${e(t.body)}</p>`;
+ if(type==='note'&&t.canvasKind)content+=`<div class="canvas-detail-preview" style="aspect-ratio:${t.width}/${t.height}">${canvasElementVisual(t)}</div>`;
+ if(type==='note'&&t.body)content+=`<p class="description">${e(t.body)}</p>`;
+ if(type==='note')content+=canvasFrameDetail(t);
+ if(type==='message')content+=chatMessageDetail(t);
  if(type==='task')content+=`<label class="card-stage">Столбец<select data-card-stage="${e(id)}" data-revision="${t.posRev||0}" ${isActive(t)?'':'disabled'}>${boardStages(folder).map(s=>option(s.id,s.name,t.stage)).join('')}</select></label>`;
- if(type==='event')content+=`<p class="assigned">${shortDate(t.day)}</p>`;
+ if(type==='event')content+=calendarEventDetail(t,eventOccurrence);
  if(type==='file')content+='<section id="file-preview"></section>';
  if(type==='document')content+=documentDetailHtml(t);
  const back=[];for(const key of Object.values(collections))for(const x of db[key])if(!x.deletedAt&&x.id!==id&&objectLinks(db,x).includes(id))back.push(x.id);
- content+=`<div class="detail-tools">${fieldsButton()}${isActive(t)?btn('edit','edit','Изменить','',did(id)):''}${btn('copylink','link','Скопировать ссылку','',did(id))}${lifeObjectTools(id)}</div>`;
+ content+=`<div class="detail-tools">${fieldsButton()}${type==='task'&&isActive(t)?'<button type="button" class="btn" data-board-act="copy" '+did(id)+'>Копировать</button>':''}${isActive(t)&&(type!=='message'||t.owner===currentUser)?btn('edit','edit',type==='event'&&t.recurrence?'Изменить серию':'Изменить','',did(id)):''}${btn('copylink','link','Скопировать ссылку','',did(id))}${lifeObjectTools(id)}</div>`;
  if(type==='task'&&hasField(type,'checks'))content+=`<section class="detail-section"><h3>Чек-лист</h3>${t.checks.map((c,i)=>`<label class="check"><input type="checkbox" data-act="check" ${did(id)} data-index="${i}" ${c.done?'checked':''}>${e(c.text)}</label>`).join('')}<form class="inline-form" data-extra="check" ${did(id)}><input name="text" required maxlength="250" aria-label="Новый пункт" placeholder="Новый пункт"><button class="btn">${icon('plus',14)}</button></form></section>`;
  content+=`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
  if(type==='task'&&hasField(type,'comments'))content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${e(person(c.owner).name)}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
- modal('detail',t.title||'Сообщение',content,type==='file'||type==='document');
- if(type==='file')$('#file-preview').innerHTML=preview(t)+(editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'')+(/\.md$/i.test(t.title)&&typeof t.base64==='string'?`<button class="btn" data-doc-act="from-file" ${did(t.id)}>Создать документ из Markdown</button>`:'');
+ modal('detail',type==='event'&&eventOccurrence?calendarOccurrence(t,eventOccurrence)?.title||t.title:t.title||'Сообщение',content,type==='file'||type==='document'||type==='event');
+ if(type==='file'){mountFileViewer(t,fileVersionId);if(!fileVersionId||fileVersionId===fileSnapshot(t).id){$('#file-preview').insertAdjacentHTML('beforeend',(isActive(t)&&editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'')+(/\.md$/i.test(t.title)&&typeof t.base64==='string'?`<button class="btn" data-doc-act="from-file" ${did(t.id)}>Создать документ из Markdown</button>`:''));}}
  if(type==='document'&&objectAnchor)jumpDocumentBlock(objectAnchor);
  if(t.archivedAt){dlg.querySelectorAll('[data-act="check"],[data-doc-act="check"],[data-act="addlink"]').forEach(el=>el.disabled=true);dlg.querySelectorAll('form[data-extra],[data-act="edit-content"]').forEach(el=>el.remove());}
 }
@@ -266,7 +248,8 @@ function showTransfer(){
 let pendingImport=null;
 async function recordAction(type,data,id){
  const f=folder?.id, targetId=id||uid(), newFolderId=uid();
- const ok=await alter(d=>{
+ const write=type==='note'?fn=>canvasTransaction(f,fn):alter;
+ const ok=await write(d=>{
   if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Канбан'});return;}
   if(type==='folder'){d.folders.push({id:targetId,project:project.id,title:data.title,sprint:data.sprint});return;}
   const old=id?lookup(d,id)?.item:null;if(id&&!old)throw Error('Объект уже удалён.');
@@ -297,7 +280,7 @@ async function recordAction(type,data,id){
   if(type==='task'){
    d.tasks.push({id:targetId,folder:f,no:nextNumber(d),links:[],comments:[],checks:[],cover:'',owner:view==='mine'?currentUser:'',tag:'',due:'',body:'',...data});
   }else if(type==='note'){
-   d.notes.push({id:targetId,folder:f,links:[],...canvasNewPosition(f),...data});
+   const parent=view==='canvas'?canvasAutoCurrentFrame():null;d.notes.push({id:targetId,folder:f,links:[],...canvasNewPosition(f),...data,...(parent?{canvasFrame:parent.id,width:225,height:100,canvasSizing:{width:'fixed',height:'hug'}}:{})});
   }else if(type==='event'){d.events.push({id:targetId,folder:f,links:[],body:'',remind:0,time:'12:00',...data});}
  });
  if(!ok)return;closeDialog();
@@ -314,7 +297,7 @@ async function uploadFiles(files){
   const added=await Promise.all([...files].map(async f=>{
    const bytes=new Uint8Array(await f.arrayBuffer());let bin='';
    for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
-   return {id:uid(),folder:targetFolder,title:f.name,mime:f.type||'application/octet-stream',size:f.size,base64:btoa(bin),links:[]};
+   return {id:uid(),folder:targetFolder,title:f.name,mime:f.type||'application/octet-stream',size:f.size,base64:btoa(bin),links:[],fileRevision:1,versionId:uid(),versionAt:Date.now(),versionOwner:currentUser,versionReason:'Загрузка файла',versions:[]};
   }));
   if(added.length&&await alter(d=>{d.files.push(...added);})){render();notify('Загружено файлов: '+added.length);}
  }catch(err){notify(err.message);}
@@ -339,7 +322,7 @@ document.addEventListener('click',async ev=>{
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
  case 'newstage':modal('newstage','Новый столбец',`<form id="stage-form" data-folder="${folder.id}">${input('name','Название столбца','','text',true)}${saveBar('Добавить')}</form>`);break;
  case 'newnote':editor('note');break;
- case 'newevent':editor('event','',{day:b.dataset.day||isoDay(new Date(month.getFullYear(),month.getMonth(),Math.min(new Date().getDate(),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())))});break;
+ case 'newevent':calendarEventEditor('','',{day:b.dataset.day||calendarState().day});break;
  case 'prevmonth':case 'nextmonth':month=new Date(month.getFullYear(),month.getMonth()+(a==='prevmonth'?-1:1),1);render();break;
  case 'today':month=new Date();render();break;
  case 'layout':layout=b.dataset.layout;render();break;
@@ -349,7 +332,7 @@ document.addEventListener('click',async ev=>{
  case 'profile':currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();render();break;
  case 'search':searchModal();break;
  case 'addlink':searchModal(id);break;
- case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const item=requireActive(lookup(d,src)?.item);if(!lookup(d,id)||lookup(d,id).item.deletedAt)throw Error('Объект недоступен');if(!item.links.includes(id))item.links.push(id);})){render();detail(src);notify('Связь добавлена');}break;}
+ case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const ref=lookup(d,src),item=requireActive(ref?.item);if(!lookup(d,id)||lookup(d,id).item.deletedAt)throw Error('Объект недоступен');if(!item.links.includes(id)){if(ref.type==='document')commitDocument(d,{...item,links:[...item.links,id]},item.revision,{actor:currentUser,restoreLinks:true,reason:'Добавление связи'});else item.links.push(id);}})){render();detail(src);notify('Связь добавлена');}break;}
  case 'filter':{
   let controls='';
   if(hasField('task','owner'))controls+=select('owner','Исполнитель',[['','Все участники'],...db.people.map(p=>[p.id,p.name])],filterOwner);
@@ -358,9 +341,9 @@ document.addEventListener('click',async ev=>{
    const values=new Map(scoped('tasks').filter(t=>t[d.id]!==undefined&&t[d.id]!=='').map(t=>[t[d.id],fieldValue(d,t)]));
    controls+=select(d.id,e(d.name),[['','Все значения'],...values],propertyFilters[d.id]||'');
   }
-  modal('filter','Фильтр задач',`<form id="filters">${controls}<div class="form-actions">${btn('clearfilters','','Сбросить')}<button class="btn primary">Применить</button></div></form>`);break;
+  modal('filter','Фильтр задач',`<form id="filters">${boardFilterFields()}${controls}<div class="form-actions">${btn('clearfilters','','Сбросить')}<button class="btn primary">Применить</button></div></form>`);break;
  }
- case 'clearfilters':filterOwner='';filterTag='';propertyFilters={};closeDialog();render();break;
+ case 'clearfilters':filterOwner='';filterTag='';propertyFilters={};boardState().filter={query:'',stage:'',completion:'all',due:'all',from:'',to:''};closeDialog();render();break;
  case 'check':if(await alter(d=>{const c=requireActive(lookup(d,id)?.item).checks[Number(b.dataset.index)];if(c)c.done=b.checked;})){render();detail(id);}else b.checked=!b.checked;break;
  case 'copylink':{const t=lookup(db,id);const url=new URL(location.href);const f=db.folders.find(x=>x.id===t.item.folder);url.hash='/'+f.project+'/'+f.id+'/'+typeView[t.type]+'/'+id+(b.dataset.anchor?'?anchor='+encodeURIComponent(b.dataset.anchor):'');
  try{await navigator.clipboard.writeText(url.href);notify('Ссылка скопирована');}catch{modal('url','Ссылка на объект',input('url','Адрес в этом пространстве',url.href));dlg.querySelector('input').select();}break;}
@@ -372,13 +355,14 @@ document.addEventListener('click',async ev=>{
  case 'transfer':showTransfer();break;
  case 'export':exportModal();break;
  case 'import':$('#import-file').click();break;
- case 'confirmimport':if(pendingImport)resetCanvasState();if(pendingImport&&await alter(d=>Object.assign(d,pendingImport),true)){pendingImport=null;filterOwner='';filterTag='';propertyFilters={};graphStates.clear();documentDrafts.clear();viewScroll.clear();renderedView='';closeDialog();if(db.folders.length)route('kanban',db.folders[0].id,'',true);else paintRoute();notify('Пространство восстановлено');}break;
+ case 'confirmimport':await executeWorkspaceImport();break;
  }
 });
 document.addEventListener('submit',async ev=>{
+ if(ev.target.matches('[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
  const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
  const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
- if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)||(f.id==='chat-form'&&!data.body)){notify('Введите текст');return;}
+ if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)){notify('Введите текст');return;}
  f.dataset.busy='1';
  try{
  if(f.id==='stage-form'){
@@ -399,8 +383,7 @@ document.addEventListener('submit',async ev=>{
  if(f.id==='add-person'&&data.name&&await alter(d=>d.people.push({id:uid(),name:data.name,initials:initials(data.name),tone:'blue'}))){render();showTeam();}
  if(f.id==='sample-editor')await saveSample(f,ev.submitter?.value==='download');
  if(f.id==='editor')await recordAction(f.dataset.type,data,f.dataset.id);
- if(f.id==='filters'){filterOwner=data.owner||'';filterTag=data.tag||'';propertyFilters=Object.fromEntries(Object.entries(data).filter(([k,v])=>propertyKey(k)&&v));closeDialog();render();}
- if(f.id==='chat-form'){const target=folder.id;const ok=await alter(d=>d.messages.push({id:uid(),folder:target,owner:currentUser,body:data.body,at:Date.now(),links:[]}));if(ok){render();const box=$('.chat-messages');box.scrollTop=box.scrollHeight;$('.composer textarea').focus();}}
+ if(f.id==='filters'){if(data.boardFrom&&!calValidDay(data.boardFrom)||data.boardTo&&!calValidDay(data.boardTo)||data.boardFrom&&data.boardTo&&data.boardFrom>data.boardTo){notify('Проверьте диапазон дат.');return;}boardState().filter={query:data.boardQuery||'',stage:data.boardStage||'',completion:data.boardCompletion||'all',due:data.boardDue||'all',from:data.boardFrom||'',to:data.boardTo||''};filterOwner=data.owner||'';filterTag=data.tag||'';propertyFilters=Object.fromEntries(Object.entries(data).filter(([k,v])=>propertyKey(k)&&v));closeDialog();render();}
  if(f.dataset.extra){const id=f.dataset.id,mode=f.dataset.extra;const ok=await alter(d=>{const t=requireActive(lookup(d,id)?.item);if(mode==='check')t.checks.push({text:data.text,done:false});else t.comments.push({owner:currentUser,text:data.text,at:Date.now()});});if(ok){render();detail(id);}}
  }finally{delete f.dataset.busy;}
 });
@@ -423,14 +406,13 @@ document.addEventListener('change',async ev=>{
  if(f.id==='import-file'&&f.files.length){
   try{const file=f.files[0];if(file.size>8000000)throw Error('Слишком большой файл копии.');
   const imported=upgradeWorkspace(JSON.parse(await file.text()));if(!validModel(imported))throw Error('Формат копии DreamTeam не распознан.');
-  pendingImport=imported;modal('confirm','Восстановить пространство?',`<p>Текущие локальные данные будут заменены. В копии проектов: ${imported.projects.length}, задач: ${imported.tasks.length}, файлов: ${imported.files.length}.</p><div class="form-actions">${btn('dismiss','','Отмена')}${btn('confirmimport','','Восстановить','primary')}</div>`);
+  pendingImport=imported;showWorkspaceImport(imported,file.name);
   }catch(err){notify(err instanceof SyntaxError?'Файл не является корректной копией JSON.':err.message);}f.value='';
  }
 });
 document.addEventListener('input',ev=>{if(ev.target.id==='query'){searchTerm=ev.target.value;updateSearch();}});
 document.addEventListener('keydown',ev=>{
  if(project&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='k'){ev.preventDefault();searchModal();}
- if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing&&ev.target.closest('#chat-form textarea')){ev.preventDefault();ev.target.form.requestSubmit();}
 });
 dlg.addEventListener('cancel',ev=>{ev.preventDefault();dismiss();});
 dlg.addEventListener('click',ev=>{if(ev.target===dlg){const r=dlg.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)dismiss();}});
@@ -457,7 +439,7 @@ function scrollDrag(time){
  }
  dragFrame=requestAnimationFrame(scrollDrag);
 }
-document.addEventListener('dragstart',ev=>{const c=ev.target.closest('[data-card]');if(!c)return;dragged=c.dataset.card;dragVersion=lookup(db,dragged)?.item.posRev||0;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged);c.classList.add('dragging');});
+document.addEventListener('dragstart',ev=>{const c=ev.target.closest('[data-card]');if(!c)return;if(boardState().selecting){ev.preventDefault();return;}dragged=c.dataset.card;dragVersion=lookup(db,dragged)?.item.posRev||0;ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged);c.classList.add('dragging');});
 document.addEventListener('dragover',ev=>{
  if(!dragged)return;
  dragPoint={x:ev.clientX,y:ev.clientY};if(!dragFrame)dragFrame=requestAnimationFrame(scrollDrag);
@@ -489,19 +471,13 @@ window.addEventListener('storage',ev=>{
   const incoming=upgradeWorkspace(JSON.parse(localStorage.getItem(STORAGE_KEY)));
   if(!validModel(incoming))return;
   db=incoming;
-  const previousFolder=folder?.id;
   readRoute();
-  if(dragged||stick||canvasPan||graphGesture)return;
-  if(!dlg.open){
-   const input=$('#chat-form textarea');
-   const draft=input&&previousFolder===folder?.id&&{text:input.value,start:input.selectionStart,end:input.selectionEnd,focused:document.activeElement===input};
-   render();
-   const next=$('#chat-form textarea');
-   if(draft&&next){next.value=draft.text;if(draft.focused){next.focus();next.setSelectionRange(draft.start,draft.end);}}
-  }else if(dialogKind==='detail'){render();objectId?detail(objectId):dismiss();}
+  if(dragged||stick||canvasPan||graphGesture||canvasStrokeGesture||canvasStrokeSaving||canvasRotateGesture||canvasSelectGesture||canvasMarquee||canvasNudge||canvasLayoutDraft||canvasAutoDraft||canvasLayoutSaving)return;
+  if(!dlg.open){render();}
+  else if(dialogKind==='detail'){render();objectId?detail(objectId):dismiss();}
   else if(dialogKind==='lifecycle'){render();refreshLifeManager();}
  }catch{}
 });
-function reminders(){const now=Date.now();for(const x of db.events){if(!isActive(x)||!x.remind)continue;const due=new Date(x.day+'T'+x.time).getTime(),key=x.id+'/'+due+'/'+x.remind;if(now>=due-x.remind*60000&&now<=due&&!reminded.has(key)){reminded.add(key);notify('Скоро: '+x.title+' · '+x.time);}}}
-initGraph();initCanvas();initTransfer();initDocuments();initLifecycle();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
+function reminders(){calendarReminders();}
+initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAutoLayout();initCanvasSelection();initTransfer();initWorkspaceImport();initDocuments();initLifecycle();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
 if(damaged||volatile)notify(damaged?'Сохранённые данные не удалось прочитать. Доступен импорт копии.':'Браузер запретил сохранение. Данные останутся до закрытия вкладки.');

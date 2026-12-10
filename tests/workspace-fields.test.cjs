@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const context = vm.createContext({ structuredClone, URL });
-for (const filename of ['model.js', 'fields.js']) {
+for (const filename of ['model.js','calendar-model.js', 'file-model.js','chat-model.js','document-history.js','board-model.js', 'fields.js']) {
  vm.runInContext(fs.readFileSync(path.join(__dirname,'..',filename),'utf8'), context);
 }
 const {seed, legacyExample, upgradeWorkspace, validModel, validValue} = context;

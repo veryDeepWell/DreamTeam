@@ -1,0 +1,17 @@
+'use strict';
+// Reproduce with the pinned packages listed in vendor/README.md installed outside the repository.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
+function tarNotices(archive){const data=zlib.gunzipSync(archive),notices=[],readme=[];for(let at=0;at+512<=data.length;){const name=data.subarray(at,at+100).toString().replace(/\0.*$/s,''),size=parseInt(data.subarray(at+124,at+136).toString().replace(/\0.*$/s,'').trim(),8)||0;if(!name)break;if(/^package\/(?:LICENSE|LICENCE|COPYING)(?:[.\-/]|$)/i.test(name))notices.push(name+'\n'+data.subarray(at+512,at+512+size).toString('utf8'));else if(/^package\/readme(?:\.|$)/i.test(name))readme.push(name+'\n'+data.subarray(at+512,at+512+size).toString('utf8'));at+=512+Math.ceil(size/512)*512;}return (notices.length?notices:readme).join('\n\n');}
+(async()=>{
+ const modules=process.argv[2];if(!modules)throw Error('Usage: node scripts/vendor-files.cjs <node_modules>');
+ const target=path.resolve(__dirname,'../vendor');fs.mkdirSync(target,{recursive:true});
+ const packages=[['mammoth','mammoth.browser.min.js','mammoth-1.13.1.min.js'],['ag-psd','dist/bundle.js','ag-psd-34.2.5.min.js']];
+ for(const [name,source,dest] of packages){const base=path.join(modules,name),version=JSON.parse(fs.readFileSync(path.join(base,'package.json'))).version;if(!dest.includes(version))throw Error('Unexpected '+name+' version '+version);fs.copyFileSync(path.join(base,source),path.join(target,dest));const license=['LICENSE','LICENSE.txt'].find(f=>fs.existsSync(path.join(base,f)));fs.copyFileSync(path.join(base,license),path.join(target,name+'.LICENSE'));}
+ for(const name of ['pako','base64-js'])fs.copyFileSync(path.join(modules,name,'LICENSE'),path.join(target,name+'.LICENSE'));
+ const mammothSource=fs.readFileSync(path.join(modules,'mammoth/mammoth.browser.js'),'utf8'),header=mammothSource.slice(0,mammothSource.indexOf('(function'));
+ const notices=[header];for(const match of header.matchAll(/\/\/ Module: (\S+)@([0-9.]+)/g)){const [,name,version]=match,response=await fetch('https://registry.npmjs.org/'+name+'/'+version);if(!response.ok)throw Error('Dependency metadata '+name);const metadata=await response.json(),download=await fetch(metadata.dist.tarball);if(!download.ok)throw Error('Dependency notices '+name);const license=tarNotices(Buffer.from(await download.arrayBuffer()));if(!license)throw Error('Missing license in '+name+'@'+version);notices.push('## '+name+'@'+version+'\n\n'+license);}
+ fs.writeFileSync(path.join(target,'mammoth-dependencies.LICENSE'),notices.join('\n\n'));
+ const url='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',response=await fetch(url);if(!response.ok)throw Error('SheetJS download: '+response.status);fs.writeFileSync(path.join(target,'xlsx-0.20.3.min.js'),Buffer.from(await response.arrayBuffer()));
+ const license=await fetch('https://cdn.sheetjs.com/xlsx-0.20.3/package/LICENSE');if(!license.ok)throw Error('SheetJS license download');fs.writeFileSync(path.join(target,'sheetjs.LICENSE'),Buffer.from(await license.arrayBuffer()));
+ const manifest={};for(const file of fs.readdirSync(target).filter(f=>/\.js$|\.LICENSE$/.test(f)))manifest[file]=crypto.createHash('sha256').update(fs.readFileSync(path.join(target,file))).digest('hex');fs.writeFileSync(path.join(target,'SHA256.json'),JSON.stringify(manifest,null,2)+'\n');console.log('Vendored '+Object.keys(manifest).length+' files.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

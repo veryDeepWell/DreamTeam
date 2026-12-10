@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ctx=vm.createContext({structuredClone,URL});
-for(const file of ['model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ctx);
+for(const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ctx);
 function fixture(){
  const d=ctx.seed();d.projects.push({id:'project',title:'Game',description:''},{id:'other-project',title:'Other',description:''});
  d.folders.push({id:'one',project:'project',title:'Design',sprint:'Sprint',modules:['kanban','graph','canvas'],canvasViewport:{x:-15000,y:12000,zoom:.8}},{id:'two',project:'other-project',title:'Art',sprint:'Sprint',modules:['files','canvas']});

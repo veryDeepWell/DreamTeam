@@ -4,13 +4,15 @@
 const workspaceSections={kanban:'tasks',canvas:'notes',calendar:'events',chat:'messages',files:'files',documents:'documents'};
 function packWorkspace(model){
  const d=structuredClone(model);
+ d.events=d.events.map(event=>event.calendarVersion===undefined?normalizeCalendarEvent(event,calendarDefaultZone(d)):event);
  const projects=d.projects.map(project=>{
   const folders=d.folders.filter(f=>f.project===project.id).map(folder=>{
-   const {project:projectId,graph,canvasViewport,...settings}=folder;
+   const {project:projectId,graph,canvasViewport,chat,...settings}=folder;
    const data={};
    for(const [section,key] of Object.entries(workspaceSections))data[section]={items:d[key].filter(t=>t.folder===folder.id).map(({folder,...item})=>item)};
    data.graph=graph||{nodes:[],edges:[]};
    if(canvasViewport)data.canvas.viewport=canvasViewport;
+   if(chat)Object.assign(data.chat,structuredClone(chat));
    return {...settings,modules:[...activeModules(folder)],data};
   });
   return {...project,folders};
@@ -30,11 +32,12 @@ function unpackWorkspace(document){
    if(!object(f)||!object(f.data)||Object.keys(f.data).some(k=>!Object.hasOwn(workspaceSections,k)&&k!=='graph'))error();
    const {data,...config}=f;
    if(!object(data.graph))error();
-   d.folders.push({...config,project:project.id,graph:data.graph,...(data.canvas.viewport?{canvasViewport:data.canvas.viewport}:{})});
+   const chat=data.chat?.channels===undefined?null:{channels:data.chat.channels,readStates:data.chat.readStates,revision:data.chat.revision};
+   d.folders.push({...config,project:project.id,graph:data.graph,...(data.canvas.viewport?{canvasViewport:data.canvas.viewport}:{}),...(chat?{chat}:{})});
    for(const [section,key] of Object.entries(workspaceSections)){
     if(section==='documents'&&data[section]===undefined)continue;
     if(!object(data[section])||!Array.isArray(data[section].items))error();
-    for(const item of data[section].items){if(!object(item)||Object.hasOwn(item,'folder'))error();d[key].push({...item,folder:f.id});}
+    for(const item of data[section].items){if(!object(item)||Object.hasOwn(item,'folder'))error();const record={...item,folder:f.id};d[key].push(section==='calendar'&&record.calendarVersion===undefined?normalizeCalendarEvent(record,calendarDefaultZone(d)):record);}
    }
   }
  }
@@ -62,11 +65,14 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[.
   if(f.graph)for(const n of f.graph.nodes)n.links=n.links.filter(id=>included.has(id));
   const available=new Set([...(selectedFolders.has(f.id)?selectedSections:[]),...Object.entries(workspaceSections).filter(([,key])=>d[key].some(t=>t.folder===f.id)).map(([section])=>section)]);
   const modules=activeModules(f).filter(k=>available.has(k));f.modules=modules.length?modules:[...available].slice(0,1);if(!f.modules.length)f.modules=['kanban'];
+  if(!available.has('chat'))delete f.chat;
  }
  for(const key of Object.values(collections))for(const item of d[key]){
   item.links=item.links.filter(id=>included.has(id));
   if(key==='documents')for(const block of item.blocks)if(block.kind!=='code')block.text=block.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [target,label]=inside.split('|'),ref=resolveWiki(model,target,item.folder);return ref&&!included.has(ref.item.id)?label||ref.item.title||target:token;});
+  if(key==='documents')for(const v of item.history||[]){v.links=v.links.filter(id=>included.has(id));for(const b of v.blocks)if(b.kind!=='code')b.text=b.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [target,label]=inside.split('|'),ref=resolveWiki(model,target,v.sourceFolder||item.folder);return ref&&!included.has(ref.item.id)?label||ref.item.title||target:token;});}
   if(key==='tasks'&&item.cover&&!Object.hasOwn(assetPaths,item.cover)&&!included.has(item.cover))item.cover='';
+  if(key==='messages'&&item.attachments){const previous=item.attachments.length;item.attachments=item.attachments.filter(a=>included.has(a.fileId));if(previous&&!item.attachments.length&&!item.body.trim())item.body='[Вложение не включено в экспорт]';}
  }
  const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id));
  if(!validModel(d))throw Error('Не удалось собрать выбранные данные для экспорта.');

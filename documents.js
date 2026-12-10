@@ -48,7 +48,7 @@ function documentBlockHtml(block,doc,controls=true,number=1){
 }
 function documentDetailHtml(doc){
  const headings=doc.blocks.filter(b=>/^h[1-6]$/.test(b.kind));
- return `<div class="document-reader-actions"><div class="graph-tags">${doc.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</div><button class="btn" data-doc-act="download" ${did(doc.id)}>Скачать Markdown</button></div>${headings.length?`<details class="doc-outline"><summary>Содержание</summary>${headings.map(b=>`<button data-doc-act="jump" data-block="${b.id}" style="padding-left:${(Number(b.kind[1])-1)*12}px">${e(b.text)||'Без заголовка'}</button>`).join('')}</details>`:''}<div class="doc-reader">${documentBlocksHtml(doc.blocks,doc)||'<p class="muted">Документ пока пуст.</p>'}</div>`;
+ return `<div class="document-reader-actions"><div class="graph-tags">${doc.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</div><button class="btn" data-doc-act="history" ${did(doc.id)}>История · ${(doc.history||[]).length+1}</button><button class="btn" data-doc-act="download" ${did(doc.id)}>Скачать Markdown</button></div>${headings.length?`<details class="doc-outline"><summary>Содержание</summary>${headings.map(b=>`<button data-doc-act="jump" data-block="${b.id}" style="padding-left:${(Number(b.kind[1])-1)*12}px">${e(b.text)||'Без заголовка'}</button>`).join('')}</details>`:''}<div class="doc-reader">${documentBlocksHtml(doc.blocks,doc)||'<p class="muted">Документ пока пуст.</p>'}</div>`;
 }
 function jumpDocumentBlock(id){
  if(!/^[-a-zA-Z0-9_]{1,100}$/.test(id))return;
@@ -99,9 +99,15 @@ function initDocuments(){
   if(a==='from-file'){const f=lookup(db,id)?.item;if(!f)return;try{const bytes=Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0)),text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);documentEditor('',markdownDocumentSource(text,f.title,{folder:f.folder,links:[f.id]}),true);}catch{notify('Markdown должен быть сохранён в UTF-8.');}return;}
   if(a==='jump'){jumpDocumentBlock(b.dataset.block);return;}
   if(a==='download'){const doc=lookup(db,id)?.item;if(doc)downloadDocument(doc);return;}
+  if(a==='history'){documentHistoryModal(id);return;}
+  if(a==='version'){route('documents',lookup(db,id).item.folder,id,false,'','',b.dataset.version);return;}
+  if(a==='current'){route('documents',lookup(db,id).item.folder,id);return;}
+  if(a==='download-version'){const doc=lookup(db,id)?.item,version=doc&&documentVersion(doc,b.dataset.version);if(version)downloadDocument(version);return;}
+  if(a==='copy-version'){try{await navigator.clipboard.writeText(location.href);notify('Ссылка на редакцию скопирована');}catch{modal('document-url','Ссылка на редакцию',input('url','Адрес',location.href));}return;}
+  if(a==='restore-version'){if(await alter(d=>restoreDocumentVersion(d,id,b.dataset.version,Number(b.dataset.revision),currentUser))){documentDrafts.delete(id);route('documents',lookup(db,id).item.folder,id);notify('Редакция восстановлена как новая.');}return;}
   if(a==='check'){
    const top=dlg.scrollTop,checked=b.checked,expected=Number(b.dataset.revision);
-   if(await alter(d=>{const doc=requireActive(d.documents.find(x=>x.id===id));if(doc.revision!==expected)throw Error('Документ изменён в другой вкладке. Откройте его заново.');const block=doc.blocks.find(v=>v.id===b.dataset.block);if(block){block.checked=checked;doc.revision++;doc.updatedAt=Date.now();}})){render();detail(id);dlg.scrollTop=top;}else b.checked=!checked;return;
+   if(await alter(d=>{const doc=requireActive(d.documents.find(x=>x.id===id));if(doc.revision!==expected)throw Error('Документ изменён в другой вкладке. Откройте его заново.');const block=doc.blocks.find(v=>v.id===b.dataset.block);if(block){const next=structuredClone(doc);next.blocks.find(v=>v.id===b.dataset.block).checked=checked;commitDocument(d,next,expected,{actor:currentUser,reason:'Изменение чек-листа'});}})){render();detail(id);dlg.scrollTop=top;}else b.checked=!checked;return;
   }
   if(!draft)return;
   if(a==='reset-draft'){documentEditor(draft.expectedRevision?draft.id:'',null,true);return;}
@@ -125,7 +131,7 @@ function initDocuments(){
   try{
    const payload=structuredClone(draft);payload.title=payload.title.trim();for(const [key,value] of new FormData(form))if(propertyKey(key))payload[key]=String(value).trim();
    const expected=draft.expectedRevision;
-   if(await alter(d=>{const target=d.folders.find(f=>f.id===draft.folder);if(!target)throw Error('Папка удалена.');commitDocument(d,payload,expected);if(!expected)target.modules=[...new Set([...activeModules(target),'documents'])];})){
+   if(await alter(d=>{const target=d.folders.find(f=>f.id===draft.folder);if(!target)throw Error('Папка удалена.');commitDocument(d,payload,expected,{actor:currentUser});if(!expected)target.modules=[...new Set([...activeModules(target),'documents'])];})){
     documentDrafts.delete(form.dataset.key);closeDialog();openObject(draft.id);
    }else{const latest=db.documents.find(d=>d.id===draft.id);if(latest&&latest.revision!==expected){draft.expectedRevision=latest.revision;form.querySelector('[type="submit"]').textContent='Сохранить мою версию';}}
   }finally{delete form.dataset.documentBusy;}

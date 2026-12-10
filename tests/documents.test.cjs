@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const c=vm.createContext({structuredClone,URL});
-for(const file of ['model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
+for(const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js','workspace.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
 function fixture(){const d=c.seed();d.projects.push({id:'p',title:'Project',description:''});d.folders.push({id:'f',project:'p',title:'Folder',sprint:'Sprint',modules:['documents','kanban']});d.tasks.push({id:'task',folder:'f',no:1,title:'Task',stage:'backlog',owner:'self',tag:'',due:'',body:'Task body',links:[],checks:[],comments:[]});return d;}
 function draft(){return {id:'doc',folder:'f',title:'Spec',owner:'self',tags:['design'],links:[],blocks:[{id:'heading',kind:'h2',text:'Monetization',checked:false},{id:'paragraph',kind:'paragraph',text:'See [[task|Task]].',checked:false}]};}
 test('block identities, author, timestamps and references survive updates and JSON',()=>{

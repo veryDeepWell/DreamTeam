@@ -62,6 +62,7 @@ function sampleEditor(sample, file) {
   form.originalName = title;
   form.originalFormat = format;
   form.folderId = folder.id;
+  form.fileExpected = file ? fileEditToken(file) : null;
 }
 
 async function saveSample(form, download) {
@@ -87,9 +88,9 @@ async function saveSample(form, download) {
     if (form.dataset.id && (!current || current.base64 !== form.originalSource || current.title !== form.originalName)) {
       throw Error('Файл изменился в другой вкладке. Скопируйте свои правки и откройте актуальную версию.');
     }
-    const file = current || {id, folder:form.folderId, links:[]};
-    Object.assign(file,{title:name,mime,size:bytes.length,base64:btoa(binary)});
-    if (!current) data.files.push(file);
+    const payload={title:name,mime,size:bytes.length,base64:btoa(binary)};
+    if(current)commitFileVersion(data,id,payload,form.fileExpected,currentUser,'Редактирование содержимого');
+    else data.files.push({id,folder:form.folderId,links:[],...payload,fileRevision:1,versionId:uid(),versionAt:Date.now(),versionOwner:currentUser,versionReason:'Создание файла',versions:[]});
   });
   if (!ok) return;
   if (download) {

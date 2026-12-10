@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const {chromium} = require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE || 'playwright-core');
 const root = path.resolve(__dirname,'..');
 const context = vm.createContext({structuredClone, URL});
-for (const file of ['model.js','fields.js']) vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context);
+for (const file of ['model.js','calendar-model.js','file-model.js','chat-model.js','document-history.js','board-model.js','fields.js']) vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),context);
 const fixture = context.seed();
 fixture.projects.push({id:'project',title:'Проверка канбана',description:'',tone:'lime'});
 fixture.folders.push({id:'board',project:'project',title:'Основной',sprint:'Канбан'}, {id:'other',project:'project',title:'Другой',sprint:'Другой канбан'});
