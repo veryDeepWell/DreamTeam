@@ -2,7 +2,7 @@
 let canvasFrameDraft=null;
 function canvasFrameButtons(){
  const s=canvasSelection(),usable=s.ids.size&&!scoped('notes').some(n=>s.ids.has(n.id)&&n.canvasKind==='frame');
- return `<button class="btn" data-canvas-new="frame">Фрейм</button><button class="btn" data-canvas-frame-act="from-selection" ${usable?'':'disabled'}>Фрейм из выбора</button><button class="btn" data-canvas-frame-act="members" ${usable?'':'disabled'}>Во фрейм…</button>`;
+ return canvasIconButton('data-canvas-new="frame"','frame','Фрейм')+canvasIconButton('data-canvas-frame-act="from-selection"','frameAdd','Фрейм из выбора',!usable)+canvasIconButton('data-canvas-frame-act="members"','frameEnter','Во фрейм…',!usable);
 }
 function canvasFrameNavigation(){
  const frames=scoped('notes').filter(n=>n.canvasKind==='frame');

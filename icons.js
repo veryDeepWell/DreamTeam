@@ -1,5 +1,13 @@
 'use strict';
 const paths = {
+ select:'<path d="m5 3 14 9-7 1-3 7-4-17Z"/>',hand:'<path d="M8 12V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v8c0 5-3 7-7 7-3 0-5-2-7-5l-3-4a2 2 0 0 1 3-2l2 2Z"/>',
+ group:'<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><rect x="7" y="7" width="5" height="5"/><rect x="12" y="12" width="5" height="5"/>',ungroup:'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="m15 4 5 5m0-5-5 5M4 15l5 5m0-5-5 5"/>',
+ undo:'<path d="m9 4-5 5 5 5M4 9h9a7 7 0 0 1 0 14" transform="translate(0 -2)"/>',redo:'<path d="m15 4 5 5-5 5m5-5h-9a7 7 0 0 0 0 14" transform="translate(0 -2)"/>',
+ frame:'<path d="M7 3v18M17 3v18M3 7h18M3 17h18"/>',frameAdd:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7v10M7 12h10"/>',frameEnter:'<path d="M13 3h8v18h-8M3 12h13m-4-4 4 4-4 4"/>',
+ line:'<path d="m4 20 16-16"/><circle cx="4" cy="20" r="1"/><circle cx="20" cy="4" r="1"/>',pencil:'<path d="m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4"/>',shapes:'<rect x="3" y="3" width="9" height="9" rx="1"/><circle cx="16" cy="16" r="5"/>',
+ alignLeft:'<path d="M4 3v18M8 7h12M8 17h8M8 5v4m0 6v4"/>',alignCenter:'<path d="M12 3v18M4 7h16M7 17h10"/>',alignRight:'<path d="M20 3v18M4 7h12M8 17h8m0-12v4m0 6v4"/>',alignTop:'<path d="M3 4h18M7 8v12M17 8v8M5 8h4m6 0h4"/>',alignMiddle:'<path d="M3 12h18M7 4v16M17 7v10"/>',alignBottom:'<path d="M3 20h18M7 4v12M17 8v8M5 16h4m6 0h4"/>',
+ distributeX:'<path d="M3 4v16M21 4v16M12 7v10M6 12h3m6 0h3"/>',distributeY:'<path d="M4 3h16M4 21h16M7 12h10M12 6v3m0 6v3"/>',row:'<rect x="3" y="6" width="6" height="12" rx="1"/><rect x="15" y="6" width="6" height="12" rx="1"/><path d="M10 12h4"/>',column:'<rect x="6" y="3" width="12" height="6" rx="1"/><rect x="6" y="15" width="12" height="6" rx="1"/><path d="M12 10v4"/>',
+ fit:'<path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M8 8h8v8H8z"/>',rotate:'<path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/>',settings:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--panel)"/><circle cx="16" cy="12" r="2" fill="var(--panel)"/><circle cx="10" cy="18" r="2" fill="var(--panel)"/>',
  graph:'<circle cx="5" cy="6" r="3"/><circle cx="19" cy="5" r="2"/><circle cx="12" cy="19" r="3"/><path d="m7 8 4 8M8 6l9-1m1 2-5 9"/>',
  board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
  canvas:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',

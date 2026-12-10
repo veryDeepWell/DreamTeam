@@ -3,7 +3,7 @@ const canvasDrawingMode={folderId:'',kind:'',stroke:'#c3ed89',strokeWidth:3};
 let canvasStrokeGesture=null,canvasStrokePending=null,canvasStrokeSaving=false;
 function canvasDrawingTool(){return view==='canvas'&&folder?.id===canvasDrawingMode.folderId?canvasDrawingMode.kind:'';}
 function canvasDrawingButtons(){
- const kind=canvasDrawingTool();return [['line','Линия'],['draw','Карандаш']].map(([key,title])=>`<button class="btn ${kind===key?'filtered':''}" data-canvas-draw="${key}" aria-pressed="${kind===key}">${title}</button>`).join('');
+ const kind=canvasDrawingTool();return [['line','Линия'],['draw','Карандаш']].map(([key,title])=>canvasIconButton(`data-canvas-draw="${key}" aria-pressed="${kind===key}"`,key==='draw'?'pencil':'line',title,false,kind===key?'filtered':'')).join('');
 }
 function canvasDrawingSettings(){
  if(!canvasDrawingTool()&&!canvasStrokePending)return '';

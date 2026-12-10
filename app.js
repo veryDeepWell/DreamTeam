@@ -103,14 +103,13 @@ function sidebar(){
 function projectHeader(){
  const ts=scoped('tasks'),done=ts.filter(t=>taskCompleted(db,t)).length;
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${icon('chevron',12)}<strong>${e(folder.title)}</strong></div><div class="top-actions"><button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
- <section class="project-head"><div class="project-identity"><div class="project-art">${icon('box',31)}</div><div><h1>${e(project.title)}</h1><p>${e(project.description)}</p></div></div><button class="members" data-act="team" aria-label="Участники команды">${db.people.slice(0,4).map(p=>p.id).map(x=>avatar(x,true)).join('')}</button></section>
  <nav class="tabs" aria-label="Модули проекта">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${btn('modules','grid','Разделы','module-settings')}</nav>
  <div class="content" id="content">${bodyView()}</div><footer><span><i class="status-light"></i>${localStatus()}</span><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
 function render(){
  captureChatView();
  const previousContent=$('#content'), previousSidebar=$('.side-scroll');
- if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft});
+ if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft,dockTop:$('.canvas-dock-body')?.scrollTop||0});
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
  renderedView=folder?folder.id+'/'+view+'/'+layout:'';
  if(!project){
@@ -125,6 +124,7 @@ function render(){
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
  if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
+ if(view==='canvas'&&position&&$('.canvas-dock-body'))$('.canvas-dock-body').scrollTop=position.dockTop||0;
  if(view==='chat')afterChatRender();
  document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
 }
