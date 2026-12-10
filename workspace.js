@@ -66,6 +66,7 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[.
   const available=new Set([...(selectedFolders.has(f.id)?selectedSections:[]),...Object.entries(workspaceSections).filter(([,key])=>d[key].some(t=>t.folder===f.id)).map(([section])=>section)]);
   const modules=activeModules(f).filter(k=>available.has(k));f.modules=modules.length?modules:[...available].slice(0,1);if(!f.modules.length)f.modules=['kanban'];
   if(!available.has('chat'))delete f.chat;
+  if(f.canvasGroups){const map=canvasGroupMap(model,f.id),used=new Set(d.notes.filter(n=>n.folder===f.id).flatMap(n=>canvasGroupPathFrom(map,n.canvasGroup)));f.canvasGroups=[...used].map(id=>structuredClone(map.get(id)));if(!f.canvasGroups.length)delete f.canvasGroups;}
  }
  for(const key of Object.values(collections))for(const item of d[key]){
   item.links=item.links.filter(id=>included.has(id));

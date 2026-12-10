@@ -18,7 +18,7 @@ function canvasFocusFrame(id){
  Object.assign(canvasState(),{zoom,x:n.x+n.width/2-el.clientWidth/zoom/2,y:n.y+n.height/2-el.clientHeight/zoom/2});paintCanvas();saveCanvasViewport();
 }
 function canvasFrameSelectionPlan(){
- const plan=canvasMovePlan(db,folder.id,[...canvasSelection().ids]);
+ const plan=canvasMovePlan(db,folder.id,[...canvasSelection().ids],canvasScope());
  if(!plan.length||plan.some(p=>db.notes.find(n=>n.id===p.id)?.canvasKind==='frame'))throw Error('Выберите элементы без фреймов.');return plan;
 }
 function canvasRenderedSize(n,el){if(!el)return canvasElementSize(n);if(n.canvasKind||n.canvasSizing)return {width:parseFloat(el.style.width)||n.width,height:parseFloat(el.style.height)||n.height};const style=getComputedStyle(el);return {width:parseFloat(style.width)||el.offsetWidth,height:parseFloat(style.height)||el.offsetHeight};}

@@ -6,8 +6,8 @@ function canvasRotationFields(n){return n.canvasKind==='frame'?'':input('rotatio
 function updateCanvasRotationField(form){const el=form.elements.rotation;if(!el)return;el.min=-180;el.max=180;el.step='any';el.disabled=form.elements.canvasKind?.value==='arrow'&&Boolean(form.elements.arrowFrom?.value||form.elements.arrowTo?.value);}
 function canvasTransformControls(){return canvasQuickControls();}
 function canvasTransformEditor(kind,ids=[...canvasSelection().ids]){
- const plan=makeCanvasTransformPlan(db,folder.id,ids,canvasFrameSizes());
- if(kind==='rotate')canvasRotationPatches(plan,90);
+ const plan=makeCanvasTransformPlan(db,folder.id,ids,canvasFrameSizes(),canvasScope());
+ canvasAssertUnlocked(db,plan.members.map(p=>p.id));if(kind==='rotate')canvasRotationPatches(plan,90);
  else if(plan.units.length<2)throw Error('Выберите два независимых объекта или группы.');
  canvasTransformDraft={plan,kind};const titles=plan.members.map(p=>db.notes.find(n=>n.id===p.id).title).map(e).join(', ');
  modal('canvas-transform',kind==='rotate'?'Повернуть выделение':'Выровнять выделение',`<form id="canvas-transform-form"><p class="canvas-transform-summary">${titles}</p><p class="muted">Элементов: ${plan.members.length}, независимых единиц: ${plan.units.length}. ${kind==='rotate'?'Поворот вокруг общего центра; взаимное расположение сохраняется.':'Группы и фреймы считаются одной единицей. Выравнивание учитывает повёрнутые границы.'}</p>${kind==='rotate'?input('degrees','Повернуть на, °',90,'number',true)+'<div class="canvas-transform-presets">'+[-90,90,180].map(v=>`<button type="button" class="btn" data-canvas-angle="${v}">${v>0?'+':''}${v}°</button>`).join('')+'</div>':select('operation','Действие',canvasArrangeNames.filter(([key])=>plan.units.length>=3||!key.startsWith('distribute-')),'left')}${saveBar('Применить')}</form>`);
@@ -18,7 +18,7 @@ function paintCanvasTransform(){if(canvasRotateGesture&&(view!=='canvas'||folder
 function canvasRotatePointerDown(ev){
  const handle=ev.target.closest('[data-canvas-rotate]');if(!handle)return false;
  if(canvasStrokeSaving||canvasStrokePending||ev.isPrimary===false)return true;
- try{const id=handle.dataset.canvasRotate,selection=canvasSelection(),ids=selection.ids.has(id)?[...selection.ids]:[id],plan=makeCanvasTransformPlan(db,folder.id,ids,canvasFrameSizes());canvasRotationPatches(plan,90);const center={x:plan.bounds.x+plan.bounds.width/2,y:plan.bounds.y+plan.bounds.height/2},point=canvasPoint(ev),viewport=ev.target.closest('.canvas-scroll');viewport.focus({preventScroll:true});canvasRotateGesture={plan,center,start:Math.atan2(point.y-center.y,point.x-center.x)*180/Math.PI,degrees:0,pointerId:ev.pointerId,viewport};viewport.setPointerCapture(ev.pointerId);ev.preventDefault();}catch(error){notify(error.message);}return true;
+ try{const id=handle.dataset.canvasRotate,selection=canvasSelection(),ids=selection.ids.has(id)?[...selection.ids]:[id],plan=makeCanvasTransformPlan(db,folder.id,ids,canvasFrameSizes(),canvasScope());canvasAssertUnlocked(db,plan.members.map(p=>p.id));canvasRotationPatches(plan,90);const center={x:plan.bounds.x+plan.bounds.width/2,y:plan.bounds.y+plan.bounds.height/2},point=canvasPoint(ev),viewport=ev.target.closest('.canvas-scroll');viewport.focus({preventScroll:true});canvasRotateGesture={plan,center,start:Math.atan2(point.y-center.y,point.x-center.x)*180/Math.PI,degrees:0,pointerId:ev.pointerId,viewport};viewport.setPointerCapture(ev.pointerId);ev.preventDefault();}catch(error){notify(error.message);}return true;
 }
 function canvasRotatePointerMove(ev){
  const gesture=canvasRotateGesture;if(!gesture)return false;if(gesture.pointerId!==ev.pointerId)return true;

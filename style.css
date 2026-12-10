@@ -2533,6 +2533,23 @@ dialog .life-bulk label.check,dialog .search-archived.check,dialog .export-life-
 }
 
 /* Canvas controls occupy their own dock; selection never covers the scene. */
+.canvas-layers {margin:9px 0;border-top:1px solid var(--line-soft);padding-top:7px;}
+.canvas-layers>summary {display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:var(--muted);}
+.canvas-tree-list {max-height:190px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin-top:6px;}
+.canvas-tree-list ul {padding:0;margin:0;list-style:none;}
+.canvas-tree-row {display:flex;align-items:center;gap:2px;min-height:27px;padding-left:calc(min(var(--tree-depth), 6)*9px);border-radius:4px;}
+.canvas-tree-row.is-selected,.canvas-tree-row.is-scope {background:#c3ed8918;}
+.canvas-tree-name {display:flex;align-items:center;gap:4px;flex:1;min-width:0;text-align:left;font-size:11px;}
+.canvas-tree-name>span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;}
+.canvas-tree-name small {font-size:9px;color:var(--quiet);}
+.canvas-tree-action {display:grid;place-items:center;flex:none;width:22px;height:24px;color:var(--muted);border-radius:3px;}
+.canvas-tree-action:hover,.canvas-tree-name:hover {color:var(--lime);}
+.canvas-group-navigation {display:flex;flex-wrap:wrap;gap:3px;align-items:center;margin-bottom:5px;font-size:10px;}
+.canvas-group-navigation button {max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);}
+.canvas-group-navigation [aria-current] {color:var(--lime);}
+.canvas-outside-group {opacity:.25;}
+.canvas-object-locked>.canvas-resize,.canvas-object-locked>.canvas-rotate,.canvas-object-locked>.sticky-handle {display:none;}
+@media(max-width:820px){.canvas-tree-list {max-height:150px;}.canvas-tree-row {min-height:30px;}.canvas-tree-action {width:27px;height:29px;}}
 .content:has(>.canvas-workspace) {display:flex;flex-direction:column;overflow:hidden;padding:12px 14px;}
 .canvas-workspace {display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:12px;flex:1;min-width:0;min-height:0;}
 .canvas-workspace>.canvas-scroll {min-width:0;min-height:0;border:1px solid var(--line);border-radius:7px;}

@@ -59,7 +59,7 @@ async function canvasDrawPointerUp(ev){
  const gesture=canvasStrokeGesture;if(!gesture)return Boolean(canvasDrawingTool());if(ev.pointerId!==gesture.pointerId)return true;
  if(view!=='canvas'||folder.id!==gesture.folderId){cancelCanvasStroke();return true;}
  canvasDrawPointerMove(ev,true);cancelCanvasStroke();
- try{const record=canvasStrokeRecord({id:uid(),folder:gesture.folderId,kind:gesture.kind,stroke:gesture.stroke,strokeWidth:gesture.strokeWidth},gesture.points);if(record){canvasStrokePending={record,folderId:gesture.folderId};await commitCanvasStrokePending();}}
+ try{const record=canvasStrokeRecord({id:uid(),folder:gesture.folderId,kind:gesture.kind,stroke:gesture.stroke,strokeWidth:gesture.strokeWidth},gesture.points);if(record){Object.assign(record,canvasNewMembership());canvasStrokePending={record,folderId:gesture.folderId};await commitCanvasStrokePending();}}
  catch(error){notify(error.message);render();}return true;
 }
 function canvasDrawPointerCancel(ev){if(canvasStrokeGesture?.pointerId===ev.pointerId)cancelCanvasStroke();}

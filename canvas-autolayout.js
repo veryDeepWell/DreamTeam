@@ -35,7 +35,7 @@ function canvasApplyAutoValues(model,draft,values){
  else if('padding_top' in values)n.canvasPadding=padding;
  if(!n.title||!validCanvasAutoProperties(n))throw Error('Проверьте название, размеры 40–4000, отступы/зазор 0–4000 и ограничения размеров.');
  if(n.canvasKind==='frame'&&!n.canvasLayout&&['width','height'].some(a=>s[a]!=='fixed'))throw Error('Сначала включите ряд или колонку.');
- const next={...model,notes:model.notes.map(t=>t.id===n.id?n:structuredClone(t))};reflowCanvasLayouts(next,canvasAutoMeasure);if(!validModel(next))throw Error('Проверьте настройки компоновки.');model.notes=next.notes;
+ const next={...model,notes:model.notes.map(t=>t.id===n.id?n:structuredClone(t))};reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте настройки компоновки.');model.notes=next.notes;
 }
 function canvasPreviewAuto(){const draft=canvasAutoDraft,preview={...db,notes:structuredClone(db.notes)};canvasApplyAutoValues(preview,draft,draft.values);canvasApplyLayoutPreview(preview.notes.filter(n=>n.folder===draft.folderId).map(n=>({id:n.id,x:n.x,y:n.y,...(n.canvasKind||n.canvasSizing?{width:n.width,height:n.height}:{})})));}
 async function canvasFinishAutoDraft(){
@@ -44,8 +44,8 @@ async function canvasFinishAutoDraft(){
 }
 async function canvasAutoOpen(){
  const n=canvasAutoSelected();if(n){canvasAutoVisible=!canvasAutoVisible;render();return;}
- const plan=canvasFrameSelectionPlan(),bounds=canvasFrameBounds(db,plan.map(p=>p.id),canvasFrameSizes()),id=uid(),record={id,folder:folder.id,title:'Автокомпоновка',body:'',links:[],color:'mint',stroke:'#7e936f',canvasKind:'frame',...bounds,arrowBack:false,arrowDown:true};
- if(await canvasTransaction(folder.id,d=>{createCanvasFrame(d,record,plan);configureCanvasAuto(d,makeCanvasAutoPlan(d,id),{axis:'x',gap:24,padding:canvasAutoPadding(16),align:'start',order:plan.map(p=>p.id)},{width:'hug',height:'hug'});})){canvasSelection().ids=new Set([id]);canvasAutoVisible=true;render();}
+ const selectedGroup=canvasSelectedGroup(),groupPlan=selectedGroup?makeCanvasGroupPlan(db,folder.id,selectedGroup):null,plan=canvasFrameSelectionPlan(),bounds=canvasFrameBounds(db,plan.map(p=>p.id),canvasFrameSizes()),id=uid(),record={id,folder:folder.id,title:selectedGroup?canvasGroupMap(db,folder.id).get(selectedGroup).name:'Автокомпоновка',body:'',links:[],color:'mint',stroke:'#7e936f',canvasKind:'frame',...bounds,arrowBack:false,arrowDown:true};
+ if(await canvasTransaction(folder.id,d=>{if(groupPlan){convertCanvasGroupToFrame(d,groupPlan,record);return;}createCanvasFrame(d,record,plan);configureCanvasAuto(d,makeCanvasAutoPlan(d,id),{axis:'x',gap:24,padding:canvasAutoPadding(16),align:'start',order:plan.map(p=>p.id)},{width:'hug',height:'hug'});})){canvasSelection().ids=new Set([id]);canvasAutoVisible=true;render();}
 }
 function canvasAutoElementStyle(n){if(!n.canvasSizing&&!n.canvasPadding)return '';const p=n.canvasPadding||canvasAutoPadding(16);return `;${!n.canvasKind?`width:${n.width}px;height:${n.height}px;`:''}--canvas-pad-top:${p.top}px;--canvas-pad-right:${p.right}px;--canvas-pad-bottom:${p.bottom}px;--canvas-pad-left:${p.left}px;`;}
 function initCanvasAutoLayout(){

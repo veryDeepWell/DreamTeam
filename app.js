@@ -48,7 +48,7 @@ async function alter(fn,replacement=false){
    const raw=volatile||replacement?null:localStorage.getItem(STORAGE_KEY);
    const next=raw?upgradeWorkspace(JSON.parse(raw),true):structuredClone(db);
    if(replacement)for(const k of Object.keys(next))delete next[k];
-   fn(next);if(!replacement)reflowCanvasLayouts(next,canvasAutoMeasure);if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
+   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');
    if(!volatile)localStorage.setItem(STORAGE_KEY,JSON.stringify(packWorkspace(next)));
    db=next;damaged=false;readRoute();return true;
   }catch(err){notify(err.name==='QuotaExceededError'?'Хранилище браузера заполнено. Выгрузите копию и удалите лишние файлы.':err.message);return false;}
@@ -109,7 +109,7 @@ function projectHeader(){
 function render(){
  captureChatView();
  const previousContent=$('#content'), previousSidebar=$('.side-scroll');
- if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft,dockTop:$('.canvas-dock-body')?.scrollTop||0});
+ if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft,dockTop:$('.canvas-dock-body')?.scrollTop||0,treeTop:$('.canvas-tree-list')?.scrollTop||0});
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
  renderedView=folder?folder.id+'/'+view+'/'+layout:'';
  if(!project){
@@ -124,7 +124,7 @@ function render(){
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
  if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
- if(view==='canvas'&&position&&$('.canvas-dock-body'))$('.canvas-dock-body').scrollTop=position.dockTop||0;
+ if(view==='canvas'&&position&&$('.canvas-dock-body')){$('.canvas-dock-body').scrollTop=position.dockTop||0;if($('.canvas-tree-list'))$('.canvas-tree-list').scrollTop=position.treeTop||0;}
  if(view==='chat')afterChatRender();
  document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
 }
@@ -280,7 +280,7 @@ async function recordAction(type,data,id){
   if(type==='task'){
    d.tasks.push({id:targetId,folder:f,no:nextNumber(d),links:[],comments:[],checks:[],cover:'',owner:view==='mine'?currentUser:'',tag:'',due:'',body:'',...data});
   }else if(type==='note'){
-   const parent=view==='canvas'?canvasAutoCurrentFrame():null;d.notes.push({id:targetId,folder:f,links:[],...canvasNewPosition(f),...data,...(parent?{canvasFrame:parent.id,width:225,height:100,canvasSizing:{width:'fixed',height:'hug'}}:{})});
+   const parent=view==='canvas'?canvasAutoCurrentFrame():null;d.notes.push({id:targetId,folder:f,links:[],...canvasNewPosition(f),...data,...(parent?{canvasFrame:parent.id,width:225,height:100,canvasSizing:{width:'fixed',height:canvasScope()?'fixed':'hug'}}:{}),...(view==='canvas'?canvasNewMembership():{})});
   }else if(type==='event'){d.events.push({id:targetId,folder:f,links:[],body:'',remind:0,time:'12:00',...data});}
  });
  if(!ok)return;closeDialog();
@@ -479,5 +479,5 @@ window.addEventListener('storage',ev=>{
  }catch{}
 });
 function reminders(){calendarReminders();}
-initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAutoLayout();initCanvasSelection();initTransfer();initWorkspaceImport();initDocuments();initLifecycle();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
+initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAutoLayout();initCanvasSelection();initTransfer();initWorkspaceImport();initDocuments();initLifecycle();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
 if(damaged||volatile)notify(damaged?'Сохранённые данные не удалось прочитать. Доступен импорт копии.':'Браузер запретил сохранение. Данные останутся до закрытия вкладки.');

@@ -134,6 +134,7 @@ function validModel(db){
  if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||(!['gray','amber','violet','green'].includes(s.tone)||s.complete!==undefined&&typeof s.complete!=='boolean')))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;
  if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!boardStages(db.folders.find(f=>f.id===t.folder)).some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;
+ if(!validCanvasGroups(db))return false;
  if(db.notes.some(n=>!str(n.body)||!num(n.x)||!num(n.y)||!['mint','violet','peach'].includes(n.color)||!validCanvasElement(n)||!validCanvasRelations(n,db)))return false;
  if(db.events.some(e=>!validCalendarEvent(e)||e.participants?.some(id=>!owned(id))))return false;
  if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)||!Number.isFinite(new Date(m.at).getTime())))return false;
@@ -298,6 +299,7 @@ function moveWorkspaceObject(model,id,targetFolder,stage,expected,chatSingle=fal
  if(item.deletedAt&&!chatSingle)throw Error('Сначала восстановите объект из корзины.');
  if(expected!==undefined&&(item.lifecycleRev||0)!==expected)throw Error('Объект уже перемещён или изменил состояние. Откройте окно переноса заново.');
  if(source.id===target.id)return item;
+ if(ref.type==='note')canvasAssertUnlocked(model,[id]);
  if(ref.type==='message'&&!chatSingle)return moveChatThread(model,id,targetFolder,stage,expected);
  if(ref.type==='task'&&!boardStages(target).some(s=>s.id===stage))throw Error('Выберите столбец целевого канбана.');
  const definitionsToAdd=[],remap=[];
@@ -313,6 +315,7 @@ function moveWorkspaceObject(model,id,targetFolder,stage,expected,chatSingle=fal
  if(definitionsToAdd.length){target.fields??={};target.fields[ref.type]??=[];target.fields[ref.type].push(...definitionsToAdd);}
  for(const doc of model.documents){const before=structuredClone(doc);let changed=false;for(const b of doc.blocks)if(b.kind!=='code')b.text=b.text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{if(!inside)return token;const [key,...label]=inside.split('|'),r=resolveWiki(model,key,doc.folder);if(!r||(doc.id!==id&&r.item.id!==id)||key.split('#')[0]===r.item.id)return token;changed=true;return (token.startsWith('!')?'!':'')+'[['+r.item.id+(r.anchor?'#'+r.anchor:'')+'|'+(label.join('|')||r.item.title||key)+']]';});if(changed){rotateDocumentVersion(doc,before,doc.owner,'Обновление ссылок при переносе');if(doc.id!==id){doc.revision++;doc.updatedAt=Date.now();}}}
  for(const [oldKey,newKey] of remap){item[newKey]=item[oldKey];delete item[oldKey];}
+ if(ref.type==='note'&&item.canvasGroup)transferCanvasGroupMetadata(model,item,target);
  item.folder=target.id;item.lifecycleRev=(item.lifecycleRev||0)+1;
  if(ref.type==='task'){item.stage=stage;item.posRev=(item.posRev||0)+1;const index=model.tasks.indexOf(item);model.tasks.splice(index,1);const first=model.tasks.findIndex(t=>t.folder===target.id&&t.stage===stage);if(first<0)model.tasks.push(item);else model.tasks.splice(first,0,item);}
  if(ref.type==='document'){item.revision++;item.updatedAt=Date.now();}
@@ -334,7 +337,7 @@ function canvasResizeGeometry(original,point,grip={x:0,y:0}){
  return {x:nextCenter.x-width/2,y:nextCenter.y-height/2,width,height};
 }
 function validCanvasElement(n){
- if(!validCanvasRotation(n)||!validCanvasAutoProperties(n))return false;
+ if(['canvasLocked','canvasHidden'].some(k=>n[k]!==undefined&&typeof n[k]!=='boolean')||!validCanvasRotation(n)||!validCanvasAutoProperties(n))return false;
  if(n.canvasKind===undefined)return true;
  return ['rect','ellipse','diamond','arrow','image','frame','line','draw'].includes(n.canvasKind)&&Number.isFinite(n.width)&&n.width>=40&&n.width<=4000&&Number.isFinite(n.height)&&n.height>=40&&n.height<=4000&&/^#[a-fA-F0-9]{6}$/.test(n.stroke)&&typeof n.arrowBack==='boolean'&&typeof n.arrowDown==='boolean'&&(n.arrowAxis===undefined||['diagonal','horizontal','vertical'].includes(n.arrowAxis))&&(n.canvasKind!=='image'||typeof n.imageFile==='string'&&typeof n.imageVersion==='string')&&validCanvasStroke(n);
 }
@@ -359,37 +362,39 @@ function canvasArrowGeometry(model,n,sizes){
  const resolve=(anchor,fallback)=>{if(!anchor)return fallback;const target=model.notes.find(t=>t.id===anchor.id&&t.folder===n.folder&&isActive(t)&&t.canvasKind!=='arrow');if(!target){missing=true;return fallback;}const size=target.canvasKind?canvasElementSize(target):sizes?.get(target.id)||canvasElementSize(target),side=anchor.side;return canvasRotatePoint({x:target.x+(side==='left'?0:side==='right'?size.width:size.width/2),y:target.y+(side==='top'?0:side==='bottom'?size.height:size.height/2)},{x:target.x+size.width/2,y:target.y+size.height/2},target.rotation||0);};a=resolve(n.arrowFrom,a);b=resolve(n.arrowTo,b);
  const x=Math.min(a.x,b.x)-20,y=Math.min(a.y,b.y)-20;return {x,y,width:Math.max(40,Math.abs(a.x-b.x)+40),height:Math.max(40,Math.abs(a.y-b.y)+40),a:{x:a.x-x,y:a.y-y},b:{x:b.x-x,y:b.y-y},missing};
 }
-function canvasMovePlan(model,folderId,ids){
- const wanted=new Set(ids),active=model.notes.filter(n=>n.folder===folderId&&isActive(n)),groups=new Set(),frames=new Set();let size=-1;
- while(size!==wanted.size){size=wanted.size;for(const n of active)if(wanted.has(n.id)){if(n.canvasGroup)groups.add(n.canvasGroup);if(n.canvasKind==='frame')frames.add(n.id);}for(const n of active)if(groups.has(n.canvasGroup)||frames.has(n.canvasFrame))wanted.add(n.id);}
- const groupStamps=canvasMembershipStamps(active,'canvasGroup'),frameStamps=canvasMembershipStamps(active,'canvasFrame');
- return active.filter(n=>wanted.has(n.id)).map(n=>({id:n.id,x:n.x,y:n.y,expected:boardStamp(n),group:n.canvasGroup||'',groupStamp:n.canvasGroup?groupStamps.get(n.canvasGroup):'',frameStamp:n.canvasKind==='frame'?frameStamps.get(n.id)||'[]':undefined,folderId}));
+function canvasMovePlan(model,folderId,ids,scope=''){
+ const wanted=new Set(ids),active=model.notes.filter(n=>n.folder===folderId&&isActive(n)),map=canvasGroupMap(model,folderId),groups=new Set(),frames=new Set();let size=-1;
+ while(size!==wanted.size){size=wanted.size;for(const n of active)if(wanted.has(n.id)){const group=canvasGroupUnitFrom(map,n,scope);if(group)groups.add(group);if(n.canvasKind==='frame')frames.add(n.id);}for(const n of active)if(groups.has(canvasGroupUnitFrom(map,n,scope))||frames.has(n.canvasFrame))wanted.add(n.id);}
+ const groupStamps=canvasMembershipStamps(active,'canvasGroup'),frameStamps=canvasMembershipStamps(active,'canvasFrame'),unitStates=new Map();for(const id of groups)unitStates.set(id,{tree:canvasGroupStamp(model,folderId,id),members:boardStamp(canvasGroupMembers(model,folderId,id).filter(isActive).map(t=>t.id).sort())});
+ return active.filter(n=>wanted.has(n.id)).map(n=>{const unitGroup=canvasGroupUnitFrom(map,n,scope);return {id:n.id,x:n.x,y:n.y,expected:boardStamp(n),group:n.canvasGroup||'',groupStamp:n.canvasGroup?groupStamps.get(n.canvasGroup):'',unitGroup,groupTreeStamp:unitGroup?unitStates.get(unitGroup).tree:'',unitMembers:unitGroup?unitStates.get(unitGroup).members:'',frameStamp:n.canvasKind==='frame'?frameStamps.get(n.id)||'[]':undefined,folderId};});
 }
 function canvasMembershipStamp(notes,key,id){return boardStamp(notes.filter(n=>isActive(n)&&n[key]===id).map(n=>n.id).sort());}
 function canvasMembershipStamps(notes,key){const groups=new Map();for(const n of notes)if(isActive(n)&&n[key]){if(!groups.has(n[key]))groups.set(n[key],[]);groups.get(n[key]).push(n.id);}return new Map([...groups].map(([id,members])=>[id,boardStamp(members.sort())]));}
 function validateCanvasPlan(model,plan){
  if(!plan.length)throw Error('Выберите элементы доски.');
- const notes=new Map(model.notes.map(n=>[n.id,n])),folders=new Map();for(const p of plan){const n=requireActive(notes.get(p.id));if(n.folder!==p.folderId||boardStamp(n)!==p.expected)throw Error('Элемент или группа изменились. Повторите действие.');if(!folders.has(p.folderId)){const active=model.notes.filter(n=>n.folder===p.folderId);folders.set(p.folderId,{groups:canvasMembershipStamps(active,'canvasGroup'),frames:canvasMembershipStamps(active,'canvasFrame')});}const stamps=folders.get(p.folderId);if(p.group&&(stamps.groups.get(p.group)||'[]')!==p.groupStamp)throw Error('Состав группы изменился. Повторите действие.');if(p.frameStamp!==undefined&&(stamps.frames.get(p.id)||'[]')!==p.frameStamp)throw Error('Состав фрейма изменился. Повторите действие.');}
+ const notes=new Map(model.notes.map(n=>[n.id,n])),folders=new Map(),unitStates=new Map();for(const p of plan){const n=requireActive(notes.get(p.id));const unitKey=p.folderId+'/'+p.unitGroup;if(p.unitGroup&&!unitStates.has(unitKey))unitStates.set(unitKey,{tree:canvasGroupStamp(model,p.folderId,p.unitGroup),members:boardStamp(canvasGroupMembers(model,p.folderId,p.unitGroup).filter(isActive).map(t=>t.id).sort())});if(p.unitGroup&&(unitStates.get(unitKey).tree!==p.groupTreeStamp||unitStates.get(unitKey).members!==p.unitMembers))throw Error('Вложенность или состав группы изменились. Повторите действие.');if(n.folder!==p.folderId||boardStamp(n)!==p.expected)throw Error('Элемент или группа изменились. Повторите действие.');if(!folders.has(p.folderId)){const active=model.notes.filter(n=>n.folder===p.folderId);folders.set(p.folderId,{groups:canvasMembershipStamps(active,'canvasGroup'),frames:canvasMembershipStamps(active,'canvasFrame')});}const stamps=folders.get(p.folderId);if(p.group&&(stamps.groups.get(p.group)||'[]')!==p.groupStamp)throw Error('Состав группы изменился. Повторите действие.');if(p.frameStamp!==undefined&&(stamps.frames.get(p.id)||'[]')!==p.frameStamp)throw Error('Состав фрейма изменился. Повторите действие.');}
 }
-function moveCanvasBatch(model,plan,dx,dy){if(!Number.isFinite(dx)||!Number.isFinite(dy)||plan.some(p=>!Number.isFinite(p.x+dx)||!Number.isFinite(p.y+dy)))throw Error('Некорректное перемещение.');validateCanvasPlan(model,plan);if(dx||dy)canvasAssertFreeTransform(model,plan);for(const p of plan)Object.assign(model.notes.find(n=>n.id===p.id),{x:p.x+dx,y:p.y+dy});}
+function moveCanvasBatch(model,plan,dx,dy){if(!Number.isFinite(dx)||!Number.isFinite(dy)||plan.some(p=>!Number.isFinite(p.x+dx)||!Number.isFinite(p.y+dy)))throw Error('Некорректное перемещение.');validateCanvasPlan(model,plan);if(dx||dy)canvasAssertUnlocked(model,plan.map(p=>p.id));if(dx||dy)canvasAssertFreeTransform(model,plan);for(const p of plan)Object.assign(model.notes.find(n=>n.id===p.id),{x:p.x+dx,y:p.y+dy});}
 
-function canvasChange(before,after,folderId){
+function canvasChange(before,after,folderId,beforeGroups,afterGroups){
  const a=before.filter(n=>n.folder===folderId),b=after.filter(n=>n.folder===folderId),ids=new Set([...a,...b].map(n=>n.id)),changes=[];
  for(const id of ids){const old=a.find(n=>n.id===id)||null,next=b.find(n=>n.id===id)||null;if(boardStamp(old)!==boardStamp(next))changes.push({id,before:structuredClone(old),after:structuredClone(next)});}
- const oldOrder=a.map(n=>n.id),newOrder=b.map(n=>n.id),ordered=boardStamp(oldOrder)!==boardStamp(newOrder),records=changes.flatMap(c=>[c.before,c.after]).filter(Boolean);
- const state=(list,key,ids)=>Object.fromEntries([...ids].map(id=>[id,list.filter(n=>isActive(n)&&n[key]===id).map(n=>n.id).sort()])),groupIds=new Set(records.map(n=>n.canvasGroup).filter(Boolean)),frameIds=new Set(records.flatMap(n=>[n.canvasFrame,n.canvasKind==='frame'?n.id:null]).filter(Boolean));
- return changes.length||ordered?{folderId,changes,oldOrder,newOrder,ordered,groups:{before:state(a,'canvasGroup',groupIds),after:state(b,'canvasGroup',groupIds)},frames:{before:state(a,'canvasFrame',frameIds),after:state(b,'canvasFrame',frameIds)}}:null;
+ const groupIds=new Set([...(beforeGroups||[]),...(afterGroups||[])].map(g=>g.id)),groupEdits=[];for(const id of groupIds){const old=beforeGroups?.find(g=>g.id===id)||null,next=afterGroups?.find(g=>g.id===id)||null;if(boardStamp(old)!==boardStamp(next))groupEdits.push({id,before:structuredClone(old),after:structuredClone(next)});}
+ const oldOrder=a.map(n=>n.id),newOrder=b.map(n=>n.id),ordered=boardStamp(oldOrder)!==boardStamp(newOrder),records=changes.flatMap(c=>[c.before,c.after]).filter(Boolean),affected=new Set([...records.map(n=>n.canvasGroup),...groupEdits.map(g=>g.id)].filter(Boolean)),frameIds=new Set(records.flatMap(n=>[n.canvasFrame,n.canvasKind==='frame'?n.id:null]).filter(Boolean));
+ const groupState=(notes,defs)=>{const context={notes,folders:[{id:folderId,canvasGroups:defs||[]}]};return Object.fromEntries([...affected].map(id=>[id,canvasGroupMembers(context,folderId,id).filter(isActive).map(n=>n.id).sort()]));},state=(list,key,ids)=>Object.fromEntries([...ids].map(id=>[id,list.filter(n=>isActive(n)&&n[key]===id).map(n=>n.id).sort()]));
+ return changes.length||ordered||groupEdits.length?{folderId,changes,oldOrder,newOrder,ordered,groups:{before:groupState(a,beforeGroups),after:groupState(b,afterGroups)},frames:{before:state(a,'canvasFrame',frameIds),after:state(b,'canvasFrame',frameIds)},...(groupEdits.length?{groupDefinitions:{changes:groupEdits,beforePresent:beforeGroups!==undefined,afterPresent:afterGroups!==undefined}}:{})}:null;
 }
 function applyCanvasChange(model,change,undo){
  const expected=undo?'after':'before',desired=undo?'before':'after',order=undo?change.oldOrder:change.newOrder,expectedOrder=undo?change.newOrder:change.oldOrder;
- for(const [section,key,label] of [['groups','canvasGroup','группы'],['frames','canvasFrame','фрейма']])for(const [id,ids] of Object.entries(change[section]?.[expected]||{}))if(canvasMembershipStamp(model.notes.filter(n=>n.folder===change.folderId),key,id)!==boardStamp(ids))throw Error('Состав '+label+' изменён. Отмена недоступна.');
+ for(const [section,key,label] of [['groups','canvasGroup','группы'],['frames','canvasFrame','фрейма']])for(const [id,ids] of Object.entries(change[section]?.[expected]||{}))if((key==='canvasGroup'?boardStamp(canvasGroupMembers(model,change.folderId,id).filter(isActive).map(n=>n.id).sort()):canvasMembershipStamp(model.notes.filter(n=>n.folder===change.folderId),key,id))!==boardStamp(ids))throw Error('Состав '+label+' изменён. Отмена недоступна.');
  if(!model.folders.some(f=>f.id===change.folderId))throw Error('Папка отсутствует.');
  if(change.ordered&&boardStamp(model.notes.filter(n=>n.folder===change.folderId).map(n=>n.id))!==boardStamp(expectedOrder))throw Error('Порядок доски изменён. Отмена недоступна.');
  for(const c of change.changes){const current=model.notes.find(n=>n.id===c.id)||null;if(boardStamp(current)!==boardStamp(c[expected])||!current&&c[desired]&&lookup(model,c.id))throw Error('Объект изменён после действия. Отмена не перезаписывает новые правки.');}
  const next=structuredClone(model);
+ if(change.groupDefinitions){const target=next.folders.find(f=>f.id===change.folderId),defs=[...(target.canvasGroups||[])];for(const c of change.groupDefinitions.changes){const at=defs.findIndex(g=>g.id===c.id),old=at<0?null:defs[at];if(boardStamp(old)!==boardStamp(c[expected]))throw Error('Настройки группы изменены. Отмена недоступна.');if(at>=0)defs.splice(at,1);if(c[desired])defs.push(structuredClone(c[desired]));}if(defs.length||change.groupDefinitions[desired+'Present'])target.canvasGroups=defs;else delete target.canvasGroups;}
  for(const c of change.changes){const at=next.notes.findIndex(n=>n.id===c.id);if(at>=0){if(c[desired])next.notes[at]=structuredClone(c[desired]);else next.notes.splice(at,1);}else if(c[desired])next.notes.push(structuredClone(c[desired]));}
  const rank=new Map(order.map((id,i)=>[id,i]));if(change.ordered)next.notes=[...next.notes.filter(n=>n.folder!==change.folderId),...next.notes.filter(n=>n.folder===change.folderId).sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))];
- if(!validModel(next))throw Error('Действие несовместимо с текущими данными.');Object.assign(model,next);
+ canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Действие несовместимо с текущими данными.');Object.assign(model,next);
 }
 function commitCanvasElement(model,record,expected,framePlan){
  const old=model.notes.find(n=>n.id===record.id);
@@ -398,7 +403,7 @@ function commitCanvasElement(model,record,expected,framePlan){
  if(old?.canvasKind==='frame'&&(old.x!==record.x||old.y!==record.y)){if(!framePlan||!framePlan.some(p=>p.id===old.id))throw Error('Обновите состав фрейма перед перемещением.');moveCanvasBatch(next,framePlan,record.x-old.x,record.y-old.y);}
  const index=next.notes.findIndex(n=>n.id===record.id);if(index<0)next.notes.push(structuredClone(record));else next.notes[index]=structuredClone(record);
  reflowCanvasLayouts(next);
- if(!validModel(next))throw Error('Проверьте размеры и свойства элемента.');Object.assign(model,next);return record;
+ canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте размеры и свойства элемента.');Object.assign(model,next);return record;
 }
 function canvasFrameBounds(model,ids,sizes){
  const notes=model.notes.filter(n=>ids.includes(n.id));if(!notes.length)throw Error('Выберите элементы для фрейма.');
@@ -412,17 +417,17 @@ function setCanvasFrameMembers(model,plan,frameId,expected){
  if(target&&(target.canvasKind!=='frame'||target.folder!==plan[0].folderId||boardStamp(target)!==expected))throw Error('Фрейм изменён или недоступен. Откройте выбор заново.');
  const next=structuredClone(model);for(const p of plan){const n=next.notes.find(n=>n.id===p.id);if(frameId)n.canvasFrame=frameId;else delete n.canvasFrame;}
  reflowCanvasLayouts(next);
- if(!validModel(next))throw Error('Не удалось изменить состав фрейма.');Object.assign(model,next);
+ canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Не удалось изменить состав фрейма.');Object.assign(model,next);
 }
 function createCanvasFrame(model,record,plan){
  validateCanvasPlan(model,plan);if(record.canvasKind!=='frame')throw Error('Выберите тип «Фрейм».');const next=structuredClone(model);commitCanvasElement(next,record);setCanvasFrameMembers(next,plan,record.id,boardStamp(record));Object.assign(model,next);return record;
 }
 function canvasTransformContext(model,folderId){return boardStamp({fields:model.folders.find(f=>f.id===folderId)?.fields?.note||[],people:model.people});}
-function makeCanvasTransformPlan(model,folderId,ids,sizes){
- const members=canvasMovePlan(model,folderId,ids);validateCanvasPlan(model,members);const notes=new Map(model.notes.map(n=>[n.id,n])),parents=new Map(members.map(p=>[p.id,p.id]));if(ids.some(id=>!parents.has(id)))throw Error('Часть выбранных элементов недоступна.');
+function makeCanvasTransformPlan(model,folderId,ids,sizes,scope=''){
+ const members=canvasMovePlan(model,folderId,ids,scope);validateCanvasPlan(model,members);const notes=new Map(model.notes.map(n=>[n.id,n])),parents=new Map(members.map(p=>[p.id,p.id]));if(ids.some(id=>!parents.has(id)))throw Error('Часть выбранных элементов недоступна.');
  const geometry=members.map(p=>{const n=notes.get(p.id),size=n.canvasKind?canvasElementSize(n):sizes?.get(n.id)||canvasElementSize(n);if(!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0)throw Error('Не удалось определить размеры элемента.');return {id:n.id,x:n.x,y:n.y,...size,rotation:n.rotation||0,rotatable:canvasCanRotate(n)};});
  const root=id=>{let key=id;while(parents.get(key)!==key)key=parents.get(key);while(parents.get(id)!==id){const next=parents.get(id);parents.set(id,key);id=next;}return key;},join=(a,b)=>parents.set(root(a),root(b)),groups=new Map();
- for(const p of members){const n=notes.get(p.id);if(n.canvasGroup){if(groups.has(n.canvasGroup))join(n.id,groups.get(n.canvasGroup));else groups.set(n.canvasGroup,n.id);}if(n.canvasFrame&&parents.has(n.canvasFrame))join(n.id,n.canvasFrame);}
+ for(const p of members){const n=notes.get(p.id);if(p.unitGroup){if(groups.has(p.unitGroup))join(n.id,groups.get(p.unitGroup));else groups.set(p.unitGroup,n.id);}if(n.canvasFrame&&parents.has(n.canvasFrame))join(n.id,n.canvasFrame);}
  const components=new Map();for(const p of members){const key=root(p.id);if(!components.has(key))components.set(key,[]);components.get(key).push(p.id);}
  const units=[...components.values()].map(ids=>({ids,bounds:canvasUnionBounds(ids.map(id=>canvasElementBounds(model,notes.get(id),sizes)))}));
  return {folderId,members,geometry,units,bounds:canvasUnionBounds(units.map(u=>u.bounds)),context:canvasTransformContext(model,folderId)};
@@ -437,10 +442,11 @@ function canvasRotationPatches(plan,degrees){
 function commitCanvasTransformPatches(model,patches){
  const next=structuredClone(model);for(const patch of patches){const n=next.notes.find(n=>n.id===patch.id);Object.assign(n,patch);if(patch.rotation===0)delete n.rotation;}
  reflowCanvasLayouts(next);
- if(!validModel(next))throw Error('Преобразование несовместимо с текущими данными.');Object.assign(model,next);
+ canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Преобразование несовместимо с текущими данными.');Object.assign(model,next);
 }
 function rotateCanvasBatch(model,plan,degrees){validateCanvasTransformPlan(model,plan);commitCanvasTransformPatches(model,canvasRotationPatches(plan,degrees));}
 function canvasArrangementPatches(model,plan,operation){
+ canvasAssertUnlocked(model,plan.members.map(p=>p.id));
  canvasAssertFreeTransform(model,plan.members);
  validateCanvasTransformPlan(model,plan);const names=['left','center','right','top','middle','bottom','distribute-x','distribute-y'];if(!names.includes(operation))throw Error('Выберите выравнивание.');const distribute=operation.startsWith('distribute-');if(plan.units.length<(distribute?3:2))throw Error(distribute?'Для распределения нужны три независимых объекта или группы.':'Выберите хотя бы два независимых объекта или группы.');
  for(const unit of plan.units)for(const id of unit.ids){const n=model.notes.find(n=>n.id===id);if(n.canvasKind==='arrow'&&[n.arrowFrom,n.arrowTo].some(a=>a&&!unit.ids.includes(a.id)))throw Error('Выберите стрелку вместе с её целями в одной группе или отвяжите концы перед выравниванием.');}
@@ -489,8 +495,8 @@ function canvasAutoText(n,width,measure=(text,part)=>Array.from(text).length*(pa
  return {width:natural+p.left+p.right,height:height+p.top+p.bottom+(n.canvasKind?0:6)};
 }
 function canvasAutoUnits(model,frame){
- const members=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n)),groups=new Map(),units=[];
- for(const n of members){if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))continue;let unit=n.canvasGroup&&groups.get(n.canvasGroup);if(!unit){unit={ids:[],notes:[]};units.push(unit);if(n.canvasGroup)groups.set(n.canvasGroup,unit);}unit.ids.push(n.id);unit.notes.push(n);}
+ const members=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n)),groups=new Map(),units=[],groupMap=canvasGroupMap(model,frame.folder);
+ for(const n of members){if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))continue;const root=canvasGroupUnitFrom(groupMap,n);let unit=root&&groups.get(root);if(!unit){unit={ids:[],notes:[]};units.push(unit);if(root)groups.set(root,unit);}unit.ids.push(n.id);unit.notes.push(n);}
  const rank=new Map(frame.canvasLayout.order.map((id,i)=>[id,i]));units.sort((a,b)=>Math.min(...a.ids.map(id=>rank.get(id)??Infinity))-Math.min(...b.ids.map(id=>rank.get(id)??Infinity)));
  return units;
 }
@@ -504,10 +510,10 @@ function canvasAutoFrame(model,frame,measure){
  const units=canvasAutoUnits(model,frame),p=l.padding,innerWidth=()=>Math.max(0,frame.width-p.left-p.right),innerHeight=()=>Math.max(0,frame.height-32-p.top-p.bottom);
  for(const a of ['width','height'])frame[a]=canvasAutoLimit(frame,a,frame[a]);
  if(canvasAutoMode(frame,'width')==='fill'||canvasAutoMode(frame,'height')==='fill')throw Error('Фрейм без родительской компоновки не может иметь размер Fill.');
- const active=model.notes.filter(n=>n.folder===frame.folder&&isActive(n));
+ const active=model.notes.filter(n=>n.folder===frame.folder&&isActive(n)),groupMap=canvasGroupMap(model,frame.folder),rootFrames=new Map();for(const n of active){const root=canvasGroupUnitFrom(groupMap,n);if(root){if(!rootFrames.has(root))rootFrames.set(root,new Set());rootFrames.get(root).add(n.canvasFrame||'');}}
  for(const u of units)for(const n of u.notes){
   if(!n.canvasKind&&!n.canvasSizing){const size=canvasElementSize(n);n.canvasSizing={width:'fixed',height:'fixed'};Object.assign(n,size);}
-  if(n.canvasGroup&&active.some(t=>t.canvasGroup===n.canvasGroup&&t.canvasFrame!==frame.id))throw Error('Группа пересекает границу компоновки. Поместите всю группу в один фрейм.');
+  if(n.canvasGroup&&[...rootFrames.get(canvasGroupUnitFrom(groupMap,n))].some(id=>id!==frame.id))throw Error('Группа пересекает границу компоновки. Поместите всю группу в один фрейм.');
   if((n.rotation||u.notes.length>1)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Для Hug/Fill разгруппируйте элемент и сбросьте его поворот. Группы и повёрнутые элементы сохраняют свой размер.');
   for(const a of ['width','height'])if(canvasAutoMode(n,a)==='fill'&&canvasAutoMode(frame,a)==='hug')throw Error('Hug у фрейма и Fill у ребёнка по одной оси образуют цикл. Задайте фрейму фиксированный размер.');
   if(canvasAutoMode(n,'width')==='hug')n.width=canvasAutoLimit(n,'width',canvasAutoText(n,undefined,measure).width);
@@ -536,13 +542,13 @@ function reflowCanvasLayouts(model,measure){
  for(const frame of next.notes.filter(n=>n.canvasLayout&&isActive(n)))canvasAutoFrame(next,frame,measure);
  model.notes=next.notes;
 }
-function makeCanvasAutoPlan(model,frameId){const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');return {frameId,folderId:frame.folder,expected:boardStamp(frame),members:boardStamp(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id)),context:canvasTransformContext(model,frame.folder)};}
+function makeCanvasAutoPlan(model,frameId){const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');return {frameId,folderId:frame.folder,expected:boardStamp(frame),members:boardStamp(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id)),groups:boardStamp([...new Set(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&n.canvasGroup).map(n=>canvasGroupUnit(model,n)))].sort().map(id=>canvasGroupStamp(model,frame.folder,id))),context:canvasTransformContext(model,frame.folder)};}
 function validateCanvasAutoPlan(model,plan){const current=makeCanvasAutoPlan(model,plan.frameId);if(boardStamp(current)!==boardStamp(plan))throw Error('Фрейм, состав или параметры изменились. Обновите действие.');}
 function configureCanvasAuto(model,plan,layout,sizing){
  validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);
  if(layout)frame.canvasLayout=structuredClone(layout);else delete frame.canvasLayout;
  frame.canvasSizing=structuredClone(sizing);if(!layout&&['width','height'].some(a=>canvasAutoMode(frame,a)!=='fixed'))throw Error('Включите ряд или колонку для размера фрейма Hug.');
- reflowCanvasLayouts(next);if(!validModel(next))throw Error('Проверьте параметры компоновки.');model.notes=next.notes;
+ reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте параметры компоновки.');model.notes=next.notes;
 }
 function reorderCanvasAuto(model,plan,id,pointOrStep){
  if(typeof pointOrStep==='number'?!Number.isSafeInteger(pointOrStep):!pointOrStep||!Number.isFinite(pointOrStep.x)||!Number.isFinite(pointOrStep.y))throw Error('Некорректный порядок или положение элемента.');
@@ -552,6 +558,50 @@ function reorderCanvasAuto(model,plan,id,pointOrStep){
 }
 function canvasAutoParent(model,n){return n?.canvasFrame&&model.notes.find(f=>f.id===n.canvasFrame&&f.folder===n.folder&&f.canvasLayout&&isActive(f));}
 function canvasAssertFreeTransform(model,members){const ids=new Set(members.map(p=>p.id));if(members.some(p=>{const frame=canvasAutoParent(model,model.notes.find(n=>n.id===p.id));return frame&&!ids.has(frame.id);}))throw Error('Положение задаёт автокомпоновка. Меняйте порядок детей, gap или настройки фрейма.');}
+function canvasGroupDefinitions(model,folderId){return model.folders.find(f=>f.id===folderId)?.canvasGroups||[];}
+function transferCanvasGroupMetadata(model,n,target){const source=canvasGroupMap(model,n.folder),existing=canvasGroupMap(model,target.id),mapped=new Map();for(const id of canvasGroupPathFrom(source,n.canvasGroup)){const g=source.get(id),candidate={...g,...(g.parentId?{parentId:mapped.get(g.parentId)}:{})};let nextId=id;if(existing.has(id)&&boardStamp(existing.get(id))!==boardStamp(candidate)){const match=[...existing.values()].find(t=>boardStamp({...t,id:'_'})===boardStamp({...candidate,id:'_'}));nextId=match?.id||uid();}mapped.set(id,nextId);candidate.id=nextId;if(!target.canvasGroups?.some(t=>t.id===nextId)){target.canvasGroups??=[];target.canvasGroups.push(candidate);}existing.set(nextId,candidate);}n.canvasGroup=mapped.get(n.canvasGroup);}
+function canvasGroupMap(model,folderId){const map=new Map(canvasGroupDefinitions(model,folderId).map(g=>[g.id,g]));for(const n of model.notes)if(n.folder===folderId&&n.canvasGroup&&!map.has(n.canvasGroup))map.set(n.canvasGroup,{id:n.canvasGroup,name:'Группа'});return map;}
+function canvasGroupPathFrom(map,id){const path=[],seen=new Set();while(id&&map.has(id)&&!seen.has(id)){seen.add(id);const g=map.get(id);path.unshift(g.id);id=g.parentId;}return path;}
+function canvasGroupPath(model,n){return canvasGroupPathFrom(canvasGroupMap(model,n.folder),n.canvasGroup);}
+function canvasGroupUnitFrom(map,n,scope=''){const path=canvasGroupPathFrom(map,n.canvasGroup);return scope?path[path.indexOf(scope)+1]||'':path[0]||'';}
+function canvasGroupUnit(model,n,scope=''){return canvasGroupUnitFrom(canvasGroupMap(model,n.folder),n,scope);}
+function validCanvasGroups(model){
+ for(const f of model.folders){if(f.canvasGroups===undefined)continue;const defs=f.canvasGroups,id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(!Array.isArray(defs)||defs.length>20000||new Set(defs.map(g=>g?.id)).size!==defs.length)return false;
+  if(defs.some(g=>!g||!id(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>200||Object.keys(g).some(k=>!['id','name','parentId','locked','hidden'].includes(k))||g.parentId!==undefined&&!id(g.parentId)||['locked','hidden'].some(k=>g[k]!==undefined&&typeof g[k]!=='boolean')))return false;
+  const map=canvasGroupMap(model,f.id);for(const g of defs){let current=g.id;const seen=new Set();while(current){if(seen.has(current)||seen.size>=32||!map.has(current))return false;seen.add(current);current=map.get(current).parentId;}}
+ }
+ return true;
+}
+function canvasEffectiveFlag(model,n,flag){if(!n)return false;if(n[flag==='locked'?'canvasLocked':'canvasHidden'])return true;if(!n.canvasGroup)return false;const map=canvasGroupMap(model,n.folder);return canvasGroupPathFrom(map,n.canvasGroup).some(id=>map.get(id)?.[flag]);}
+function canvasVisibleNotes(model,folderId){return model.notes.filter(n=>n.folder===folderId&&isActive(n)&&!canvasEffectiveFlag(model,n,'hidden'));}
+function canvasGroupMembers(model,folderId,id){const map=canvasGroupMap(model,folderId);return model.notes.filter(n=>n.folder===folderId&&canvasGroupPathFrom(map,n.canvasGroup).includes(id));}
+function canvasGroupStamp(model,folderId,id){const map=canvasGroupMap(model,folderId),path=canvasGroupPathFrom(map,id),groups=[...map.values()].filter(g=>path.includes(g.id)||canvasGroupPathFrom(map,g.id).includes(id)).sort((a,b)=>a.id.localeCompare(b.id));return boardStamp(groups);}
+function canvasAssertUnlocked(model,ids){for(const id of ids){const n=model.notes.find(n=>n.id===id);if(n&&canvasEffectiveFlag(model,n,'locked'))throw Error('Элемент или родительская группа заблокированы. Снимите блокировку в дереве объектов.');}}
+function canvasAssertLockedGeometry(before,after){
+ const next=new Map(after.notes.map(n=>[n.id,n])),geometry=(model,n)=>boardStamp({folder:n.folder,kind:n.canvasKind,x:n.x,y:n.y,width:n.width,height:n.height,rotation:n.rotation,points:n.canvasPoints,strokeWidth:n.strokeWidth,anchors:[n.arrowFrom,n.arrowTo,n.arrowAxis,n.arrowBack,n.arrowDown],frame:n.canvasFrame,group:n.canvasGroup,path:canvasGroupPath(model,n),layout:n.canvasLayout,sizing:n.canvasSizing,padding:n.canvasPadding});
+ for(const old of before.notes){const n=next.get(old.id);if(isActive(old)&&n&&canvasEffectiveFlag(before,old,'locked')&&geometry(before,old)!==geometry(after,n))throw Error('Изменение затрагивает заблокированный элемент. Сначала снимите блокировку в дереве объектов.');}
+}
+function canvasCommitGroupChange(model,next){reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте имя и вложенность групп. Циклы и глубина больше 32 не допускаются.');Object.assign(model,next);}
+function groupCanvasSelection(model,plan,id,scope=''){
+ validateCanvasPlan(model,plan);canvasAssertUnlocked(model,plan.map(p=>p.id));if(plan.length<2)throw Error('Выберите хотя бы два элемента.');const next=structuredClone(model),fid=plan[0].folderId,f=next.folders.find(f=>f.id===fid),map=canvasGroupMap(next,fid);if(map.has(id))throw Error('Группа уже существует.');if(scope&&!map.has(scope))throw Error('Родительская группа недоступна.');
+ const roots=new Set();for(const p of plan){const n=next.notes.find(n=>n.id===p.id);if(scope&&!canvasGroupPathFrom(map,n.canvasGroup).includes(scope))throw Error('Выбор выходит за пределы редактируемой группы.');const root=canvasGroupUnitFrom(map,n,scope);if(root)roots.add(root);else n.canvasGroup=id;if(canvasAutoParent(next,n)&&n.canvasSizing)n.canvasSizing={...n.canvasSizing,width:'fixed',height:'fixed'};}
+ for(const root of roots)map.set(root,{...map.get(root),parentId:id});map.set(id,{id,name:'Группа',...(scope?{parentId:scope}:{})});f.canvasGroups=[...map.values()];canvasCommitGroupChange(model,next);
+}
+function ungroupCanvasSelection(model,plan,scope=''){
+ validateCanvasPlan(model,plan);canvasAssertUnlocked(model,plan.map(p=>p.id));const next=structuredClone(model),fid=plan[0].folderId,f=next.folders.find(f=>f.id===fid),map=canvasGroupMap(next,fid),roots=new Set(plan.map(p=>canvasGroupUnitFrom(map,next.notes.find(n=>n.id===p.id),scope)).filter(Boolean));
+ for(const id of roots){const parent=map.get(id)?.parentId;for(const n of next.notes)if(n.folder===fid&&n.canvasGroup===id){if(parent)n.canvasGroup=parent;else delete n.canvasGroup;}for(const g of map.values())if(g.parentId===id){if(parent)g.parentId=parent;else delete g.parentId;}map.delete(id);}
+ f.canvasGroups=[...map.values()];canvasCommitGroupChange(model,next);
+}
+function makeCanvasGroupPlan(model,folderId,id){const map=canvasGroupMap(model,folderId);if(!map.has(id))throw Error('Группа недоступна.');return {folderId,id,definition:boardStamp([...map.values()]),members:boardStamp(canvasGroupMembers(model,folderId,id)),context:canvasTransformContext(model,folderId)};}
+function configureCanvasGroup(model,plan,patch){
+ const current=makeCanvasGroupPlan(model,plan.folderId,plan.id);if(boardStamp(current)!==boardStamp(plan))throw Error('Группа, состав или параметры изменились. Откройте настройки заново.');const next=structuredClone(model),map=canvasGroupMap(next,plan.folderId),old=map.get(plan.id);if((old.parentId||'')!==(patch.parentId||old.parentId||''))canvasAssertUnlocked(model,canvasGroupMembers(model,plan.folderId,plan.id).map(n=>n.id));
+ const g={...old,...patch,id:old.id};if(!g.parentId)delete g.parentId;map.set(g.id,g);next.folders.find(f=>f.id===plan.folderId).canvasGroups=[...map.values()];canvasCommitGroupChange(model,next);
+}
+function setCanvasObjectFlag(model,id,flag,value,expected){const n=requireActive(model.notes.find(n=>n.id===id));if(boardStamp(n)!==expected)throw Error('Элемент изменился. Повторите действие.');if(!['locked','hidden'].includes(flag)||typeof value!=='boolean')throw Error('Некорректная настройка.');const next=structuredClone(model);next.notes.find(n=>n.id===id)[flag==='locked'?'canvasLocked':'canvasHidden']=value;canvasCommitGroupChange(model,next);}
+function convertCanvasGroupToFrame(model,plan,record){
+ if(boardStamp(makeCanvasGroupPlan(model,plan.folderId,plan.id))!==boardStamp(plan))throw Error('Группа изменилась. Повторите преобразование.');if(canvasGroupMap(model,plan.folderId).get(plan.id).parentId)throw Error('Сначала вынесите группу на верхний уровень. Вложенные фреймы компоновки пока не поддерживаются.');
+ const next=structuredClone(model),ids=canvasGroupMembers(next,plan.folderId,plan.id).filter(isActive).map(n=>n.id),members=canvasMovePlan(next,plan.folderId,ids);ungroupCanvasSelection(next,members);const fresh=canvasMovePlan(next,plan.folderId,ids);createCanvasFrame(next,record,fresh);configureCanvasAuto(next,makeCanvasAutoPlan(next,record.id),{axis:'x',gap:24,padding:canvasAutoPadding(16),align:'start',order:ids},{width:'hug',height:'hug'});canvasCommitGroupChange(model,next);
+}
 function canvasSegmentDistance(point,a,b){const dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0;return Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);}
 function canvasHitTest(model,n,point,sizes,tolerance=4){
  const size=n.canvasKind?canvasElementSize(n):sizes?.get(n.id)||canvasElementSize(n),center={x:n.x+size.width/2,y:n.y+size.height/2},local=canvasRotatePoint(point,center,-(n.rotation||0)),x=local.x-n.x,y=local.y-n.y,w=size.width,h=size.height;
