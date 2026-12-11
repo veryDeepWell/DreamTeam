@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DreamTeam .drtm v1 — standalone whiteboard profile",
+  "description": "Envelope validation. Root identity, parent/target types, native canvas settings, groups, versions, asset byte counts and total UTF-8 size are additionally validated by canvas-drtm.js and validModel(). Unknown optional envelope/object/data/link/asset fields are retained.",
+  "type": "object",
+  "required": ["format", "schemaVersion", "sourceTeamId", "rootId", "objects", "links", "assets"],
+  "properties": {
+    "format": {"const": "drtm"},
+    "schemaVersion": {"const": 1},
+    "sourceTeamId": {"$ref": "#/$defs/id"},
+    "rootId": {"$ref": "#/$defs/objectId"},
+    "objects": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"$ref": "#/$defs/object"}},
+    "links": {"type": "array", "maxItems": 30000, "items": {"$ref": "#/$defs/link"}},
+    "assets": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/asset"}}
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[-a-zA-Z0-9_]{1,140}$"},
+    "objectId": {"type": "string", "pattern": "^[-a-zA-Z0-9_]{1,100}$"},
+    "object": {
+      "type": "object",
+      "required": ["id", "kind", "parentId", "title", "rev", "data"],
+      "properties": {
+        "id": {"$ref": "#/$defs/objectId"},
+        "kind": {"enum": ["whiteboard", "canvas-item", "file"]},
+        "parentId": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/objectId"}]},
+        "title": {"type": "string", "minLength": 1},
+        "rev": {"type": "integer", "minimum": 1},
+        "data": {"type": "object"},
+        "externalReferences": {"type": "array", "items": {"$ref": "#/$defs/externalReference"}}
+      },
+      "allOf": [{
+        "if": {"properties": {"kind": {"const": "whiteboard"}}},
+        "then": {
+          "properties": {
+            "parentId": {"type": "null"},
+            "data": {
+              "type": "object",
+              "required": ["profile", "settings", "people"],
+              "properties": {
+                "profile": {"const": "dreamteam-whiteboard-v1"},
+                "settings": {"type": "object"},
+                "people": {"type": "array", "minItems": 1, "items": {"type": "object"}}
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "else": {"properties": {"parentId": {"$ref": "#/$defs/objectId"}}}
+      }],
+      "additionalProperties": true
+    },
+    "link": {
+      "type": "object",
+      "required": ["fromId", "relation", "toTeamId", "toId"],
+      "properties": {
+        "fromId": {"$ref": "#/$defs/objectId"},
+        "fromAnchor": {"type": "string"},
+        "relation": {"const": "references"},
+        "toTeamId": {"$ref": "#/$defs/id"},
+        "toId": {"$ref": "#/$defs/id"}
+      },
+      "additionalProperties": true
+    },
+    "externalReference": {
+      "type": "object",
+      "required": ["property", "toTeamId", "toId"],
+      "properties": {
+        "property": {"enum": ["canvasFrame", "arrowFrom", "arrowTo", "imageFile"]},
+        "toTeamId": {"$ref": "#/$defs/id"},
+        "toId": {"$ref": "#/$defs/id"}
+      },
+      "additionalProperties": true
+    },
+    "asset": {
+      "type": "object",
+      "required": ["id", "mime", "size", "encoding", "data"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "mime": {"type": "string"},
+        "size": {"type": "integer", "minimum": 0, "maximum": 1500000},
+        "encoding": {"const": "base64"},
+        "data": {"type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

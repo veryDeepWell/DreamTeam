@@ -40,7 +40,7 @@ const server = http.createServer((req,res)=>{
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(base);
-  await page.evaluate(data=>localStorage.setItem('dreamteam.local.workbench.v1',JSON.stringify(data)),fixture);
+  await page.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await page.evaluate(async data=>{await workspaceStorage.replace(packWorkspace(upgradeWorkspace(data,true)));},fixture);
   await page.reload();
   await page.goto(base+'/#/project/board/kanban');
   await page.locator('[data-act="newstage"]').click();

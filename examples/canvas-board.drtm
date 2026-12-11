@@ -1,0 +1,161 @@
+{
+  "format": "drtm",
+  "schemaVersion": 1,
+  "sourceTeamId": "dreamteam-example",
+  "rootId": "example-board",
+  "objects": [
+    {
+      "id": "example-board",
+      "kind": "whiteboard",
+      "parentId": null,
+      "title": "Пример родной доски",
+      "rev": 1,
+      "data": {
+        "profile": "dreamteam-whiteboard-v1",
+        "settings": {
+          "sprint": "",
+          "canvasGroups": [
+            {
+              "id": "example-group",
+              "name": "Идеи"
+            }
+          ],
+          "canvasViewport": {
+            "x": 0,
+            "y": 0,
+            "zoom": 0.8
+          }
+        },
+        "people": [
+          {
+            "id": "self",
+            "name": "Я",
+            "initials": "Я",
+            "tone": "lime"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example-note",
+      "kind": "canvas-item",
+      "parentId": "example-board",
+      "title": "Идея",
+      "rev": 1,
+      "data": {
+        "body": "Компоновка, группы и привязки сохраняются в .drtm.",
+        "color": "mint",
+        "x": 74,
+        "y": 136,
+        "width": 240,
+        "height": 160,
+        "canvasKind": "rect",
+        "stroke": "#364330",
+        "arrowBack": false,
+        "arrowDown": true,
+        "canvasFrame": "example-frame",
+        "canvasGroup": "example-group"
+      }
+    },
+    {
+      "id": "example-other",
+      "kind": "canvas-item",
+      "parentId": "example-board",
+      "title": "Следующий шаг",
+      "rev": 1,
+      "data": {
+        "body": "После импорта это отдельная доска с новыми ID.",
+        "color": "violet",
+        "x": 346,
+        "y": 136,
+        "width": 240,
+        "height": 160,
+        "canvasKind": "rect",
+        "stroke": "#364330",
+        "arrowBack": false,
+        "arrowDown": true,
+        "canvasFrame": "example-frame"
+      }
+    },
+    {
+      "id": "example-frame",
+      "kind": "canvas-item",
+      "parentId": "example-board",
+      "title": "Автокомпоновка",
+      "rev": 1,
+      "data": {
+        "body": "",
+        "color": "mint",
+        "x": 50,
+        "y": 80,
+        "width": 560,
+        "height": 240,
+        "canvasKind": "frame",
+        "stroke": "#364330",
+        "arrowBack": false,
+        "arrowDown": true,
+        "canvasLayout": {
+          "axis": "x",
+          "gap": 32,
+          "padding": {
+            "top": 24,
+            "right": 24,
+            "bottom": 24,
+            "left": 24
+          },
+          "align": "start",
+          "order": [
+            "example-note",
+            "example-other"
+          ]
+        },
+        "canvasSizing": {
+          "width": "hug",
+          "height": "hug"
+        }
+      }
+    },
+    {
+      "id": "example-arrow",
+      "kind": "canvas-item",
+      "parentId": "example-board",
+      "title": "Связь",
+      "rev": 1,
+      "data": {
+        "body": "",
+        "color": "mint",
+        "x": 50,
+        "y": 80,
+        "width": 240,
+        "height": 160,
+        "canvasKind": "arrow",
+        "stroke": "#364330",
+        "arrowBack": false,
+        "arrowDown": true,
+        "arrowFrom": {
+          "id": "example-note",
+          "side": "bottom"
+        },
+        "arrowTo": {
+          "id": "example-other",
+          "side": "bottom"
+        }
+      }
+    }
+  ],
+  "links": [
+    {
+      "fromId": "example-note",
+      "relation": "references",
+      "toTeamId": "dreamteam-example",
+      "toId": "example-other"
+    },
+    {
+      "fromId": "example-note",
+      "relation": "references",
+      "toTeamId": "dreamteam-example",
+      "toId": "external-requirement"
+    }
+  ],
+  "assets": []
+}

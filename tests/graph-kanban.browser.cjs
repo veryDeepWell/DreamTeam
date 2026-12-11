@@ -30,7 +30,7 @@ const server=http.createServer((req,res)=>{
   page.on('pageerror',err=>errors.push(err.message));
   const base='http://127.0.0.1:'+server.address().port;
   await page.goto(base);
-  await page.evaluate(d=>localStorage.setItem('dreamteam.local.workbench.v1',JSON.stringify(d)),fixture);
+  await page.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await page.evaluate(async d=>{await workspaceStorage.replace(packWorkspace(upgradeWorkspace(d,true)));},fixture);
   await page.goto(base+'/#/project/board/kanban');await page.reload();
   await page.waitForSelector('.lane');
   const geometry=await page.evaluate(()=>({zoom:getComputedStyle(document.body).zoom,body:document.body.getBoundingClientRect().height,main:document.querySelector('main').getBoundingClientRect().bottom,heights:[...document.querySelectorAll('.lane')].map(e=>e.getBoundingClientRect().height)}));
@@ -48,27 +48,27 @@ const server=http.createServer((req,res)=>{
   await page.locator('#content').evaluate(e=>{e.scrollTop=1200;e.scrollLeft=0;});
   await startDrag();
   await page.evaluate(()=>{const lane=document.querySelector('[data-lane="active"]'),r=lane.getBoundingClientRect(),content=document.querySelector('#content').getBoundingClientRect(),x=r.left+r.width/2,y=content.top+content.height/2;const hit=document.elementFromPoint(x,y);if(hit.closest('[data-lane]')!==lane||hit.closest('[data-card]'))throw Error('short column does not accept background drop');hit.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,clientX:x,clientY:y,dataTransfer:window.testTransfer}));});
-  await page.waitForFunction(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).tasks.find(t=>t.id==='card-40').stage==='active');
+  await page.waitForFunction(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).tasks.find(t=>t.id==='card-40').stage==='active');
   assert.equal(await page.locator('[data-lane="active"] .task').first().getAttribute('data-card'),'card-40','background drop goes to top');
   // Card detail exposes a direct column selector, including custom columns.
   await page.locator('#content').evaluate(e=>{e.scrollTop=0;e.scrollLeft=0;});
   await page.locator('.card-open[data-id="card-40"]').click();
   const custom=fixture.folders[0].stages.at(-1).id;
   await page.locator('[data-card-stage]').selectOption(custom);
-  await page.waitForFunction(stage=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).tasks.find(t=>t.id==='card-40').stage===stage,custom);
+  await page.waitForFunction(async stage=>upgradeWorkspace((await workspaceStorage.read()).payload).tasks.find(t=>t.id==='card-40').stage===stage,custom);
   await page.keyboard.press('Escape');
   // Scale must also preserve coordinate accuracy on the existing whiteboard.
   await page.goto(base+'/#/project/board/canvas');
   const handle=page.locator('.sticky-handle'),hb=await handle.boundingBox();
   await page.mouse.move(hb.x+10,hb.y+5);await page.mouse.down();await page.mouse.move(hb.x+95,hb.y+47.5,{steps:10});await page.mouse.up();
-  await page.waitForFunction(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes[0].x>150);
-  const note=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes[0]);assert.ok(Math.abs(note.x-160)<3&&Math.abs(note.y-120)<3,'whiteboard coordinates respect scale');
+  await page.waitForFunction(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).notes[0].x>150);
+  const note=await page.evaluate(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).notes[0]);assert.ok(Math.abs(note.x-160)<3&&Math.abs(note.y-120)<3,'whiteboard coordinates respect scale');
   // Travel beyond the former rectangle, including left/up of the origin.
   const viewport=await page.locator('.canvas-scroll').boundingBox();
   await page.keyboard.down('Space');for(let i=0;i<5;i++){await page.mouse.move(viewport.x+80,viewport.y+140);await page.mouse.down();await page.mouse.move(viewport.x+viewport.width-120,viewport.y+viewport.height-120,{steps:6});await page.mouse.up();}
   await page.keyboard.up('Space');await page.locator('[data-act="newnote"]').click();await page.locator('#editor [name="title"]').fill('Beyond the old board');await page.locator('#editor button[type="submit"]').click();
-  await page.waitForFunction(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes.length===2);
-  const far=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).notes.at(-1));assert.ok(far.x<-1000&&far.y<0,'notes can live outside the old board in negative coordinates');
+  await page.waitForFunction(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).notes.length===2);
+  const far=await page.evaluate(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).notes.at(-1));assert.ok(far.x<-1000&&far.y<0,'notes can live outside the old board in negative coordinates');
   await page.locator('[data-canvas-act="fit"]').click();
   await page.waitForTimeout(300);const boardTransform=await page.locator('.canvas').getAttribute('style');
   await page.reload();await page.waitForSelector('.sticky');assert.equal(await page.locator('.canvas').getAttribute('style'),boardTransform,'board camera survives reload');
@@ -92,23 +92,23 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(()=>document.querySelectorAll('[data-graph-node]').length===14);
   assert.equal(await page.locator('.graph-inspector h3').textContent(),'Тестовая вершина <QA>');
   await page.locator('#graph-edge-form [name="kind"]').selectOption('data');await page.locator('#graph-edge-form button').click();
-  await page.waitForFunction(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).folders[0].graph.edges.length===19);
-  const current=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).folders[0].graph.nodes.at(-1));
+  await page.waitForFunction(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).folders[0].graph.edges.length===19);
+  const current=await page.evaluate(async()=>upgradeWorkspace((await workspaceStorage.read()).payload).folders[0].graph.nodes.at(-1));
   const nodeLocator=page.locator(`[data-graph-node="${current.id}"] .node-dot`),box=await nodeLocator.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+45,box.y+box.height/2+35,{steps:8});await page.mouse.up();
-  await page.waitForFunction(({id,x})=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).folders[0].graph.nodes.find(n=>n.id===id).x!==x,{id:current.id,x:current.x});
-  const moved=await page.evaluate(id=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))).folders[0].graph.nodes.find(n=>n.id===id),current.id);
+  await page.waitForFunction(async({id,x})=>upgradeWorkspace((await workspaceStorage.read()).payload).folders[0].graph.nodes.find(n=>n.id===id).x!==x,{id:current.id,x:current.x});
+  const moved=await page.evaluate(async id=>upgradeWorkspace((await workspaceStorage.read()).payload).folders[0].graph.nodes.find(n=>n.id===id),current.id);
   assert.ok(moved.x>current.x+20&&moved.y>current.y+20,'node drag saves world coordinates');
   assert.equal(await page.locator('#dialog').evaluate(e=>e.open),false,'dragging a node does not open its description');
   const beforeZoom=await page.locator('#graph-svg').getAttribute('viewBox');await page.locator('[data-graph-act="zoom-in"]').click();assert.notEqual(await page.locator('#graph-svg').getAttribute('viewBox'),beforeZoom);
   await page.reload();await page.waitForSelector('[data-graph-node]');assert.equal(await page.locator('[data-graph-node]').count(),14);
-  const saved=await page.evaluate(()=>upgradeWorkspace(JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1'))));assert.ok(ctx.validModel(saved));assert.equal(saved.folders[0].graph.edges.length,19);assert.deepEqual(saved.folders[0].graph.nodes.at(-1).links,['card-40']);
+  const saved=await page.evaluate(async()=>upgradeWorkspace((await workspaceStorage.read()).payload));assert.ok(ctx.validModel(saved));assert.equal(saved.folders[0].graph.edges.length,19);assert.deepEqual(saved.folders[0].graph.nodes.at(-1).links,['card-40']);
   // Demo overview and narrow viewport have usable, contained layouts.
   await page.locator('.graph-list-item').first().click();await page.locator('[data-graph-act="fit"]').click();
   await page.setViewportSize({width:1600,height:1000});
   const screenshot=path.join(os.tmpdir(),'dreamteam-graph-review.png');await page.screenshot({path:screenshot});console.log('SCREENSHOT '+screenshot);
   // The actual downloaded documents use the same schema as local storage.
-  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('dreamteam.local.workbench.v1')).version),3);
+  assert.equal(await page.evaluate(async()=>(await workspaceStorage.read()).payload.version),3);
   await page.locator('[data-act="transfer"]').click();await page.locator('[data-act="export"]').click();
   for(const section of ['kanban','canvas','calendar','chat','files'])await page.locator(`#export-form [name="section"][value="${section}"]`).uncheck();
   await page.locator('#export-form [name="includeLinked"]').uncheck();

@@ -1,5 +1,5 @@
 'use strict';
-// The same versioned document is used by local storage and every JSON export.
+// The same versioned document is used by IndexedDB and every JSON export.
 // Flat arrays in the UI are an in-memory projection of this document.
 const workspaceSections={kanban:'tasks',canvas:'notes',calendar:'events',chat:'messages',files:'files',documents:'documents'};
 function packWorkspace(model){

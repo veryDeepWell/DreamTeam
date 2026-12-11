@@ -63,9 +63,10 @@ async function canvasDrawPointerUp(ev){
  catch(error){notify(error.message);render();}return true;
 }
 function canvasDrawPointerCancel(ev){if(canvasStrokeGesture?.pointerId===ev.pointerId)cancelCanvasStroke();}
+function canvasSetDrawingTool(kind){if(canvasStrokeSaving)return;cancelCanvasStroke();canvasDrawingMode.kind=canvasDrawingTool()===kind?'':kind;canvasDrawingMode.folderId=folder.id;canvasInteraction.tool='select';const selection=canvasSelection();selection.mode=false;selection.ids.clear();render();}
 function initCanvasDrawing(){
  document.addEventListener('click',async ev=>{
-  const tool=ev.target.closest('[data-canvas-draw]');if(tool){if(canvasStrokeSaving)return;cancelCanvasStroke();const kind=tool.dataset.canvasDraw;canvasDrawingMode.kind=canvasDrawingTool()===kind?'':kind;canvasDrawingMode.folderId=folder.id;canvasInteraction.tool='select';const selection=canvasSelection();selection.mode=false;selection.ids.clear();render();return;}
+  const tool=ev.target.closest('[data-canvas-draw]');if(tool){canvasSetDrawingTool(tool.dataset.canvasDraw);return;}
   const action=ev.target.closest('[data-canvas-draw-act]');if(!action||canvasStrokeSaving)return;
   if(action.dataset.canvasDrawAct==='retry')await commitCanvasStrokePending();else{canvasStrokePending=null;render();}
  });

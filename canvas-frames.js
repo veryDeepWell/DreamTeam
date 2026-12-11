@@ -1,12 +1,13 @@
 'use strict';
 let canvasFrameDraft=null;
 function canvasFrameButtons(){
- const s=canvasSelection(),usable=s.ids.size&&!scoped('notes').some(n=>s.ids.has(n.id)&&n.canvasKind==='frame');
+ const s=canvasSelection(),usable=Boolean(s.ids.size);
  return canvasIconButton('data-canvas-new="frame"','frame','Фрейм')+canvasIconButton('data-canvas-frame-act="from-selection"','frameAdd','Фрейм из выбора',!usable)+canvasIconButton('data-canvas-frame-act="members"','frameEnter','Во фрейм…',!usable);
 }
+function canvasFrameLabel(n){return [...canvasFramePath(db,n).map(id=>db.notes.find(t=>t.id===id)?.title||'Фрейм'),n.title].join(' / ');}
 function canvasFrameNavigation(){
  const frames=scoped('notes').filter(n=>n.canvasKind==='frame');
- return frames.length?`<label class="canvas-frame-navigation">Фреймы <select data-canvas-frame-jump aria-label="Перейти к фрейму"><option value="">Выберите фрейм</option>${frames.map(n=>option(n.id,n.title,'')).join('')}</select></label>`:'';
+ return frames.length?`<label class="canvas-frame-navigation">Фреймы <select data-canvas-frame-jump aria-label="Перейти к фрейму"><option value="">Выберите фрейм</option>${frames.map(n=>option(n.id,canvasFrameLabel(n),'')).join('')}</select></label>`:'';
 }
 function canvasFrameArticle(n){
  const count=scoped('notes').filter(t=>t.canvasFrame===n.id).length;
@@ -19,15 +20,15 @@ function canvasFocusFrame(id){
 }
 function canvasFrameSelectionPlan(){
  const plan=canvasMovePlan(db,folder.id,[...canvasSelection().ids],canvasScope());
- if(!plan.length||plan.some(p=>db.notes.find(n=>n.id===p.id)?.canvasKind==='frame'))throw Error('Выберите элементы без фреймов.');return plan;
+ if(!plan.length)throw Error('Выберите элементы доски.');return plan;
 }
 function canvasRenderedSize(n,el){if(!el)return canvasElementSize(n);if(n.canvasKind||n.canvasSizing)return {width:parseFloat(el.style.width)||n.width,height:parseFloat(el.style.height)||n.height};const style=getComputedStyle(el);return {width:parseFloat(style.width)||el.offsetWidth,height:parseFloat(style.height)||el.offsetHeight};}
 function canvasFrameSizes(){return new Map(scoped('notes').map(n=>[n.id,canvasRenderedSize(n,document.querySelector('.canvas [data-sticky="'+n.id+'"]'))]));}
 function canvasFrameMembersEditor(){
- const plan=canvasFrameSelectionPlan(),frames=scoped('notes').filter(n=>n.canvasKind==='frame');
+ const plan=canvasFrameSelectionPlan(),ids=new Set(plan.map(p=>p.id)),frames=scoped('notes').filter(n=>n.canvasKind==='frame'&&!ids.has(n.id));
  canvasFrameDraft={folderId:folder.id,plan,frames:new Map(frames.map(n=>[n.id,boardStamp(n)]))};
  const current=new Set(plan.map(p=>db.notes.find(n=>n.id===p.id).canvasFrame||''));
- modal('canvas-frame-members','Элементы фрейма',`<form id="canvas-frame-members-form"><p>Выбрано элементов: ${plan.length}. Состав задаётся явно; координаты элементов и размер рамки сохраняются.</p>${select('frameId','Фрейм',[['','Вне фрейма'],...frames.map(n=>[n.id,n.title])],current.size===1?[...current][0]:'')}<p class="muted">Перемещение фрейма переносит его активное содержимое. Изменение рамки не масштабирует элементы.</p>${saveBar()}</form>`);
+ modal('canvas-frame-members','Элементы фрейма',`<form id="canvas-frame-members-form"><p>Выбрано элементов: ${plan.length}. Состав задаётся явно; вложенные фреймы сохраняют своё содержимое.</p>${select('frameId','Фрейм',[['','Вне фрейма'],...frames.map(n=>[n.id,canvasFrameLabel(n)])],current.size===1?[...current][0]:'')}<p class="muted">Перемещение фрейма переносит его активное содержимое. Изменение рамки не масштабирует элементы.</p>${saveBar()}</form>`);
 }
 function canvasFrameDetail(n){
  if(n.canvasKind==='frame'){

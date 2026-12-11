@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{
  try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({channel:'msedge',headless:true});
   context=await browser.newContext({viewport:{width:1440,height:1000}});page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port;
-  await page.goto(base);await page.evaluate(d=>localStorage.setItem('dreamteam.local.workbench.v1',JSON.stringify(d)),fixture);await page.goto(base+'/#/p/f/canvas');await page.reload();await page.waitForSelector('.canvas');
+  await page.goto(base);await page.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await page.evaluate(async d=>{await workspaceStorage.replace(packWorkspace(upgradeWorkspace(d,true)));},fixture);await page.goto(base+'/#/p/f/canvas');await page.reload();await page.waitForSelector('.canvas');
   const tool=a=>page.locator('[data-canvas-tool="'+a+'"]'),frameAction=a=>page.locator('[data-canvas-frame-act="'+a+'"]'),submit=()=>page.locator('#canvas-element-form [type="submit"]').click();
   async function create(title,x){await page.locator('[data-canvas-new="rect"]').click();await page.locator('[name="title"]').fill(title);await page.locator('[name="x"]').fill(String(x));await page.locator('[name="y"]').fill('200');await submit();await page.waitForFunction(()=>dialogKind==='');return page.evaluate(title=>db.notes.find(n=>n.title===title).id,title);}
   const a=await create('Вход',300),b=await create('Ворота',650);
@@ -34,7 +34,7 @@ const server=http.createServer((req,res)=>{
 
   // An open frame form must not move a newer child edit from another tab.
   await page.locator('[data-sticky="'+frame+'"] .canvas-frame-open').evaluate(el=>openObject(el.dataset.id));await page.locator('.detail-tools [data-act="edit"]').click();await page.locator('[name="x"]').fill(String(moved.x+100));
-  const remote=await context.newPage();await remote.goto(base+'/#/p/f/canvas');await remote.evaluate(async id=>{await alter(d=>d.notes.find(n=>n.id===id).body='Новая правка');},a);await page.waitForFunction(id=>db.notes.find(n=>n.id===id).body==='Новая правка',a);
+  const remote=await context.newPage();await remote.goto(base+'/#/p/f/canvas');await remote.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await remote.evaluate(async id=>{await alter(d=>d.notes.find(n=>n.id===id).body='Новая правка');},a);await page.waitForFunction(id=>db.notes.find(n=>n.id===id).body==='Новая правка',a);
   const snapshot=await page.evaluate(()=>JSON.stringify(db.notes));await submit();await page.waitForSelector('.dialog-notice');assert.match(await page.locator('.dialog-notice').textContent(),/измен/);assert.equal(await page.evaluate(()=>JSON.stringify(db.notes)),snapshot);await remote.close();await page.keyboard.press('Escape');
 
   // Membership uses the same history; removing a member keeps the element.

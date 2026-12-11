@@ -134,8 +134,11 @@ function validModel(db){
  if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||(!['gray','amber','violet','green'].includes(s.tone)||s.complete!==undefined&&typeof s.complete!=='boolean')))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;
  if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!boardStages(db.folders.find(f=>f.id===t.folder)).some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;
- if(!validCanvasGroups(db))return false;
+ if(!validCanvasGroups(db)||!validCanvasContainment(db))return false;
+ if([...db.folders,...db.notes,...db.files].some(n=>!validCanvasDrtmMetadata(n.canvasDrtm)))return false;
+ if(db.notes.some(n=>n.canvasDrtm?.missing?.some(m=>{const value=n[m.property],target=typeof value==='object'?value?.id:value;return target===m.localId&&(ids.has(m.localId)||db.people.some(p=>p.id===m.localId));})))return false;
  if(db.notes.some(n=>!str(n.body)||!num(n.x)||!num(n.y)||!['mint','violet','peach'].includes(n.color)||!validCanvasElement(n)||!validCanvasRelations(n,db)))return false;
+ try{canvasAssertSizeDependencies(db);}catch{return false;}
  if(db.events.some(e=>!validCalendarEvent(e)||e.participants?.some(id=>!owned(id))))return false;
  if(db.messages.some(m=>!str(m.body)||!owned(m.owner)||!num(m.at)||!Number.isFinite(new Date(m.at).getTime())))return false;
  if(!validChat(db))return false;
@@ -144,6 +147,7 @@ function validModel(db){
  if(!validDocuments(db))return false;
  if(db.settings!==undefined&&(!db.settings||typeof db.settings!=='object'||Array.isArray(db.settings)||db.settings.trashRetentionDays!==undefined&&(!Number.isInteger(db.settings.trashRetentionDays)||db.settings.trashRetentionDays<0||db.settings.trashRetentionDays>365)))return false;
  if(db.settings?.calendarTimeZone!==undefined&&!calValidZone(db.settings.calendarTimeZone))return false;
+ if(db.settings?.navigationScopeId!==undefined&&(typeof db.settings.navigationScopeId!=='string'||!/^[-a-zA-Z0-9_]{1,140}$/.test(db.settings.navigationScopeId)))return false;
  if(db.folders.some(f=>f.canvasViewport!==undefined&&(!f.canvasViewport||!num(f.canvasViewport.x)||!num(f.canvasViewport.y)||!num(f.canvasViewport.zoom)||f.canvasViewport.zoom<.15||f.canvasViewport.zoom>3)))return false;
  return db.files.every(f=>validFileRecord(f,db.people));
 }
@@ -356,10 +360,40 @@ function canvasStrokeRecord({id,folder,kind,stroke='#c3ed89',strokeWidth=3},poin
  if(!validCanvasElement(record))throw Error('Некорректная геометрия линии.');return record;
 }
 function canvasElementSize(n){return {width:n.canvasKind||n.canvasSizing?n.width:225,height:n.canvasKind||n.canvasSizing?n.height:160};}
-function validCanvasRelations(n,model){if(n.canvasSizing){const parent=canvasAutoParent(model,n);if(parent&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'&&((n.rotation||0)!==0||n.canvasGroup||canvasAutoMode(n,a)==='fill'&&canvasAutoMode(parent,a)==='hug')))return false;}const id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(n.canvasGroup!==undefined&&!id(n.canvasGroup))return false;if(n.canvasFrame!==undefined){if(!id(n.canvasFrame)||n.canvasKind==='frame'||n.canvasFrame===n.id)return false;const target=lookup(model,n.canvasFrame);if(target&&(target.type!=='note'||target.item.canvasKind!=='frame'))return false;}return ['arrowFrom','arrowTo'].every(key=>n[key]===undefined||n[key]===null||n.canvasKind==='arrow'&&n[key]&&id(n[key].id)&&n[key].id!==n.id&&['left','right','top','bottom'].includes(n[key].side));}
+function validCanvasDrtmMetadata(meta){
+ if(meta===undefined)return true;const object=v=>v&&typeof v==='object'&&!Array.isArray(v),id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(!object(meta))return false;
+ if(['object','data','envelope'].some(k=>meta[k]!==undefined&&!object(meta[k])))return false;
+ if(['linkExtras','assetExtras'].some(k=>meta[k]!==undefined&&(!Array.isArray(meta[k])||meta[k].some(v=>!object(v)))))return false;
+ if(meta.assets!==undefined&&(!Array.isArray(meta.assets)||meta.assets.some(v=>!object(v)||!id(v.versionId)||!object(v.extras))))return false;
+ if(meta.internalLinks!==undefined&&(!Array.isArray(meta.internalLinks)||meta.internalLinks.some(v=>!object(v)||!id(v.targetId)||!object(v.extras))))return false;
+ if(meta.externalLinks!==undefined&&(!Array.isArray(meta.externalLinks)||meta.externalLinks.some(l=>!object(l)||!id(l.toId)||!id(l.toTeamId)||l.relation!=='references')))return false;
+ return meta.missing===undefined||Array.isArray(meta.missing)&&meta.missing.every(m=>object(m)&&['canvasFrame','arrowFrom','arrowTo','imageFile'].includes(m.property)&&id(m.localId)&&id(m.toId)&&id(m.toTeamId));
+}
+function canvasDrtmReferenceMissing(n,property){const value=n?.[property],id=typeof value==='object'?value?.id:value;return Boolean(n?.canvasDrtm?.missing?.some(m=>m.property===property&&m.localId===id));}
+function canvasFrameParent(model,n){return n?.canvasFrame&&!canvasDrtmReferenceMissing(n,'canvasFrame')&&model.notes.find(f=>f.id===n.canvasFrame&&f.folder===n.folder&&f.canvasKind==='frame');}
+function canvasFramePath(model,n){const path=[],seen=new Set([n.id]);let parent=canvasFrameParent(model,n);while(parent){if(seen.has(parent.id)||path.length>=32)throw Error('Цикл или глубина фреймов больше 32.');seen.add(parent.id);path.unshift(parent.id);parent=canvasFrameParent(model,parent);}if(n.canvasKind==='frame'&&path.length>=32)throw Error('Глубина фреймов больше 32.');return path;}
+function canvasFrameDescendants(model,frame,activeOnly=false){const ids=new Set([frame.id]);let size=-1;while(size!==ids.size){size=ids.size;for(const n of model.notes)if(n.folder===frame.folder&&(!activeOnly||isActive(n))&&ids.has(n.canvasFrame))ids.add(n.id);}return model.notes.filter(n=>n.folder===frame.folder&&ids.has(n.id)&&n.id!==frame.id&&(!activeOnly||isActive(n)));}
+function canvasFrameRoots(model,ids){const wanted=new Set(ids);return model.notes.filter(n=>wanted.has(n.id)&&!canvasFramePath(model,n).some(id=>wanted.has(id)));}
+function canvasFrameGroup(model,n,frame){return canvasGroupUnitFrom(canvasGroupMap(model,n.folder),n,frame?.canvasGroup||'');}
+function canvasGroupFitsFrame(model,frame,id){const members=canvasGroupMembers(model,frame.folder,id).filter(isActive),ids=new Set(members.map(n=>n.id));return members.every(n=>{let parent=canvasFrameParent(model,n);while(parent&&parent.id!==frame.id){if(!ids.has(parent.id))return false;parent=canvasFrameParent(model,parent);}return parent?.id===frame.id;});}
+function canvasGroupFrame(model,folderId,id){const members=canvasGroupMembers(model,folderId,id).filter(isActive),ids=new Set(members.map(n=>n.id)),roots=members.filter(n=>!canvasFramePath(model,n).some(id=>ids.has(id))),frames=new Set(roots.map(n=>n.canvasFrame||''));return frames.size===1?[...frames][0]:'';}
+function canvasContainmentParents(model,folderId){
+ const notes=model.notes.filter(n=>n.folder===folderId),map=canvasGroupMap(model,folderId),parents=new Map();
+ for(const g of map.values()){const frameId=canvasGroupFrame(model,folderId,g.id),frame=notes.find(n=>n.id===frameId&&n.canvasKind==='frame'),inherited=frame&&canvasGroupPath(model,frame).includes(g.parentId);parents.set('group:'+g.id,inherited?'note:'+frame.id:g.parentId?'group:'+g.parentId:frame?'note:'+frame.id:'');}
+ for(const n of notes){const frame=canvasFrameParent(model,n),inherited=frame&&canvasGroupPath(model,frame).includes(n.canvasGroup);parents.set('note:'+n.id,n.canvasGroup&&!inherited?'group:'+n.canvasGroup:frame?'note:'+frame.id:'');}
+ return parents;
+}
+function validCanvasContainment(model){try{for(const n of model.notes)canvasFramePath(model,n);for(const folder of model.folders){const parents=canvasContainmentParents(model,folder.id);for(const key of parents.keys()){let current=key;const seen=new Set();while(current&&parents.has(current)){if(seen.has(current)||seen.size>64)return false;seen.add(current);current=parents.get(current);}}}return true;}catch{return false;}}
+function canvasSetFrameGroup(model,id,groupId){
+ const frame=model.notes.find(n=>n.id===id),old=frame.canvasGroup||'';if(old===(groupId||''))return;const members=[frame,...canvasFrameDescendants(model,frame)],ids=new Set(members.map(n=>n.id)),map=canvasGroupMap(model,frame.folder);let changed=false;
+ for(const g of map.values())if((g.parentId||'')===old&&members.some(n=>canvasGroupPathFrom(map,n.canvasGroup).includes(g.id))){if(!canvasGroupMembers(model,frame.folder,g.id).every(n=>ids.has(n.id)))throw Error('Группа пересекает границу фрейма. Перенесите её целиком.');const next={...g};if(groupId)next.parentId=groupId;else delete next.parentId;map.set(g.id,next);changed=true;}
+ for(const n of members)if((n.canvasGroup||'')===old){if(groupId)n.canvasGroup=groupId;else delete n.canvasGroup;}
+ if(changed)model.folders.find(f=>f.id===frame.folder).canvasGroups=[...map.values()];
+}
+function validCanvasRelations(n,model){if(n.canvasSizing){const parent=canvasAutoParent(model,n);if(n.canvasKind==='frame'&&['width','height'].some(a=>canvasAutoMode(n,a)==='fill')&&!n.canvasFrame)return false;if(parent?.canvasLayout.wrap&&parent.canvasLayout.axis==='y'&&canvasAutoMode(n,'width')==='fill'&&canvasAutoMode(n,'height')==='hug')return false;if(parent&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'&&((n.rotation||0)!==0||canvasFrameGroup(model,n,parent)||canvasAutoMode(n,a)==='fill'&&canvasAutoMode(parent,a)==='hug')))return false;}const id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(n.canvasGroup!==undefined&&!id(n.canvasGroup))return false;if(n.canvasFrame!==undefined){if(!id(n.canvasFrame)||n.canvasFrame===n.id)return false;const target=lookup(model,n.canvasFrame);if(target&&(target.type!=='note'||target.item.canvasKind!=='frame'))return false;}return ['arrowFrom','arrowTo'].every(key=>n[key]===undefined||n[key]===null||n.canvasKind==='arrow'&&n[key]&&id(n[key].id)&&n[key].id!==n.id&&['left','right','top','bottom'].includes(n[key].side));}
 function canvasArrowGeometry(model,n,sizes){
  const w=n.width,h=n.height;let a={x:n.x+(n.arrowAxis==='vertical'?w/2:n.arrowBack?w-12:12),y:n.y+(n.arrowAxis==='horizontal'?h/2:n.arrowDown?12:h-12)},b={x:n.x+(n.arrowAxis==='vertical'?w/2:n.arrowBack?12:w-12),y:n.y+(n.arrowAxis==='horizontal'?h/2:n.arrowDown?h-12:12)};let missing=false;
- const resolve=(anchor,fallback)=>{if(!anchor)return fallback;const target=model.notes.find(t=>t.id===anchor.id&&t.folder===n.folder&&isActive(t)&&t.canvasKind!=='arrow');if(!target){missing=true;return fallback;}const size=target.canvasKind?canvasElementSize(target):sizes?.get(target.id)||canvasElementSize(target),side=anchor.side;return canvasRotatePoint({x:target.x+(side==='left'?0:side==='right'?size.width:size.width/2),y:target.y+(side==='top'?0:side==='bottom'?size.height:size.height/2)},{x:target.x+size.width/2,y:target.y+size.height/2},target.rotation||0);};a=resolve(n.arrowFrom,a);b=resolve(n.arrowTo,b);
+ const resolve=(anchor,fallback,property)=>{if(!anchor)return fallback;if(canvasDrtmReferenceMissing(n,property)){missing=true;return fallback;}const target=model.notes.find(t=>t.id===anchor.id&&t.folder===n.folder&&isActive(t)&&t.canvasKind!=='arrow');if(!target){missing=true;return fallback;}const size=target.canvasKind?canvasElementSize(target):sizes?.get(target.id)||canvasElementSize(target),side=anchor.side;return canvasRotatePoint({x:target.x+(side==='left'?0:side==='right'?size.width:size.width/2),y:target.y+(side==='top'?0:side==='bottom'?size.height:size.height/2)},{x:target.x+size.width/2,y:target.y+size.height/2},target.rotation||0);};a=resolve(n.arrowFrom,a,'arrowFrom');b=resolve(n.arrowTo,b,'arrowTo');
  const x=Math.min(a.x,b.x)-20,y=Math.min(a.y,b.y)-20;return {x,y,width:Math.max(40,Math.abs(a.x-b.x)+40),height:Math.max(40,Math.abs(a.y-b.y)+40),a:{x:a.x-x,y:a.y-y},b:{x:b.x-x,y:b.y-y},missing};
 }
 function canvasMovePlan(model,folderId,ids,scope=''){
@@ -412,16 +446,19 @@ function canvasFrameBounds(model,ids,sizes){
  if(width>4000||height>4000)throw Error('Выбор не помещается во фрейм до 4000 × 4000. Сблизьте элементы.');return {x,y,width,height};
 }
 function setCanvasFrameMembers(model,plan,frameId,expected){
- validateCanvasPlan(model,plan);const members=plan.map(p=>model.notes.find(n=>n.id===p.id));if(members.some(n=>n.canvasKind==='frame'))throw Error('Вложенные фреймы не поддерживаются.');
- const target=frameId?requireActive(model.notes.find(n=>n.id===frameId)):null;
+ validateCanvasPlan(model,plan);const roots=canvasFrameRoots(model,plan.map(p=>p.id)),target=frameId?requireActive(model.notes.find(n=>n.id===frameId)):null;
  if(target&&(target.canvasKind!=='frame'||target.folder!==plan[0].folderId||boardStamp(target)!==expected))throw Error('Фрейм изменён или недоступен. Откройте выбор заново.');
- const next=structuredClone(model);for(const p of plan){const n=next.notes.find(n=>n.id===p.id);if(frameId)n.canvasFrame=frameId;else delete n.canvasFrame;}
- reflowCanvasLayouts(next);
- canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Не удалось изменить состав фрейма.');Object.assign(model,next);
+ canvasAssertUnlocked(model,[...plan.map(p=>p.id),...(frameId?[frameId]:[])]);const next=structuredClone(model);
+ for(const root of roots){const n=next.notes.find(n=>n.id===root.id);if(frameId)n.canvasFrame=frameId;else delete n.canvasFrame;if(n.canvasKind==='frame'&&!canvasAutoParent(next,n)&&n.canvasSizing)for(const axis of ['width','height'])if(n.canvasSizing[axis]==='fill')n.canvasSizing[axis]='fixed';}
+ reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Не удалось изменить состав фрейма. Проверьте вложенность и размеры.');Object.assign(model,next);
 }
 function createCanvasFrame(model,record,plan){
- validateCanvasPlan(model,plan);if(record.canvasKind!=='frame')throw Error('Выберите тип «Фрейм».');const next=structuredClone(model);commitCanvasElement(next,record);setCanvasFrameMembers(next,plan,record.id,boardStamp(record));Object.assign(model,next);return record;
+ validateCanvasPlan(model,plan);if(record.canvasKind!=='frame')throw Error('Выберите тип «Фрейм».');if(model.notes.some(n=>n.id===record.id))throw Error('Фрейм уже существует.');canvasAssertUnlocked(model,plan.map(p=>p.id));
+ const next=structuredClone(model),roots=canvasFrameRoots(next,plan.map(p=>p.id)),parents=new Set(roots.map(n=>n.canvasFrame||'')),frame=structuredClone(record);if(parents.size===1&&[...parents][0])frame.canvasFrame=[...parents][0];else delete frame.canvasFrame;next.notes.push(frame);
+ for(const root of roots)next.notes.find(n=>n.id===root.id).canvasFrame=frame.id;
+ reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте размеры и вложенность нового фрейма.');Object.assign(model,next);return frame;
 }
+
 function canvasTransformContext(model,folderId){return boardStamp({fields:model.folders.find(f=>f.id===folderId)?.fields?.note||[],people:model.people});}
 function makeCanvasTransformPlan(model,folderId,ids,sizes,scope=''){
  const members=canvasMovePlan(model,folderId,ids,scope);validateCanvasPlan(model,members);const notes=new Map(model.notes.map(n=>[n.id,n])),parents=new Map(members.map(p=>[p.id,p.id]));if(ids.some(id=>!parents.has(id)))throw Error('Часть выбранных элементов недоступна.');
@@ -445,14 +482,50 @@ function commitCanvasTransformPatches(model,patches){
  canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Преобразование несовместимо с текущими данными.');Object.assign(model,next);
 }
 function rotateCanvasBatch(model,plan,degrees){validateCanvasTransformPlan(model,plan);commitCanvasTransformPatches(model,canvasRotationPatches(plan,degrees));}
+function canvasAlignmentReferenceStamp(model,ids){
+ const notes=new Map(model.notes.map(n=>[n.id,n])),records=new Map(),groups=new Map(),maps=new Map();
+ for(const id of ids){const n=notes.get(id);if(!n)continue;for(const key of [...canvasFramePath(model,n),n.id]){const record=notes.get(key);if(!record||records.has(key))continue;records.set(key,record);if(!maps.has(record.folder))maps.set(record.folder,canvasGroupMap(model,record.folder));const map=maps.get(record.folder);for(const gid of canvasGroupPathFrom(map,record.canvasGroup))groups.set(record.folder+'/'+gid,map.get(gid));}}
+ return boardStamp({records:[...records].sort(([a],[b])=>a.localeCompare(b)),groups:[...groups].sort(([a],[b])=>a.localeCompare(b))});
+}
+function canvasWithAlignmentReference(model,plan,reference={mode:'selection'}){
+ if(!reference||!['selection','key','frame'].includes(reference.mode))throw Error('Выберите опору выравнивания.');
+ const result={...plan};delete result.alignmentReference;if(reference.mode==='selection')return result;
+ if(reference.mode==='key'){
+  const index=plan.units.findIndex(u=>u.ids.includes(reference.id));if(index<0||plan.units.length<2)throw Error('Выберите опорный объект и ещё одну независимую единицу.');
+  if(canvasEffectiveFlag(model,model.notes.find(n=>n.id===reference.id),'hidden'))throw Error('Опорный объект скрыт. Выберите его заново.');
+  result.alignmentReference={mode:'key',id:reference.id,index,bounds:{...plan.units[index].bounds},expected:canvasAlignmentReferenceStamp(model,plan.units[index].ids)};
+ }else{
+  const frame=model.notes.find(n=>n.id===reference.id&&n.folder===plan.folderId&&n.canvasKind==='frame'&&isActive(n));
+  if(!frame||canvasEffectiveFlag(model,frame,'hidden'))throw Error('Опорный фрейм недоступен. Выберите его заново.');
+  if(plan.members.some(p=>p.id===frame.id))throw Error('Опорный фрейм не должен входить в перемещаемое выделение. Выберите только его содержимое или другие объекты.');
+  const p=frame.canvasLayout?.padding||canvasAutoPadding(0),bounds={x:frame.x+p.left,y:frame.y+32+p.top,width:frame.width-p.left-p.right,height:frame.height-32-p.top-p.bottom};
+  if(bounds.width<=0||bounds.height<=0)throw Error('В опорном фрейме нет свободной внутренней области.');
+  result.alignmentReference={mode:'frame',id:frame.id,bounds,expected:canvasAlignmentReferenceStamp(model,[frame.id])};
+ }
+ return result;
+}
+function validateCanvasAlignmentReference(model,plan){
+ const ref=plan.alignmentReference;if(!ref)return;
+ if(ref.mode==='frame'){
+  const frame=model.notes.find(n=>n.id===ref.id&&n.folder===plan.folderId&&n.canvasKind==='frame'&&isActive(n));
+  if(!frame||canvasEffectiveFlag(model,frame,'hidden')||canvasAlignmentReferenceStamp(model,[frame.id])!==ref.expected)throw Error('Опорный фрейм изменился. Обновите предпросмотр выравнивания.');
+ }else if(ref.mode!=='key'||!plan.units[ref.index]?.ids.includes(ref.id)||canvasAlignmentReferenceStamp(model,plan.units[ref.index].ids)!==ref.expected)throw Error('Опорный объект или его предок изменился. Обновите выравнивание.');
+}
 function canvasArrangementPatches(model,plan,operation){
- canvasAssertUnlocked(model,plan.members.map(p=>p.id));
- canvasAssertFreeTransform(model,plan.members);
- validateCanvasTransformPlan(model,plan);const names=['left','center','right','top','middle','bottom','distribute-x','distribute-y'];if(!names.includes(operation))throw Error('Выберите выравнивание.');const distribute=operation.startsWith('distribute-');if(plan.units.length<(distribute?3:2))throw Error(distribute?'Для распределения нужны три независимых объекта или группы.':'Выберите хотя бы два независимых объекта или группы.');
+ const ref=plan.alignmentReference,key=ref?.mode==='key'?plan.units[ref.index]:null,moving=plan.members.filter(p=>!key?.ids.includes(p.id));
+ canvasAssertUnlocked(model,moving.map(p=>p.id));
+ canvasAssertFreeTransform(model,moving);
+ validateCanvasTransformPlan(model,plan);validateCanvasAlignmentReference(model,plan);const names=['left','center','right','top','middle','bottom','distribute-x','distribute-y'];if(!names.includes(operation))throw Error('Выберите выравнивание.');const distribute=operation.startsWith('distribute-'),minimum=ref?.mode==='frame'?(distribute?2:1):(distribute?3:2);if(plan.units.length<minimum)throw Error(distribute?'Для распределения нужны три единицы, либо две внутри опорного фрейма.':'Выберите две независимые единицы или одну с опорным фреймом.');
  for(const unit of plan.units)for(const id of unit.ids){const n=model.notes.find(n=>n.id===id);if(n.canvasKind==='arrow'&&[n.arrowFrom,n.arrowTo].some(a=>a&&!unit.ids.includes(a.id)))throw Error('Выберите стрелку вместе с её целями в одной группе или отвяжите концы перед выравниванием.');}
  const horizontal=['left','center','right','distribute-x'].includes(operation),axis=horizontal?'x':'y',size=horizontal?'width':'height',shifts=new Map();
- if(distribute){const units=plan.units.map((unit,index)=>({...unit,index})).sort((a,b)=>a.bounds[axis]-b.bounds[axis]||a.index-b.index),first=units[0].bounds,last=units.at(-1).bounds,gap=Math.max(0,(last[axis]+last[size]-first[axis]-units.reduce((sum,u)=>sum+u.bounds[size],0))/(units.length-1));let cursor=first[axis];for(const unit of units){for(const id of unit.ids)shifts.set(id,cursor-unit.bounds[axis]);cursor+=unit.bounds[size]+gap;}}
- else{const factor=['center','middle'].includes(operation)?0.5:['right','bottom'].includes(operation)?1:0,target=plan.bounds[axis]+plan.bounds[size]*factor;for(const unit of plan.units)for(const id of unit.ids)shifts.set(id,target-unit.bounds[axis]-unit.bounds[size]*factor);}
+ if(distribute){
+  const units=plan.units.map((unit,index)=>({...unit,index})).sort((a,b)=>a.bounds[axis]-b.bounds[axis]||a.index-b.index),first=units[0].bounds,last=units.at(-1).bounds,total=units.reduce((sum,u)=>sum+u.bounds[size],0),frame=ref?.mode==='frame'?ref.bounds:null,span=frame?frame[size]:last[axis]+last[size]-first[axis];
+  if(frame&&total>span+.00001)throw Error('Выбранные единицы не помещаются в опорном фрейме. Размеры элементов не меняются.');
+  const gap=Math.max(0,(span-total)/(units.length-1));let cursor=frame?frame[axis]:first[axis];
+  if(key){const anchor=units.findIndex(u=>u.index===ref.index);cursor=key.bounds[axis]-units.slice(0,anchor).reduce((sum,u)=>sum+u.bounds[size]+gap,0);}
+  for(const unit of units){const delta=unit.index===ref?.index&&key?0:cursor-unit.bounds[axis];for(const id of unit.ids)shifts.set(id,delta);cursor+=unit.bounds[size]+gap;}
+ }
+ else{const factor=['center','middle'].includes(operation)?0.5:['right','bottom'].includes(operation)?1:0,bounds=ref?.bounds||plan.bounds,target=bounds[axis]+bounds[size]*factor;for(const unit of plan.units)for(const id of unit.ids)shifts.set(id,unit===key?0:target-unit.bounds[axis]-unit.bounds[size]*factor);}
  const patches=plan.geometry.map(n=>({id:n.id,x:n.x+(horizontal?shifts.get(n.id):0),y:n.y+(horizontal?0:shifts.get(n.id))}));return patches;
 }
 function arrangeCanvasBatch(model,plan,operation){commitCanvasTransformPatches(model,canvasArrangementPatches(model,plan,operation));}
@@ -474,17 +547,26 @@ function canvasFrameFitPatch(plan,padding){
 function fitCanvasFrame(model,plan,padding){validateCanvasTransformPlan(model,plan.transform);if(model.notes.find(n=>n.id===plan.frameId)?.canvasLayout)throw Error('Размером управляет автокомпоновка. Выберите Hug в настройках фрейма.');commitCanvasTransformPatches(model,[canvasFrameFitPatch(plan,padding)]);}
 // Persistent, flat frame layout. Layer order and layout order are independent.
 function canvasAutoPadding(value=16){return typeof value==='number'?{top:value,right:value,bottom:value,left:value}:structuredClone(value);}
+function canvasValidBox(p){return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===4&&['top','right','bottom','left'].every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=4000);}
+function canvasAutoGap(layout,axis){return layout[axis==='x'?'gapX':'gapY']??layout.gap;}
+function canvasAutoResolvedGap(minimum,available,used,count){return count>1?Math.max(minimum,(available-used)/(count-1)):minimum;}
+function canvasAutoActualGaps(model,frame,measure){const trace=canvasSpacingGeometry(model,frame.id,measure),result={x:canvasAutoGap(frame.canvasLayout,'x'),y:canvasAutoGap(frame.canvasLayout,'y')};for(const axis of ['x','y']){const gap=trace.gaps.find(g=>g.axis===axis);if(gap)result[axis]=gap[axis==='x'?'width':'height'];}return result;}
+function canvasAutoUnitMargin(model,unit){const n=unit.notes[0],root=unit.groupId??canvasGroupUnit(model,n);return root?canvasGroupMap(model,n.folder).get(root)?.margin||canvasAutoPadding(0):n.canvasMargin||canvasAutoPadding(0);}
 function canvasAutoMode(n,axis){return n.canvasSizing?.[axis]||'fixed';}
 function validCanvasAutoProperties(n){
  const object=v=>v&&typeof v==='object'&&!Array.isArray(v),padding=p=>object(p)&&Object.keys(p).length===4&&['top','right','bottom','left'].every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=4000);
  if(n.canvasPadding!==undefined&&(!padding(n.canvasPadding)||['frame','arrow','image','line','draw'].includes(n.canvasKind)))return false;
+ if(n.canvasMargin!==undefined&&!canvasValidBox(n.canvasMargin))return false;
  if(n.canvasSizing!==undefined){const s=n.canvasSizing;if(!object(s)||Object.keys(s).some(k=>!['width','height','minWidth','maxWidth','minHeight','maxHeight'].includes(k)))return false;
   for(const [axis,min,max] of [['width','minWidth','maxWidth'],['height','minHeight','maxHeight']]){if(!['fixed','hug','fill'].includes(s[axis]))return false;for(const k of [min,max])if(s[k]!==undefined&&(!Number.isFinite(s[k])||s[k]<40||s[k]>4000))return false;if((s[min]??40)>(s[max]??4000))return false;if(s[axis]==='hug'&&['arrow','image','line','draw'].includes(n.canvasKind))return false;}
   if(!Number.isFinite(n.width)||n.width<40||n.width>4000||!Number.isFinite(n.height)||n.height<40||n.height>4000)return false;
-  if(n.canvasKind==='frame'&&['width','height'].some(a=>s[a]==='fill'||s[a]==='hug'&&!n.canvasLayout))return false;
+  if(n.canvasKind==='frame'&&['width','height'].some(a=>s[a]==='hug'&&!n.canvasLayout))return false;
   if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo)&&['width','height'].some(a=>s[a]!=='fixed'))return false;
  }
- if(n.canvasLayout!==undefined){const l=n.canvasLayout;if(n.canvasKind!=='frame'||!object(l)||Object.keys(l).some(k=>!['axis','gap','padding','align','order'].includes(k))||!['x','y'].includes(l.axis)||!Number.isFinite(l.gap)||l.gap<0||l.gap>4000||!padding(l.padding)||!['start','center','end'].includes(l.align)||!Array.isArray(l.order)||l.order.length>20000||new Set(l.order).size!==l.order.length||l.order.some(id=>typeof id!=='string'||!/^[-a-zA-Z0-9_]{1,140}$/.test(id)))return false;}
+ if(n.canvasLayout!==undefined){const l=n.canvasLayout;if(n.canvasKind!=='frame'||!object(l)||Object.keys(l).some(k=>!['axis','gap','gapX','gapY','gapMode','wrap','columns','padding','align','order'].includes(k))||!['x','y','grid'].includes(l.axis)||!Number.isFinite(l.gap)||l.gap<0||l.gap>4000||!padding(l.padding)||!['start','center','end'].includes(l.align)||!Array.isArray(l.order)||l.order.length>20000||new Set(l.order).size!==l.order.length||l.order.some(id=>typeof id!=='string'||!/^[-a-zA-Z0-9_]{1,140}$/.test(id)))return false;
+  if(l.gapMode!==undefined&&!['fixed','auto'].includes(l.gapMode))return false;
+  if(['gapX','gapY'].some(k=>l[k]!==undefined&&(!Number.isFinite(l[k])||l[k]<0||l[k]>4000))||l.wrap!==undefined&&typeof l.wrap!=='boolean'||l.columns!==undefined&&(!Number.isSafeInteger(l.columns)||l.columns<1||l.columns>100)||l.wrap&&(l.axis==='grid'||canvasAutoMode(n,l.axis==='x'?'width':'height')==='hug'))return false;
+ }
  return true;
 }
 function canvasAutoLimit(n,axis,value){const capital=axis==='width'?'Width':'Height';return Math.round(Math.max(n.canvasSizing?.['min'+capital]??40,Math.min(n.canvasSizing?.['max'+capital]??4000,value))*100000)/100000;}
@@ -495,8 +577,8 @@ function canvasAutoText(n,width,measure=(text,part)=>Array.from(text).length*(pa
  return {width:natural+p.left+p.right,height:height+p.top+p.bottom+(n.canvasKind?0:6)};
 }
 function canvasAutoUnits(model,frame){
- const members=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n)),groups=new Map(),units=[],groupMap=canvasGroupMap(model,frame.folder);
- for(const n of members){if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))continue;const root=canvasGroupUnitFrom(groupMap,n);let unit=root&&groups.get(root);if(!unit){unit={ids:[],notes:[]};units.push(unit);if(root)groups.set(root,unit);}unit.ids.push(n.id);unit.notes.push(n);}
+ const members=model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&isActive(n)),groups=new Map(),units=[];
+ for(const n of members){if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo))continue;const root=canvasFrameGroup(model,n,frame);let unit=root&&groups.get(root);if(!unit){unit={ids:[],notes:[],groupId:root};units.push(unit);if(root)groups.set(root,unit);}unit.ids.push(n.id);unit.notes.push(n);}
  const rank=new Map(frame.canvasLayout.order.map((id,i)=>[id,i]));units.sort((a,b)=>Math.min(...a.ids.map(id=>rank.get(id)??Infinity))-Math.min(...b.ids.map(id=>rank.get(id)??Infinity)));
  return units;
 }
@@ -504,34 +586,72 @@ function canvasAutoDistribute(entries,available,axis){
  let pending=[...entries],remaining=available;
  while(pending.length){const share=remaining/pending.length,lower=pending.filter(n=>canvasAutoLimit(n,axis,share)>share+.00001),bounded=lower.length?lower:pending.filter(n=>canvasAutoLimit(n,axis,share)<share-.00001);if(!bounded.length){for(const n of pending)n[axis]=canvasAutoLimit(n,axis,share);break;}for(const n of bounded){n[axis]=canvasAutoLimit(n,axis,share);remaining-=n[axis];}pending=pending.filter(n=>!bounded.includes(n));}
 }
-function canvasAutoFrame(model,frame,measure){
+function canvasAutoOuter(model,u,size,basis=false){const m=u.margin,n=u.notes[0],value=basis&&u.notes.length===1&&canvasAutoMode(n,size)==='fill'?canvasAutoLimit(n,size,-Infinity):canvasUnionBounds(u.notes.map(n=>canvasElementBounds(model,n)))[size];return value+(size==='width'?m.left+m.right:m.top+m.bottom);}
+function canvasAutoPlace(model,u,x,y){const b=canvasUnionBounds(u.notes.map(n=>canvasElementBounds(model,n))),dx=x-b.x,dy=y-b.y,ids=new Set(u.notes.map(n=>n.id));for(const n of u.notes)if(n.canvasKind==='frame')for(const child of canvasFrameDescendants(model,n,true))ids.add(child.id);for(const n of model.notes)if(ids.has(n.id)){n.x=Math.round((n.x+dx)*100000)/100000;n.y=Math.round((n.y+dy)*100000)/100000;}}
+function canvasAutoTracks(minima,flex,space){const result=[...minima],flexSet=new Set(flex);let pending=[...flex],remaining=space-minima.reduce((sum,n,i)=>sum+(flexSet.has(i)?0:n),0);while(pending.length){const share=remaining/pending.length,lower=pending.filter(i=>minima[i]>share);if(!lower.length){for(const i of pending)result[i]=share;break;}for(const i of lower)remaining-=minima[i];pending=pending.filter(i=>!lower.includes(i));}return result;}
+function canvasAutoGrid(model,frame,units,measure,trace){
+ const l=frame.canvasLayout,p=l.padding,auto=l.gapMode==='auto',baseX=canvasAutoGap(l,'x'),baseY=canvasAutoGap(l,'y'),cols=Math.min(l.columns??3,units.length),rows=cols?Math.ceil(units.length/cols):0,innerW=Math.max(0,frame.width-p.left-p.right),innerH=Math.max(0,frame.height-32-p.top-p.bottom),factor=l.align==='center'?.5:l.align==='end'?1:0;
+ let gx=baseX,gy=baseY;const widths=Array(cols).fill(0);for(let i=0;i<units.length;i++)widths[i%cols]=Math.max(widths[i%cols],canvasAutoOuter(model,units[i],'width',true));
+ if(canvasAutoMode(frame,'width')!=='hug'){if(auto){const flex=[...Array(cols).keys()].filter(c=>units.some((u,i)=>i%cols===c&&u.notes.length===1&&canvasAutoMode(u.notes[0],'width')==='fill')),tracks=canvasAutoTracks(widths,flex,innerW-Math.max(0,cols-1)*baseX);for(let c=0;c<cols;c++)widths[c]=tracks[c];gx=canvasAutoResolvedGap(baseX,innerW,widths.reduce((a,b)=>a+b,0),cols);}else for(let c=0;c<cols;c++)widths[c]=Math.max(widths[c],(innerW-Math.max(0,cols-1)*gx)/cols);}
+ else frame.width=canvasAutoLimit(frame,'width',widths.reduce((a,b)=>a+b,0)+Math.max(0,cols-1)*gx+p.left+p.right);
+ for(let i=0;i<units.length;i++){const u=units[i],n=u.notes[0];if(u.notes.length===1){if(canvasAutoMode(n,'width')==='fill')n.width=canvasAutoLimit(n,'width',widths[i%cols]-u.margin.left-u.margin.right);if(n.canvasKind!=='frame'&&canvasAutoMode(n,'height')==='hug')n.height=canvasAutoLimit(n,'height',canvasAutoText(n,n.width,measure).height);}}
+ const heights=Array(rows).fill(0);for(let i=0;i<units.length;i++){const r=Math.floor(i/cols);heights[r]=Math.max(heights[r],canvasAutoOuter(model,units[i],'height',true));}
+ if(canvasAutoMode(frame,'height')!=='hug'){if(auto){const flex=[...Array(rows).keys()].filter(r=>units.some((u,i)=>Math.floor(i/cols)===r&&u.notes.length===1&&canvasAutoMode(u.notes[0],'height')==='fill')),tracks=canvasAutoTracks(heights,flex,innerH-Math.max(0,rows-1)*baseY);for(let r=0;r<rows;r++)heights[r]=tracks[r];gy=canvasAutoResolvedGap(baseY,innerH,heights.reduce((a,b)=>a+b,0),rows);}else for(let r=0;r<rows;r++)heights[r]=Math.max(heights[r],(innerH-Math.max(0,rows-1)*gy)/rows);}
+ else frame.height=canvasAutoLimit(frame,'height',heights.reduce((a,b)=>a+b,0)+Math.max(0,rows-1)*gy+32+p.top+p.bottom);
+ const xs=[],ys=[];let x=frame.x+p.left,y=frame.y+32+p.top;for(const w of widths){xs.push(x);x+=w+gx;}for(const h of heights){ys.push(y);y+=h+gy;}
+ if(trace){const w=widths.reduce((a,b)=>a+b,0)+Math.max(0,cols-1)*gx,h=heights.reduce((a,b)=>a+b,0)+Math.max(0,rows-1)*gy;for(let c=0;c<cols-1;c++)trace.gaps.push({axis:'x',x:xs[c]+widths[c],y:ys[0],width:gx,height:h});for(let r=0;r<rows-1;r++)trace.gaps.push({axis:'y',x:xs[0],y:ys[r]+heights[r],width:w,height:gy});}
+ for(let i=0;i<units.length;i++){const u=units[i],n=u.notes[0],c=i%cols,r=Math.floor(i/cols);if(u.notes.length===1&&canvasAutoMode(n,'height')==='fill')n.height=canvasAutoLimit(n,'height',heights[r]-u.margin.top-u.margin.bottom);canvasAutoPlace(model,u,xs[c]+u.margin.left+(widths[c]-canvasAutoOuter(model,u,'width'))*factor,ys[r]+u.margin.top+(heights[r]-canvasAutoOuter(model,u,'height'))*factor);}
+}
+function canvasAutoFlow(model,frame,units,measure,trace){
+ const l=frame.canvasLayout,p=l.padding,horizontal=l.axis==='x',main=horizontal?'width':'height',cross=horizontal?'height':'width',gap=canvasAutoGap(l,l.axis),crossGap=canvasAutoGap(l,horizontal?'y':'x'),mainPadding=horizontal?p.left+p.right:32+p.top+p.bottom,crossPadding=horizontal?32+p.top+p.bottom:p.left+p.right,availableMain=Math.max(0,frame[main]-mainPadding),availableCross=()=>Math.max(0,frame[cross]-crossPadding),factor=l.align==='center'?.5:l.align==='end'?1:0;
+ const marginSum=(u,size)=>size==='width'?u.margin.left+u.margin.right:u.margin.top+u.margin.bottom;
+ const fill=(u,size)=>u.notes.length===1&&canvasAutoMode(u.notes[0],size)==='fill';
+ if(!horizontal&&!l.wrap){for(const u of units)if(fill(u,'width'))u.notes[0].width=canvasAutoLimit(u.notes[0],'width',availableCross()-marginSum(u,'width'));for(const u of units)if(u.notes.length===1&&u.notes[0].canvasKind!=='frame'&&canvasAutoMode(u.notes[0],'height')==='hug')u.notes[0].height=canvasAutoLimit(u.notes[0],'height',canvasAutoText(u.notes[0],u.notes[0].width,measure).height);}
+ const lines=[];let line=[],used=0;for(const u of units){const size=canvasAutoOuter(model,u,main,true);if(l.wrap&&line.length&&used+gap+size>availableMain+.00001){lines.push(line);line=[];used=0;}if(line.length)used+=gap;line.push(u);used+=size;}if(line.length)lines.push(line);
+ for(const current of lines){const fills=current.filter(u=>fill(u,main)),fixed=current.filter(u=>!fill(u,main)).reduce((sum,u)=>sum+canvasAutoOuter(model,u,main),0),margins=fills.reduce((sum,u)=>sum+marginSum(u,main),0);canvasAutoDistribute(fills.map(u=>u.notes[0]),availableMain-fixed-margins-Math.max(0,current.length-1)*gap,main);}
+ if(canvasAutoMode(frame,main)==='hug')frame[main]=canvasAutoLimit(frame,main,Math.max(0,...lines.map(current=>current.reduce((sum,u)=>sum+canvasAutoOuter(model,u,main),0)+Math.max(0,current.length-1)*gap))+mainPadding);
+ if(horizontal)for(const u of units)if(u.notes.length===1&&u.notes[0].canvasKind!=='frame'&&canvasAutoMode(u.notes[0],'height')==='hug')u.notes[0].height=canvasAutoLimit(u.notes[0],'height',canvasAutoText(u.notes[0],u.notes[0].width,measure).height);
+ let tracks=lines.map(current=>Math.max(0,...current.map(u=>canvasAutoOuter(model,u,cross,true))));
+ if(canvasAutoMode(frame,cross)==='hug')frame[cross]=canvasAutoLimit(frame,cross,tracks.reduce((a,b)=>a+b,0)+Math.max(0,lines.length-1)*crossGap+crossPadding);
+ if(!l.wrap&&tracks.length)tracks=[availableCross()];else if(canvasAutoMode(frame,cross)!=='hug')tracks=canvasAutoTracks(tracks,lines.map((current,i)=>current.some(u=>fill(u,cross))?i:-1).filter(i=>i>=0),availableCross()-Math.max(0,lines.length-1)*crossGap);
+ let cursorCross=horizontal?frame.y+32+p.top:frame.x+p.left;
+ for(let i=0;i<lines.length;i++){const resolvedGap=l.gapMode==='auto'&&canvasAutoMode(frame,main)!=='hug'?canvasAutoResolvedGap(gap,Math.max(0,frame[main]-mainPadding),lines[i].reduce((sum,u)=>sum+canvasAutoOuter(model,u,main),0),lines[i].length):gap;let cursorMain=horizontal?frame.x+p.left:frame.y+32+p.top;for(let j=0;j<lines[i].length;j++){const u=lines[i][j],n=u.notes[0];if(fill(u,cross))n[cross]=canvasAutoLimit(n,cross,tracks[i]-marginSum(u,cross));const mainStart=cursorMain+(horizontal?u.margin.left:u.margin.top),crossStart=cursorCross+(horizontal?u.margin.top:u.margin.left)+(tracks[i]-canvasAutoOuter(model,u,cross))*factor;canvasAutoPlace(model,u,horizontal?mainStart:crossStart,horizontal?crossStart:mainStart);cursorMain+=canvasAutoOuter(model,u,main);if(trace&&j<lines[i].length-1)trace.gaps.push(horizontal?{axis:'x',x:cursorMain,y:cursorCross,width:resolvedGap,height:tracks[i]}:{axis:'y',x:cursorCross,y:cursorMain,width:tracks[i],height:resolvedGap});cursorMain+=resolvedGap;}if(trace&&i<lines.length-1){const start=horizontal?frame.x+p.left:frame.y+32+p.top,span=Math.max(0,frame[main]-mainPadding);trace.gaps.push(horizontal?{axis:'y',x:start,y:cursorCross+tracks[i],width:span,height:crossGap}:{axis:'x',x:cursorCross+tracks[i],y:start,width:crossGap,height:span});}cursorCross+=tracks[i]+crossGap;}
+}
+function canvasAutoFrame(model,frame,measure,trace){
  const l=frame.canvasLayout,all=model.notes.filter(n=>n.canvasFrame===frame.id&&n.folder===frame.folder),known=new Set(all.map(n=>n.id));
  l.order=[...l.order.filter(id=>known.has(id)),...all.filter(n=>!l.order.includes(n.id)).map(n=>n.id)];
- const units=canvasAutoUnits(model,frame),p=l.padding,innerWidth=()=>Math.max(0,frame.width-p.left-p.right),innerHeight=()=>Math.max(0,frame.height-32-p.top-p.bottom);
+ const units=canvasAutoUnits(model,frame);
  for(const a of ['width','height'])frame[a]=canvasAutoLimit(frame,a,frame[a]);
- if(canvasAutoMode(frame,'width')==='fill'||canvasAutoMode(frame,'height')==='fill')throw Error('Фрейм без родительской компоновки не может иметь размер Fill.');
- const active=model.notes.filter(n=>n.folder===frame.folder&&isActive(n)),groupMap=canvasGroupMap(model,frame.folder),rootFrames=new Map();for(const n of active){const root=canvasGroupUnitFrom(groupMap,n);if(root){if(!rootFrames.has(root))rootFrames.set(root,new Set());rootFrames.get(root).add(n.canvasFrame||'');}}
- for(const u of units)for(const n of u.notes){
+ if(!frame.canvasFrame&&['width','height'].some(a=>canvasAutoMode(frame,a)==='fill'))throw Error('Для Fill фрейму нужна родительская компоновка.');
+ if(l.wrap&&(l.axis==='grid'||canvasAutoMode(frame,l.axis==='x'?'width':'height')==='hug'))throw Error('Для переноса нужен размер Fixed или Fill по направлению раскладки.');
+ for(const u of units){u.margin=canvasAutoUnitMargin(model,u);for(const n of u.notes){
   if(!n.canvasKind&&!n.canvasSizing){const size=canvasElementSize(n);n.canvasSizing={width:'fixed',height:'fixed'};Object.assign(n,size);}
-  if(n.canvasGroup&&[...rootFrames.get(canvasGroupUnitFrom(groupMap,n))].some(id=>id!==frame.id))throw Error('Группа пересекает границу компоновки. Поместите всю группу в один фрейм.');
-  if((n.rotation||u.notes.length>1)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Для Hug/Fill разгруппируйте элемент и сбросьте его поворот. Группы и повёрнутые элементы сохраняют свой размер.');
+  if(u.groupId&&!canvasGroupFitsFrame(model,frame,u.groupId))throw Error('Группа пересекает границу компоновки. Поместите всю группу в один фрейм.');
+  if((n.rotation||u.groupId||u.notes.length>1)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Для Hug/Fill разгруппируйте элемент и сбросьте его поворот. Группы и повёрнутые элементы сохраняют свой размер.');
   for(const a of ['width','height'])if(canvasAutoMode(n,a)==='fill'&&canvasAutoMode(frame,a)==='hug')throw Error('Hug у фрейма и Fill у ребёнка по одной оси образуют цикл. Задайте фрейму фиксированный размер.');
-  if(canvasAutoMode(n,'width')==='hug')n.width=canvasAutoLimit(n,'width',canvasAutoText(n,undefined,measure).width);
- }
- const singles=units.filter(u=>u.notes.length===1).map(u=>u.notes[0]),bounds=u=>canvasUnionBounds(u.notes.map(n=>canvasElementBounds(model,n))),total=(axis)=>units.reduce((sum,u)=>sum+bounds(u)[axis],0)+Math.max(0,units.length-1)*l.gap;
- const fillWidths=singles.filter(n=>canvasAutoMode(n,'width')==='fill');
- if(l.axis==='x'){const fillIds=new Set(fillWidths.map(n=>n.id)),fixed=units.filter(u=>!fillIds.has(u.ids[0])).reduce((sum,u)=>sum+bounds(u).width,0);canvasAutoDistribute(fillWidths,innerWidth()-fixed-Math.max(0,units.length-1)*l.gap,'width');}
- else for(const n of fillWidths)n.width=canvasAutoLimit(n,'width',innerWidth());
- if(canvasAutoMode(frame,'width')==='hug')frame.width=canvasAutoLimit(frame,'width',(l.axis==='x'?total('width'):Math.max(0,...units.map(u=>bounds(u).width)))+p.left+p.right);
- for(const n of singles)if(canvasAutoMode(n,'height')==='hug')n.height=canvasAutoLimit(n,'height',canvasAutoText(n,n.width,measure).height);
- const fillHeights=singles.filter(n=>canvasAutoMode(n,'height')==='fill');
- if(l.axis==='y'){const fillIds=new Set(fillHeights.map(n=>n.id)),fixed=units.filter(u=>!fillIds.has(u.ids[0])).reduce((sum,u)=>sum+bounds(u).height,0);canvasAutoDistribute(fillHeights,innerHeight()-fixed-Math.max(0,units.length-1)*l.gap,'height');}
- else for(const n of fillHeights)n.height=canvasAutoLimit(n,'height',innerHeight());
- if(canvasAutoMode(frame,'height')==='hug')frame.height=canvasAutoLimit(frame,'height',(l.axis==='y'?total('height'):Math.max(0,...units.map(u=>bounds(u).height)))+32+p.top+p.bottom);
- let cursor=l.axis==='x'?frame.x+p.left:frame.y+32+p.top;const factor=l.align==='center'?.5:l.align==='end'?1:0;
- for(const u of units){const b=bounds(u),x=l.axis==='x'?cursor:frame.x+p.left+(innerWidth()-b.width)*factor,y=l.axis==='y'?cursor:frame.y+32+p.top+(innerHeight()-b.height)*factor,dx=x-b.x,dy=y-b.y;for(const n of u.notes){n.x=Math.round((n.x+dx)*100000)/100000;n.y=Math.round((n.y+dy)*100000)/100000;}cursor+=(l.axis==='x'?b.width:b.height)+l.gap;}
+  if(n.canvasKind!=='frame'&&canvasAutoMode(n,'width')==='hug')n.width=canvasAutoLimit(n,'width',canvasAutoText(n,undefined,measure).width);
+  if(l.axis==='y'&&l.wrap&&canvasAutoMode(n,'width')==='fill'&&canvasAutoMode(n,'height')==='hug')throw Error('Перенос колонок с Width Fill и Height Hug образует зависимость размеров. Задайте ребёнку фиксированную ширину или высоту.');
+  if(n.canvasKind!=='frame'&&canvasAutoMode(n,'height')==='hug')n.height=canvasAutoLimit(n,'height',canvasAutoText(n,n.width,measure).height);
+ }}
+ if(l.axis==='grid')canvasAutoGrid(model,frame,units,measure,trace);else canvasAutoFlow(model,frame,units,measure,trace);
+}
+function canvasSpacingGeometry(model,id,measure){const next={...model,notes:structuredClone(model.notes)},frame=requireActive(next.notes.find(n=>n.id===id));if(!frame.canvasLayout)throw Error('Выберите постоянную компоновку.');reflowCanvasLayouts(next,measure);const current=next.notes.find(n=>n.id===id),trace={gaps:[]};canvasAutoFrame(next,current,measure,trace);Object.assign(frame,current);trace.frame={id:frame.id,x:frame.x,y:frame.y,width:frame.width,height:frame.height,padding:structuredClone(frame.canvasLayout.padding)};return trace;}
+function canvasSpacingDirection(kind,key,rotation=0){if(kind==='gap')return key==='x'?{x:1,y:0}:{x:0,y:1};const angle=rotation*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);return key==='left'?{x:c,y:s}:key==='right'?{x:-c,y:-s}:key==='top'?{x:-s,y:c}:{x:s,y:-c};}
+function makeCanvasSpacingPlan(model,id,kind,key,size,measure){
+ const n=requireActive(model.notes.find(n=>n.id===id));canvasAssertUnlocked(model,[id]);if(!['gap','padding'].includes(kind)||!(kind==='gap'?['x','y']:['top','right','bottom','left']).includes(key))throw Error('Неизвестный промежуток.');if(kind==='gap'&&!n.canvasLayout||kind==='padding'&&(n.canvasKind==='frame'?!n.canvasLayout:['image','arrow','line','draw'].includes(n.canvasKind)))throw Error('У объекта нет такого отступа.');
+ const parent=n.canvasLayout?n:canvasAutoParent(model,n),group=canvasGroupUnit(model,n),actualGaps=kind==='gap'&&n.canvasLayout.gapMode==='auto'?canvasAutoActualGaps(model,n,measure):null,detachAuto=Boolean(actualGaps&&(n.canvasLayout.axis==='grid'||n.canvasLayout.axis===key)),initial=kind==='gap'?(detachAuto?actualGaps[key]:canvasAutoGap(n.canvasLayout,key)):(n.canvasLayout?.padding||n.canvasPadding||canvasAutoPadding(16))[key];return {id,folderId:n.folder,kind,key,initial,actualGaps,detachAuto,expected:boardStamp(n),framePlan:parent?makeCanvasAutoPlan(model,parent.id):null,context:canvasTransformContext(model,n.folder),group,groupStamp:group?canvasGroupStamp(model,n.folder,group):'',size:structuredClone(size||canvasElementSize(n))};
+}
+function canvasSpacingNumber(plan,delta,snap=false){if(!Number.isFinite(delta))throw Error('Некорректное перемещение ручки.');const value=snap?Math.round((plan.initial+delta)/10)*10:Math.round((plan.initial+delta)*10)/10;return Math.max(0,Math.min(4000,value));}
+function applyCanvasSpacing(model,plan,value,linked=false,measure){
+ if(!['gap','padding'].includes(plan.kind)||!(plan.kind==='gap'?['x','y']:['top','right','bottom','left']).includes(plan.key))throw Error('Неизвестный промежуток.');
+ const old=requireActive(model.notes.find(n=>n.id===plan.id));if(boardStamp(old)!==plan.expected||canvasTransformContext(model,plan.folderId)!==plan.context||plan.group&&canvasGroupStamp(model,plan.folderId,plan.group)!==plan.groupStamp)throw Error('Элемент или группа изменились. Повторите жест.');if(plan.framePlan)validateCanvasAutoPlan(model,plan.framePlan);if(!Number.isFinite(value)||value<0||value>4000||typeof linked!=='boolean')throw Error('Укажите отступ от 0 до 4000.');
+ const next={...model,notes:structuredClone(model.notes)},n=next.notes.find(n=>n.id===plan.id);
+ if(plan.kind==='gap'){if(n.canvasLayout.gapMode==='auto'&&(plan.detachAuto||linked)){delete n.canvasLayout.gapMode;for(const axis of ['x','y']){const key=axis==='x'?'gapX':'gapY',actual=plan.actualGaps[axis];if(actual===n.canvasLayout.gap)delete n.canvasLayout[key];else n.canvasLayout[key]=actual;}}if(linked){n.canvasLayout.gap=value;delete n.canvasLayout.gapX;delete n.canvasLayout.gapY;}else{const key=plan.key==='x'?'gapX':'gapY';if(value===n.canvasLayout.gap)delete n.canvasLayout[key];else n.canvasLayout[key]=value;}}
+ else{const box=structuredClone(n.canvasLayout?.padding||n.canvasPadding||canvasAutoPadding(16));box[plan.key]=value;if(linked)box[{left:'right',right:'left',top:'bottom',bottom:'top'}[plan.key]]=value;if(n.canvasLayout)n.canvasLayout.padding=box;else{n.canvasPadding=box;if(!n.canvasKind&&!n.canvasSizing){n.canvasSizing={width:'fixed',height:'fixed'};n.width=plan.size.width;n.height=plan.size.height;}}}
+ reflowCanvasLayouts(next,measure);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте размеры и отступы объекта.');model.notes=next.notes;
 }
 function reflowCanvasLayouts(model,measure){
+ if(!validCanvasContainment(model))throw Error('Проверьте вложенность: циклы и глубина фреймов больше 32 не допускаются.');
  if(!model.notes.some(n=>n.canvasLayout||n.canvasSizing))return;
  const next={...model,notes:structuredClone(model.notes)};
  for(const n of next.notes)if(!validCanvasAutoProperties(n))throw Error('Проверьте параметры автокомпоновки и размеров.');
@@ -539,21 +659,34 @@ function reflowCanvasLayouts(model,measure){
   if(n.canvasKind==='arrow'&&(n.arrowFrom||n.arrowTo)&&['width','height'].some(a=>canvasAutoMode(n,a)!=='fixed'))throw Error('Привязанная стрелка следует за целями и не поддерживает Hug/Fill.');
   for(const a of ['width','height']){if(canvasAutoMode(n,a)==='hug')n[a]=canvasAutoLimit(n,a,canvasAutoText(n,a==='height'?canvasElementSize(n).width:undefined,measure)[a]);else n[a]=canvasAutoLimit(n,a,n[a]);}
  }
- for(const frame of next.notes.filter(n=>n.canvasLayout&&isActive(n)))canvasAutoFrame(next,frame,measure);
+ canvasAssertSizeDependencies(next);
+ const frames=next.notes.filter(n=>n.canvasLayout&&isActive(n)),depth=new Map(frames.map(n=>[n.id,canvasFramePath(next,n).length]));frames.sort((a,b)=>depth.get(b.id)-depth.get(a.id));
+ const nested=frames.some(n=>canvasFrameParent(next,n)),limit=nested?Math.max(4,(Math.max(0,...depth.values())+1)*4):1,stamp=()=>boardStamp(next.notes.map(n=>[n.id,n.x,n.y,n.width,n.height]));
+ for(let pass=0;pass<limit;pass++){const before=stamp();for(const frame of frames)canvasAutoFrame(next,frame,measure);if(!nested||stamp()===before)break;if(pass===limit-1)throw Error('Размеры вложенных фреймов не сходятся. Проверьте Hug/Fill и перенос.');}
  model.notes=next.notes;
 }
-function makeCanvasAutoPlan(model,frameId){const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');return {frameId,folderId:frame.folder,expected:boardStamp(frame),members:boardStamp(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id)),groups:boardStamp([...new Set(model.notes.filter(n=>n.folder===frame.folder&&n.canvasFrame===frame.id&&n.canvasGroup).map(n=>canvasGroupUnit(model,n)))].sort().map(id=>canvasGroupStamp(model,frame.folder,id))),context:canvasTransformContext(model,frame.folder)};}
+function canvasAssertSizeDependencies(model){
+ const graph=new Map(),active=model.notes.filter(isActive),key=(n,a)=>n.id+':'+a;
+ for(const n of active)for(const axis of ['width','height']){
+  const dependencies=[],mode=canvasAutoMode(n,axis),parent=canvasAutoParent(model,n);
+  if(mode==='fill'&&parent){if(canvasAutoMode(parent,axis)==='hug')throw Error('Hug у фрейма и Fill у ребёнка по одной оси образуют цикл.');dependencies.push(key(parent,axis));}
+  if(mode==='hug'){if(n.canvasKind==='frame'){for(const child of active)if(child.folder===n.folder&&child.canvasFrame===n.id&&!(child.canvasKind==='arrow'&&(child.arrowFrom||child.arrowTo)))dependencies.push(key(child,axis));if(n.canvasLayout?.wrap&&axis===(n.canvasLayout.axis==='x'?'height':'width')){const main=n.canvasLayout.axis==='x'?'width':'height';dependencies.push(key(n,main));for(const child of active)if(child.folder===n.folder&&child.canvasFrame===n.id)dependencies.push(key(child,main));}}else if(axis==='height')dependencies.push(key(n,'width'));}
+  graph.set(key(n,axis),dependencies);
+ }
+ const done=new Set(),pending=new Set();function visit(id){if(pending.has(id))throw Error('Циклическая зависимость размеров вложенных Hug/Fill. Задайте фиксированный размер одной оси.');if(done.has(id))return;pending.add(id);for(const dep of graph.get(id)||[])visit(dep);pending.delete(id);done.add(id);}for(const id of graph.keys())visit(id);
+}
+function makeCanvasAutoPlan(model,frameId){const frame=requireActive(model.notes.find(n=>n.id===frameId));if(frame.canvasKind!=='frame')throw Error('Выберите фрейм.');const path=canvasFramePath(model,frame),root=model.notes.find(n=>n.id===(path[0]||frame.id)),members=[root,...canvasFrameDescendants(model,root)];return {frameId,folderId:frame.folder,expected:boardStamp(frame),members:boardStamp(members),groups:boardStamp([...new Set(members.filter(n=>n.canvasGroup).map(n=>canvasGroupUnit(model,n)))].sort().map(id=>canvasGroupStamp(model,frame.folder,id))),context:canvasTransformContext(model,frame.folder)};}
 function validateCanvasAutoPlan(model,plan){const current=makeCanvasAutoPlan(model,plan.frameId);if(boardStamp(current)!==boardStamp(plan))throw Error('Фрейм, состав или параметры изменились. Обновите действие.');}
 function configureCanvasAuto(model,plan,layout,sizing){
  validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);
  if(layout)frame.canvasLayout=structuredClone(layout);else delete frame.canvasLayout;
- frame.canvasSizing=structuredClone(sizing);if(!layout&&['width','height'].some(a=>canvasAutoMode(frame,a)!=='fixed'))throw Error('Включите ряд или колонку для размера фрейма Hug.');
+ frame.canvasSizing=structuredClone(sizing);if(!layout&&['width','height'].some(a=>canvasAutoMode(frame,a)==='hug'))throw Error('Включите ряд или колонку для размера фрейма Hug.');
  reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте параметры компоновки.');model.notes=next.notes;
 }
 function reorderCanvasAuto(model,plan,id,pointOrStep){
  if(typeof pointOrStep==='number'?!Number.isSafeInteger(pointOrStep):!pointOrStep||!Number.isFinite(pointOrStep.x)||!Number.isFinite(pointOrStep.y))throw Error('Некорректный порядок или положение элемента.');
- validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);if(!frame.canvasLayout)throw Error('Компоновка отключена.');const units=canvasAutoUnits(next,frame),at=units.findIndex(u=>u.ids.includes(id));if(at<0)throw Error('Элемент не участвует в компоновке.');const [unit]=units.splice(at,1),axis=frame.canvasLayout.axis;
- const to=typeof pointOrStep==='number'?Math.max(0,Math.min(units.length,at+pointOrStep)):units.filter(u=>{const b=canvasUnionBounds(u.notes.map(n=>canvasElementBounds(next,n)));return pointOrStep[axis]>b[axis]+b[axis==='x'?'width':'height']/2;}).length;
+ validateCanvasAutoPlan(model,plan);const next={...model,notes:structuredClone(model.notes)},frame=next.notes.find(n=>n.id===plan.frameId);if(!frame.canvasLayout)throw Error('Компоновка отключена.');const units=canvasAutoUnits(next,frame),at=units.findIndex(u=>u.ids.includes(id));if(at<0)throw Error('Элемент не участвует в компоновке.');const [unit]=units.splice(at,1),axis=frame.canvasLayout.axis==='y'?'y':'x';let to;
+ if(typeof pointOrStep==='number')to=Math.max(0,Math.min(units.length,at+pointOrStep));else if(!units.length)to=0;else{let closest=0,distance=Infinity;for(let i=0;i<units.length;i++){const u=units[i],b=canvasUnionBounds(u.notes.map(n=>canvasElementBounds(next,n))),m=canvasAutoUnitMargin(next,u),left=b.x-m.left,top=b.y-m.top,right=b.x+b.width+m.right,bottom=b.y+b.height+m.bottom,dx=Math.max(left-pointOrStep.x,0,pointOrStep.x-right),dy=Math.max(top-pointOrStep.y,0,pointOrStep.y-bottom),value=dx*dx+dy*dy;if(value<distance){distance=value;closest=i;}}const b=canvasUnionBounds(units[closest].notes.map(n=>canvasElementBounds(next,n)));to=closest+(pointOrStep[axis]>b[axis]+b[axis==='x'?'width':'height']/2?1:0);}
  units.splice(to,0,unit);const flow=units.flatMap(u=>u.ids),others=frame.canvasLayout.order.filter(id=>!flow.includes(id));frame.canvasLayout.order=[...flow,...others];reflowCanvasLayouts(next);model.notes=next.notes;
 }
 function canvasAutoParent(model,n){return n?.canvasFrame&&model.notes.find(f=>f.id===n.canvasFrame&&f.folder===n.folder&&f.canvasLayout&&isActive(f));}
@@ -564,21 +697,22 @@ function canvasGroupMap(model,folderId){const map=new Map(canvasGroupDefinitions
 function canvasGroupPathFrom(map,id){const path=[],seen=new Set();while(id&&map.has(id)&&!seen.has(id)){seen.add(id);const g=map.get(id);path.unshift(g.id);id=g.parentId;}return path;}
 function canvasGroupPath(model,n){return canvasGroupPathFrom(canvasGroupMap(model,n.folder),n.canvasGroup);}
 function canvasGroupUnitFrom(map,n,scope=''){const path=canvasGroupPathFrom(map,n.canvasGroup);return scope?path[path.indexOf(scope)+1]||'':path[0]||'';}
-function canvasGroupUnit(model,n,scope=''){return canvasGroupUnitFrom(canvasGroupMap(model,n.folder),n,scope);}
+function canvasGroupUnit(model,n,scope=''){return n.canvasGroup?canvasGroupUnitFrom(canvasGroupMap(model,n.folder),n,scope):'';}
 function validCanvasGroups(model){
  for(const f of model.folders){if(f.canvasGroups===undefined)continue;const defs=f.canvasGroups,id=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,140}$/.test(v);if(!Array.isArray(defs)||defs.length>20000||new Set(defs.map(g=>g?.id)).size!==defs.length)return false;
-  if(defs.some(g=>!g||!id(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>200||Object.keys(g).some(k=>!['id','name','parentId','locked','hidden'].includes(k))||g.parentId!==undefined&&!id(g.parentId)||['locked','hidden'].some(k=>g[k]!==undefined&&typeof g[k]!=='boolean')))return false;
+  if(defs.some(g=>!g||g.margin!==undefined&&!canvasValidBox(g.margin)||!id(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>200||Object.keys(g).some(k=>!['id','name','parentId','locked','hidden','margin'].includes(k))||g.parentId!==undefined&&!id(g.parentId)||['locked','hidden'].some(k=>g[k]!==undefined&&typeof g[k]!=='boolean')))return false;
   const map=canvasGroupMap(model,f.id);for(const g of defs){let current=g.id;const seen=new Set();while(current){if(seen.has(current)||seen.size>=32||!map.has(current))return false;seen.add(current);current=map.get(current).parentId;}}
  }
  return true;
 }
-function canvasEffectiveFlag(model,n,flag){if(!n)return false;if(n[flag==='locked'?'canvasLocked':'canvasHidden'])return true;if(!n.canvasGroup)return false;const map=canvasGroupMap(model,n.folder);return canvasGroupPathFrom(map,n.canvasGroup).some(id=>map.get(id)?.[flag]);}
+function canvasEffectiveFlag(model,n,flag){if(!n)return false;const map=canvasGroupMap(model,n.folder),chain=[n,...canvasFramePath(model,n).map(id=>model.notes.find(f=>f.id===id)).filter(isActive)];return chain.some(note=>note[flag==='locked'?'canvasLocked':'canvasHidden']||canvasGroupPathFrom(map,note.canvasGroup).some(id=>map.get(id)?.[flag]));}
 function canvasVisibleNotes(model,folderId){return model.notes.filter(n=>n.folder===folderId&&isActive(n)&&!canvasEffectiveFlag(model,n,'hidden'));}
+function canvasSceneNotes(model,folderId){return canvasVisibleNotes(model,folderId).sort((a,b)=>Number(b.canvasKind==='frame')-Number(a.canvasKind==='frame')||(a.canvasKind==='frame'&&b.canvasKind==='frame'?canvasFramePath(model,a).length-canvasFramePath(model,b).length:0));}
 function canvasGroupMembers(model,folderId,id){const map=canvasGroupMap(model,folderId);return model.notes.filter(n=>n.folder===folderId&&canvasGroupPathFrom(map,n.canvasGroup).includes(id));}
 function canvasGroupStamp(model,folderId,id){const map=canvasGroupMap(model,folderId),path=canvasGroupPathFrom(map,id),groups=[...map.values()].filter(g=>path.includes(g.id)||canvasGroupPathFrom(map,g.id).includes(id)).sort((a,b)=>a.id.localeCompare(b.id));return boardStamp(groups);}
 function canvasAssertUnlocked(model,ids){for(const id of ids){const n=model.notes.find(n=>n.id===id);if(n&&canvasEffectiveFlag(model,n,'locked'))throw Error('Элемент или родительская группа заблокированы. Снимите блокировку в дереве объектов.');}}
 function canvasAssertLockedGeometry(before,after){
- const next=new Map(after.notes.map(n=>[n.id,n])),geometry=(model,n)=>boardStamp({folder:n.folder,kind:n.canvasKind,x:n.x,y:n.y,width:n.width,height:n.height,rotation:n.rotation,points:n.canvasPoints,strokeWidth:n.strokeWidth,anchors:[n.arrowFrom,n.arrowTo,n.arrowAxis,n.arrowBack,n.arrowDown],frame:n.canvasFrame,group:n.canvasGroup,path:canvasGroupPath(model,n),layout:n.canvasLayout,sizing:n.canvasSizing,padding:n.canvasPadding});
+ const next=new Map(after.notes.map(n=>[n.id,n])),geometry=(model,n)=>boardStamp({folder:n.folder,kind:n.canvasKind,x:n.x,y:n.y,width:n.width,height:n.height,rotation:n.rotation,points:n.canvasPoints,strokeWidth:n.strokeWidth,anchors:[n.arrowFrom,n.arrowTo,n.arrowAxis,n.arrowBack,n.arrowDown],frame:n.canvasFrame,framePath:canvasFramePath(model,n),members:n.canvasKind==='frame'?canvasMembershipStamp(model.notes,'canvasFrame',n.id):undefined,group:n.canvasGroup,path:canvasGroupPath(model,n),layout:n.canvasLayout,sizing:n.canvasSizing,padding:n.canvasPadding,margin:n.canvasMargin,groupMargins:canvasGroupPath(model,n).map(id=>canvasGroupMap(model,n.folder).get(id)?.margin)});
  for(const old of before.notes){const n=next.get(old.id);if(isActive(old)&&n&&canvasEffectiveFlag(before,old,'locked')&&geometry(before,old)!==geometry(after,n))throw Error('Изменение затрагивает заблокированный элемент. Сначала снимите блокировку в дереве объектов.');}
 }
 function canvasCommitGroupChange(model,next){reflowCanvasLayouts(next);canvasAssertLockedGeometry(model,next);if(!validModel(next))throw Error('Проверьте имя и вложенность групп. Циклы и глубина больше 32 не допускаются.');Object.assign(model,next);}
@@ -599,8 +733,10 @@ function configureCanvasGroup(model,plan,patch){
 }
 function setCanvasObjectFlag(model,id,flag,value,expected){const n=requireActive(model.notes.find(n=>n.id===id));if(boardStamp(n)!==expected)throw Error('Элемент изменился. Повторите действие.');if(!['locked','hidden'].includes(flag)||typeof value!=='boolean')throw Error('Некорректная настройка.');const next=structuredClone(model);next.notes.find(n=>n.id===id)[flag==='locked'?'canvasLocked':'canvasHidden']=value;canvasCommitGroupChange(model,next);}
 function convertCanvasGroupToFrame(model,plan,record){
- if(boardStamp(makeCanvasGroupPlan(model,plan.folderId,plan.id))!==boardStamp(plan))throw Error('Группа изменилась. Повторите преобразование.');if(canvasGroupMap(model,plan.folderId).get(plan.id).parentId)throw Error('Сначала вынесите группу на верхний уровень. Вложенные фреймы компоновки пока не поддерживаются.');
- const next=structuredClone(model),ids=canvasGroupMembers(next,plan.folderId,plan.id).filter(isActive).map(n=>n.id),members=canvasMovePlan(next,plan.folderId,ids);ungroupCanvasSelection(next,members);const fresh=canvasMovePlan(next,plan.folderId,ids);createCanvasFrame(next,record,fresh);configureCanvasAuto(next,makeCanvasAutoPlan(next,record.id),{axis:'x',gap:24,padding:canvasAutoPadding(16),align:'start',order:ids},{width:'hug',height:'hug'});canvasCommitGroupChange(model,next);
+ if(boardStamp(makeCanvasGroupPlan(model,plan.folderId,plan.id))!==boardStamp(plan))throw Error('Группа изменилась. Повторите преобразование.');
+ const next=structuredClone(model),group=canvasGroupMap(next,plan.folderId).get(plan.id),scope=group.parentId||'',ids=canvasGroupMembers(next,plan.folderId,plan.id).filter(isActive).map(n=>n.id),members=canvasMovePlan(next,plan.folderId,ids,scope),frame=structuredClone(record);if(scope)frame.canvasGroup=scope;else delete frame.canvasGroup;
+ ungroupCanvasSelection(next,members,scope);createCanvasFrame(next,frame,canvasMovePlan(next,plan.folderId,ids,scope));const created=next.notes.find(n=>n.id===frame.id),parent=canvasAutoParent(next,created),rigid=parent&&canvasFrameGroup(next,created,parent);
+ configureCanvasAuto(next,makeCanvasAutoPlan(next,frame.id),{axis:'x',gap:24,padding:canvasAutoPadding(16),align:'start',order:canvasFrameRoots(next,ids).map(n=>n.id)},{width:rigid?'fixed':'hug',height:rigid?'fixed':'hug'});canvasCommitGroupChange(model,next);
 }
 function canvasSegmentDistance(point,a,b){const dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy,t=length?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)):0;return Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);}
 function canvasHitTest(model,n,point,sizes,tolerance=4){
