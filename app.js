@@ -56,12 +56,17 @@ function readRoute(){
  const [,p,f,v,id]=path.split('/');objectAnchor=new URLSearchParams(query).get('anchor')||'';eventOccurrence=new URLSearchParams(query).get('occurrence')||'';fileVersionId=new URLSearchParams(query).get('version')||'';documentVersionId=fileVersionId;
  project=db.projects.find(x=>x.id===p)||db.projects[0];
  if(!project){folder=null;view='kanban';objectId='';return;}
- folder=db.folders.find(x=>x.id===f)||db.folders.find(x=>x.project===project.id);
+ const ref=lookup(db,id);folder=ref?db.folders.find(x=>x.id===ref.item.folder):db.folders.find(x=>x.id===f)||db.folders.find(x=>x.project===project.id);
+ if(ref&&f!==ref.item.folder){filterOwner='';filterTag='';propertyFilters={};}
+ if(!folder){view='project';objectId='';return;}
+ for(const ancestor of folderTreePath(db,folder.id).slice(0,-1))collapsedFolderTrees.delete(ancestor.id);
  project=db.projects.find(x=>x.id===folder.project);
- view=Object.hasOwn(moduleNames,v)?v:'kanban';const ref=lookup(db,id);objectId=ref?id:'';
+ view=Object.hasOwn(moduleNames,v)?v:'kanban';objectId=ref?id:'';
  if(ref){const actual=db.folders.find(f=>f.id===ref.item.folder);if(folder.id!==actual.id){filterOwner='';filterTag='';propertyFilters={};}folder=actual;project=db.projects.find(p=>p.id===actual.project);view=ref.type==='task'&&v==='mine'?'mine':typeView[ref.type];const params=new URLSearchParams();if(objectAnchor)params.set('anchor',objectAnchor);if(ref.type==='event'&&eventOccurrence)params.set('occurrence',eventOccurrence);if(['file','document'].includes(ref.type)&&fileVersionId)params.set('version',fileVersionId);const canonical='#/'+project.id+'/'+folder.id+'/'+view+'/'+id+(params.size?'?'+params:'');if(location.hash!==canonical)history.replaceState(null,'',canonical);}
  if(!objectId&&!activeModules(folder).includes(view==='mine'?'kanban':view))view=activeModules(folder)[0];
+ if(!objectId&&f===folder.id&&p!==project.id)history.replaceState(null,'','#/'+project.id+'/'+folder.id+'/'+view+(query?'?'+query:''));
 }
+function routeProject(id,replace=false){const p=db.projects.find(p=>p.id===id);if(!p)return;const f=folderTreeRows(db,id)[0]?.folder;if(f){route(activeModules(f)[0],f.id,'',replace);return;}mobileNav=false;const hash='#/'+id;if(replace){history.replaceState(null,'',hash);paintRoute();}else if(location.hash===hash)paintRoute();else location.hash=hash;}
 function route(v=view,f=folder?.id,id='',replace=false,anchor='',occurrence='',version=''){
  const dest=db.folders.find(x=>x.id===f);if(!dest)return;
  if(folder?.id!==f){filterOwner='';filterTag='';propertyFilters={};}
@@ -87,18 +92,19 @@ function paintRoute(){closeDialog();readRoute();render();if(objectId){if(view===
 function localStatus(){return damaged?'Ошибка хранилища':'Локальная БД';}
 function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>isActive(t)&&t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
 function sidebar(){
- const tree=db.projects.map(p=>{const active=p.id===project.id,folds=db.folders.filter(f=>f.project===p.id);
- return `<div class="navigation-tree-row"><button class="nav-item project-row" data-act="project" ${did(p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${navigationPinButton({kind:'project',id:p.id})}</div>${active?folds.map(f=>`<div class="subtree"><div class="navigation-tree-row"><button class="nav-item folder-row" data-act="folder" ${did(f.id)}>${icon('folder',15)}<span>${e(f.title)}</span>${icon(f.id===folder.id&&!closedFolders.has(f.id)?'down':'chevron',12)}</button>${navigationPinButton({kind:'folder',id:f.id,...(f.id===folder.id?{view}:{})})}</div>${f.id===folder.id&&!closedFolders.has(f.id)?activeModules(f).map(v=>navButton(v,moduleNames[v],true)).join(''):''}</div>`).join(''):''}`;
+ const tree=db.projects.map(p=>{const active=p.id===project.id;
+ return `<div class="navigation-tree-row"><button class="nav-item project-row" data-act="project" ${did(p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${navigationPinButton({kind:'project',id:p.id})}</div>${active?folderSidebarTree(p.id):''}`;
  }).join('');
  return `<aside class="sidebar"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><div class="side-scroll"><button class="workspace" data-act="team"><span class="workspace-icon">${icon("members",18)}</span><span><b>${e(db.teamName)}</b><small>Команда</small></span>${icon('down',13)}</button>
- <div class="side-label">Рабочее пространство</div>${activeModules(folder).includes('kanban')?navButton('mine'):''}${activeModules(folder).includes('calendar')?navButton('calendar'):''}${activeModules(folder).includes('files')?navButton('files','Файлы проекта'):''}
+ <div class="side-label">Рабочее пространство</div>${folder&&activeModules(folder).includes('kanban')?navButton('mine'):''}${folder&&activeModules(folder).includes('calendar')?navButton('calendar'):''}${folder&&activeModules(folder).includes('files')?navButton('files','Файлы проекта'):''}
  ${navigationSidebar()}<div class="side-label section-label">Проекты${tool('newproject','plus','Создать проект')}</div>${tree}
  <button class="add-folder" data-act="newfolder">${icon('plus',13)} Новая папка</button></div>
  <div class="side-bottom"><button class="nav-item" data-life-act="manager">${icon('trash',16)} Архив и корзина</button><button class="nav-item" data-act="transfer">${icon('exchange',16)} Импорт и экспорт</button><button class="profile" data-act="team">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Локальный профиль</small></span>${icon('dots',16)}</button></div></aside>`;
 }
 function projectHeader(){
+ if(!folder)return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<strong>${e(project.title)}</strong></div><div class="top-actions">${navigationPinButton({kind:'project',id:project.id})}${tool('search','search','Поиск')}</div></header><div class="content" id="content"><section class="empty-project">${empty('folder','В проекте пока нет папок','Создайте папку или перенесите её из другого проекта.')}${btn('newfolder','plus','Создать папку','primary')}</section></div><footer><button type="button" class="storage-status" data-storage-act="info"><i class="status-light"></i>${localStatus()}</button></footer>`;
  const ts=scoped('tasks'),done=ts.filter(t=>taskCompleted(db,t)).length;
- return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${icon('chevron',12)}<strong>${e(folder.title)}</strong></div><div class="top-actions">${navigationPinButton({kind:'folder',id:folder.id,view})}<button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
+ return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${folderCrumbs(folder)}</div><div class="top-actions">${navigationPinButton({kind:'folder',id:folder.id,view})}<button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  <nav class="tabs" aria-label="Модули проекта">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${btn('modules','grid','Разделы','module-settings')}</nav>
  <div class="content" id="content">${bodyView()}</div><footer><button type="button" class="storage-status" data-storage-act="info" title="Хранилище пространства"><i class="status-light"></i>${localStatus()}</button><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
@@ -123,7 +129,7 @@ function render(){
  if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
  if(view==='canvas'&&position&&$('.canvas-dock-body')){$('.canvas-dock-body').scrollTop=position.dockTop||0;if($('.canvas-tree-list'))$('.canvas-tree-list').scrollTop=position.treeTop||0;}
  if(view==='chat')afterChatRender();
- document.title=moduleNames[view]+' · '+project.title+' — DreamTeam';
+ document.title=(folder?moduleNames[view]+' · ':'')+project.title+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id&&isActive(x));}
 function boardTasks(){
@@ -164,6 +170,7 @@ function editor(type,id='',extras={}){
  if(type==='note'&&id&&db.notes.find(n=>n.id===id)?.canvasKind){canvasElementEditor('',id);return;}
  if(type==='event'){calendarEventEditor(id,'',extras);return;}
  if(type==='message'){chatEditor(id);return;}
+ const folderTarget=type==='folder'?makeFolderTargetPlan(db,extras.parentId?db.folders.find(f=>f.id===extras.parentId)?.project:project.id,extras.parentId||''):null;
  const entry=id?lookup(db,id):null,t=entry?.item||{};
  editBase = id ? {original:{...t}, expected:{...t}} : null;
  let fields=input('title','Название',t.title,'text',true);
@@ -190,7 +197,9 @@ function editor(type,id='',extras={}){
  if(type==='folder')fields+=input('sprint','Название канбана','Канбан','text',true);
  if(Object.hasOwn(collections,type))fields+=customInputs(type,t);
  const names={task:'Новая задача',note:'Новая заметка',event:'Новое событие',project:'Новый проект',folder:'Новая папка'};
+ if(type==='folder')fields='<p class="muted">'+e(project.title)+(folderTarget.parentId?' / '+e(folderPathLabel(db,folderTarget.parentId)):' · В корне проекта')+'</p>'+fields;
  modal('editor',id?'Редактирование':names[type],`<form id="editor" data-type="${type}" ${did(id)}>${fields}${saveBar(id?'Сохранить':'Создать')}</form>`);
+ if(folderTarget)$('#editor').folderTargetPlan=folderTarget;
  dlg.querySelector('input')?.focus();
 }
 function detail(id){
@@ -239,18 +248,18 @@ function updateSearch(){
 }
 function initials(name){return name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
 function showTeam(){
- modal('team',db.teamName,`<form id="workspace-settings">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${input('folderName','Папка',folder.title,'text',true)}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><div class="result-list">${db.people.map(p=>`<button class="result" data-act="profile" ${did(p.id)}>${avatar(p.id)}<span>${e(p.name)}</span>${p.id===currentUser?icon('check',17):''}</button>`).join('')}</div><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
+ modal('team',db.teamName,`<form id="workspace-settings" data-project="${e(project.id)}" data-folder="${e(folder?.id||'')}">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${folder?input('folderName','Папка',folder.title,'text',true):''}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><div class="result-list">${db.people.map(p=>`<button class="result" data-act="profile" ${did(p.id)}>${avatar(p.id)}<span>${e(p.name)}</span>${p.id===currentUser?icon('check',17):''}</button>`).join('')}</div><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
 }
 function showTransfer(){
  modal('transfer','Импорт и экспорт',`<p class="muted">Копия JSON включает все проекты, связи, сообщения и загруженные файлы. Импорт принимает JSON до 100 МиБ и сохраняет его в локальную базу. Её можно открыть в другом браузере с DreamTeam.</p><div class="transfer-row"><span>${icon('download',20)} Экспорт пространства</span>${btn('export','','Скачать JSON')}</div><div class="transfer-row"><span>${icon('upload',20)} Восстановление из копии</span>${btn('import','','Выбрать файл')}</div><p><button type="button" class="btn" data-storage-act="info">Хранилище и резервная копия</button></p><p><a href="./examples/kanban-workspace.json" download>Скачать образец канбана в формате DreamTeam</a></p><input id="import-file" type="file" accept=".json,application/json" hidden>`);
 }
 let pendingImport=null;
-async function recordAction(type,data,id){
- const f=folder?.id, targetId=id||uid(), newFolderId=uid();
+async function recordAction(type,data,id,form){
+ const f=folder?.id,parentProject=project?.id, targetId=id||uid(), newFolderId=uid();
  const write=type==='note'?fn=>canvasTransaction(f,fn):alter;
  const ok=await write(d=>{
   if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Канбан'});return;}
-  if(type==='folder'){d.folders.push({id:targetId,project:project.id,title:data.title,sprint:data.sprint});return;}
+  if(type==='folder'){createWorkspaceFolder(d,{id:targetId,title:data.title,sprint:data.sprint},form?.folderTargetPlan||makeFolderTargetPlan(d,parentProject));return;}
   const old=id?lookup(d,id)?.item:null;if(id&&!old)throw Error('Объект уже удалён.');
   if(old){requireActive(old);if(old.folder!==editBase.expected.folder||(old.lifecycleRev||0)!==(editBase.expected.lifecycleRev||0))throw Error('Объект перемещён или изменил состояние. Откройте редактор заново.');}
   if (type === 'event' && 'remind' in data) data.remind = Number(data.remind);
@@ -314,8 +323,8 @@ document.addEventListener('click',async ev=>{
  case 'dismiss':dismiss();break;
  case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
  case 'nav':filterOwner='';filterTag='';propertyFilters={};route(b.dataset.view);break;
- case 'project':{const f=db.folders.find(x=>x.project===id);route('kanban',f.id);break;}
- case 'folder':if(id===folder.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else route('kanban',id);break;
+ case 'project':routeProject(id);break;
+ case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else route('kanban',id);break;
  case 'newproject':editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
@@ -374,14 +383,14 @@ document.addEventListener('submit',async ev=>{
  }
  if(f.id==='builtin-form'||f.id==='field-form')await saveFieldForm(f,data);
  if(f.id==='workspace-settings'){
-  if(![data.teamName,data.projectName,data.folderName,data.profileName].every(Boolean)){notify('Введите названия и имя.');return;}
-  if(await alter(d=>{d.teamName=data.teamName;d.projects.find(p=>p.id===project.id).title=data.projectName;d.folders.find(x=>x.id===folder.id).title=data.folderName;
+  if(![data.teamName,data.projectName,...(f.dataset.folder?[data.folderName]:[]),data.profileName].every(Boolean)){notify('Введите названия и имя.');return;}
+  if(await alter(d=>{const targetProject=requireActive(d.projects.find(p=>p.id===f.dataset.project)),targetFolder=f.dataset.folder?requireActive(d.folders.find(x=>x.id===f.dataset.folder)):null;if(targetFolder&&targetFolder.project!==targetProject.id)throw Error('Папка перемещена в другой проект. Откройте настройки заново.');d.teamName=data.teamName;targetProject.title=data.projectName;if(targetFolder)targetFolder.title=data.folderName;
    const p=d.people.find(p=>p.id===currentUser);p.name=data.profileName;p.initials=initials(p.name);
   })){closeDialog();render();}
  }
  if(f.id==='add-person'&&data.name&&await alter(d=>d.people.push({id:uid(),name:data.name,initials:initials(data.name),tone:'blue'}))){render();showTeam();}
  if(f.id==='sample-editor')await saveSample(f,ev.submitter?.value==='download');
- if(f.id==='editor')await recordAction(f.dataset.type,data,f.dataset.id);
+ if(f.id==='editor')await recordAction(f.dataset.type,data,f.dataset.id,f);
  if(f.id==='filters'){if(data.boardFrom&&!calValidDay(data.boardFrom)||data.boardTo&&!calValidDay(data.boardTo)||data.boardFrom&&data.boardTo&&data.boardFrom>data.boardTo){notify('Проверьте диапазон дат.');return;}boardState().filter={query:data.boardQuery||'',stage:data.boardStage||'',completion:data.boardCompletion||'all',due:data.boardDue||'all',from:data.boardFrom||'',to:data.boardTo||''};filterOwner=data.owner||'';filterTag=data.tag||'';propertyFilters=Object.fromEntries(Object.entries(data).filter(([k,v])=>propertyKey(k)&&v));closeDialog();render();}
  if(f.dataset.extra){const id=f.dataset.id,mode=f.dataset.extra;const ok=await alter(d=>{const t=requireActive(lookup(d,id)?.item);if(mode==='check')t.checks.push({text:data.text,done:false});else t.comments.push({owner:currentUser,text:data.text,at:Date.now()});});if(ok){render();detail(id);}}
  }finally{delete f.dataset.busy;}
@@ -480,7 +489,7 @@ async function startApplication(){
  let migrated=false;
  try{const record=await workspaceStorage.initialize(packWorkspace(seed()));db=upgradeWorkspace(record.payload,true);workspaceRevision=record.revision;migrated=record.migrated;}catch(error){damaged=true;workspaceStorageError=error.message;workspaceRevision=workspaceStorage.revision;}
  try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
- initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
+ initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;
  if(damaged)notify(workspaceStorageError||'Не удалось открыть сохранённые данные. Доступен импорт JSON-копии.');else if(migrated)notify('Пространство перенесено в локальную базу. Прежний JSON сохранён как резервная копия.');
 }

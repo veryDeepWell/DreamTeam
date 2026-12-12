@@ -43,7 +43,8 @@ function unpackWorkspace(document){
  }
  return d;
 }
-function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[...Object.keys(workspaceSections),'graph'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
+function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,sections=[...Object.keys(workspaceSections),'graph'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
+ const selectedProjects=new Set(projectIds??(folderIds.length===model.folders.length&&model.folders.every(f=>folderIds.includes(f.id))?model.projects.map(p=>p.id):[]));
  const selectedFolders=new Set(folderIds),selectedSections=new Set(sections),included=new Set(),records=new Map();
  for(const key of Object.values(collections))for(const item of model[key])records.set(item.id,{key,item});
  const eligible=item=>item.deletedAt?includeDeleted:item.archivedAt?includeArchived:true;
@@ -58,6 +59,7 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[.
  const d=structuredClone(model);
  for(const key of Object.values(collections))d[key]=d[key].filter(t=>included.has(t.id));
  const usedFolders=new Set([...selectedFolders,...Object.values(collections).flatMap(k=>d[k].map(t=>t.folder))]);
+ for(const id of [...usedFolders])for(const f of folderTreePath(model,id))usedFolders.add(f.id);
  d.folders=d.folders.filter(f=>usedFolders.has(f.id));
  for(const f of d.folders){
   if(!graphFolders.has(f.id))delete f.graph;
@@ -75,7 +77,7 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),sections=[.
   if(key==='tasks'&&item.cover&&!Object.hasOwn(assetPaths,item.cover)&&!included.has(item.cover))item.cover='';
   if(key==='messages'&&item.attachments){const previous=item.attachments.length;item.attachments=item.attachments.filter(a=>included.has(a.fileId));if(previous&&!item.attachments.length&&!item.body.trim())item.body='[Вложение не включено в экспорт]';}
  }
- const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id));
+ const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id)||selectedProjects.has(p.id)&&!model.folders.some(f=>f.project===p.id));
  if(!validModel(d))throw Error('Не удалось собрать выбранные данные для экспорта.');
  return {model:d,linkedCount:included.size-primaryCount};
 }

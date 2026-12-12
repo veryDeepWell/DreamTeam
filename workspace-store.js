@@ -1,5 +1,5 @@
 'use strict';
-const WORKSPACE_DATABASE='dreamteam.workspace',WORKSPACE_DATABASE_VERSION=1,WORKSPACE_SIGNAL_KEY='dreamteam.workspace.changed.v1';
+const WORKSPACE_DATABASE='dreamteam.workspace',WORKSPACE_DATABASE_VERSION=2,WORKSPACE_SIGNAL_KEY='dreamteam.workspace.changed.v1';
 const WORKSPACE_IMPORT_MAX_BYTES=100*1024*1024;
 function createWorkspaceStore({databaseName=WORKSPACE_DATABASE,indexedDB,legacyStorage,legacyKey=STORAGE_KEY,validate,migrate,locks=globalThis.navigator?.locks,channelFactory=name=>globalThis.BroadcastChannel?new BroadcastChannel(name):null}={}){
  let connection=null,opening=null,revision=0,closed=false,legacyConflict=false,legacyUnavailable=false,channel=null;try{indexedDB??=globalThis.indexedDB;}catch{}try{legacyStorage??=globalThis.localStorage;}catch{legacyUnavailable=true;}try{channel=channelFactory(databaseName+'.changes');}catch{}
