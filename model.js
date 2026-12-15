@@ -126,7 +126,7 @@ function validModel(db){
    for(const x of db[key]){
      if(!x||!str(x.id)||!(/^[a-zA-Z0-9_-]{1,100}$/).test(x.id)||ids.has(x.id))return false;
      ids.add(x.id);if(key!=='messages'&&(!str(x.title)||!x.title.trim()))return false;
-     if(!validLifeMetadata(x))return false;
+     if(!validLifeMetadata(x)||(key==='projects'||key==='folders')&&x.orderRev!==undefined&&(!Number.isSafeInteger(x.orderRev)||x.orderRev<0))return false;
    }
  }
  const ps=new Set(db.projects.map(x=>x.id)),fs=new Set(db.folders.map(x=>x.id));
@@ -274,6 +274,18 @@ function validLifeMetadata(item){return ['archivedAt','deletedAt'].every(k=>item
 function isActive(item){return Boolean(item&&!item.archivedAt&&!item.deletedAt);}
 function requireActive(item){if(!item)throw Error('Объект больше не существует.');if(!isActive(item))throw Error(item.deletedAt?'Объект в корзине. Восстановите его перед изменением.':'Объект в архиве. Верните его в работу перед изменением.');return item;}
 const FOLDER_MAX_DEPTH=32;
+function makeContainerOrderPlan(model,kind,id){
+ if(!['project','folder'].includes(kind))throw Error('Неизвестный тип контейнера.');const list=kind==='project'?model.projects:model.folders,item=requireActive(list.find(x=>x.id===id));
+ const group=kind==='folder'?makeFolderTargetPlan(model,item.project,item.parentId||''):null,peers=kind==='project'?list:list.filter(f=>f.project===item.project&&(f.parentId||'')===(item.parentId||''));
+ return {kind,id,group,items:peers.map(p=>({id:p.id,orderRev:p.orderRev||0,lifecycleRev:p.lifecycleRev||0})),scope:model.settings?.navigationScopeId||'local'};
+}
+function reorderWorkspaceContainer(model,plan,beforeId=''){
+ if(JSON.stringify(makeContainerOrderPlan(model,plan?.kind,plan?.id))!==JSON.stringify(plan))throw Error('Порядок или состав контейнеров изменился. Обновите список и повторите действие.');
+ const old=plan.items.map(x=>x.id);if(typeof beforeId!=='string'||beforeId&&!old.includes(beforeId))throw Error('Выберите соседний контейнер того же уровня.');if(beforeId===plan.id)return false;
+ const ids=old.filter(id=>id!==plan.id),index=beforeId?ids.indexOf(beforeId):ids.length;ids.splice(index,0,plan.id);if(ids.every((id,i)=>id===old[i]))return false;
+ const list=plan.kind==='project'?model.projects:model.folders,peerIds=new Set(old),peers=new Map(list.filter(p=>peerIds.has(p.id)).map(p=>[p.id,p])),item=peers.get(plan.id);if((item.orderRev||0)>=Number.MAX_SAFE_INTEGER)throw Error('Достигнут предел редакций порядка.');
+ let at=0;for(let i=0;i<list.length;i++)if(peers.has(list[i].id))list[i]=peers.get(ids[at++]);item.orderRev=(item.orderRev||0)+1;return true;
+}
 function folderTreePath(model,id,map=new Map(model.folders.map(f=>[f.id,f]))){const seen=new Set(),path=[];let f=map.get(id);if(!f)throw Error('Папка больше не существует.');while(f){if(seen.has(f.id)||path.length>=FOLDER_MAX_DEPTH)throw Error('Цикл или превышение глубины дерева папок.');seen.add(f.id);path.unshift(f);if(!f.parentId)break;const p=map.get(f.parentId);if(!p||p.project!==f.project)throw Error('Родитель папки недоступен.');f=p;}return path;}
 function validFolderTree(model){try{const map=new Map(model.folders.map(f=>[f.id,f]));for(const f of model.folders){if(f.parentId!==undefined&&(typeof f.parentId!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(f.parentId)))return false;folderTreePath(model,f.id,map);}return true;}catch{return false;}}
 function folderPathLabel(model,id){return folderTreePath(model,id).map(f=>f.title).join(' / ');}

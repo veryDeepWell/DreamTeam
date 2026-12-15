@@ -93,11 +93,11 @@ function localStatus(){return damaged?'Ошибка хранилища':'Лок�
 function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>isActive(t)&&t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
 function sidebar(){
  const tree=db.projects.map(p=>{const active=p.id===project.id;
- return `<div class="navigation-tree-row"><button class="nav-item project-row" data-act="project" ${did(p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${navigationPinButton({kind:'project',id:p.id})}</div>${active?folderSidebarTree(p.id):''}`;
+ return `<div class="project-branch"><div class="navigation-tree-row"><button class="nav-item project-row" data-act="project" ${did(p.id)} ${containerOrderAttrs('project',p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${navigationPinButton({kind:'project',id:p.id})}</div>${active?folderSidebarTree(p.id):''}</div>`;
  }).join('');
  return `<aside class="sidebar"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><div class="side-scroll"><button class="workspace" data-act="team"><span class="workspace-icon">${icon("members",18)}</span><span><b>${e(db.teamName)}</b><small>Команда</small></span>${icon('down',13)}</button>
  <div class="side-label">Рабочее пространство</div>${folder&&activeModules(folder).includes('kanban')?navButton('mine'):''}${folder&&activeModules(folder).includes('calendar')?navButton('calendar'):''}${folder&&activeModules(folder).includes('files')?navButton('files','Файлы проекта'):''}
- ${navigationSidebar()}<div class="side-label section-label">Проекты${tool('newproject','plus','Создать проект')}</div>${tree}
+ ${navigationSidebar()}<div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${tool('newproject','plus','Создать проект')}</div>${tree}
  <button class="add-folder" data-act="newfolder">${icon('plus',13)} Новая папка</button></div>
  <div class="side-bottom"><button class="nav-item" data-life-act="manager">${icon('trash',16)} Архив и корзина</button><button class="nav-item" data-act="transfer">${icon('exchange',16)} Импорт и экспорт</button><button class="profile" data-act="team">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Локальный профиль</small></span>${icon('dots',16)}</button></div></aside>`;
 }
@@ -109,6 +109,7 @@ function projectHeader(){
  <div class="content" id="content">${bodyView()}</div><footer><button type="button" class="storage-status" data-storage-act="info" title="Хранилище пространства"><i class="status-light"></i>${localStatus()}</button><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
 function render(){
+ cancelContainerOrderDrag();
  cancelCanvasSpacing(false);cancelCanvasTree(false);
  captureChatView();
  const previousContent=$('#content'), previousSidebar=$('.side-scroll');
@@ -324,6 +325,7 @@ document.addEventListener('click',async ev=>{
  case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
  case 'nav':filterOwner='';filterTag='';propertyFilters={};route(b.dataset.view);break;
  case 'project':routeProject(id);break;
+ case 'container-project-order':containerOrderShow('project',project.id);break;
  case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else route('kanban',id);break;
  case 'newproject':editor('project');break;
  case 'newfolder':editor('folder');break;
@@ -477,7 +479,7 @@ let workspaceReloadSerial=0;
 async function reloadWorkspaceFromDatabase(){
  const serial=++workspaceReloadSerial;
  try{const record=await workspaceStorage.read();if(serial!==workspaceReloadSerial||record.revision<=workspaceRevision)return;const incoming=upgradeWorkspace(record.payload,true);if(!validModel(incoming))throw Error('Новая редакция пространства повреждена.');db=incoming;workspaceRevision=record.revision;readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));
-  if(dragged||stick||canvasPan||graphGesture||canvasStrokeGesture||canvasStrokeSaving||canvasRotateGesture||canvasSelectGesture||canvasMarquee||canvasNudge||canvasLayoutDraft||canvasAutoDraft||canvasLayoutSaving||canvasSpacingGesture||canvasTreeGesture)return;
+  if(containerOrderDrag||dragged||stick||canvasPan||graphGesture||canvasStrokeGesture||canvasStrokeSaving||canvasRotateGesture||canvasSelectGesture||canvasMarquee||canvasNudge||canvasLayoutDraft||canvasAutoDraft||canvasLayoutSaving||canvasSpacingGesture||canvasTreeGesture)return;
   if(!dlg.open)render();else if(dialogKind==='detail'){render();objectId?detail(objectId):dismiss();}else if(dialogKind==='lifecycle'){render();refreshLifeManager();}
  }catch(error){notify(error.message);}
 }
@@ -489,7 +491,7 @@ async function startApplication(){
  let migrated=false;
  try{const record=await workspaceStorage.initialize(packWorkspace(seed()));db=upgradeWorkspace(record.payload,true);workspaceRevision=record.revision;migrated=record.migrated;}catch(error){damaged=true;workspaceStorageError=error.message;workspaceRevision=workspaceStorage.revision;}
  try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
- initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
+ initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initContainerOrder();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;
  if(damaged)notify(workspaceStorageError||'Не удалось открыть сохранённые данные. Доступен импорт JSON-копии.');else if(migrated)notify('Пространство перенесено в локальную базу. Прежний JSON сохранён как резервная копия.');
 }

@@ -2738,3 +2738,15 @@ dialog.canvas-command-dialog {width:min(640px,calc(100vw - 28px));max-height:cal
 .folder-path-list small {white-space:normal;overflow-wrap:anywhere;line-height:1.5;}
 @media(hover:none){.folder-new-button {opacity:1;}}
 .export-folder {overflow-wrap:anywhere;min-width:0;}
+.container-order-row {display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:10px 0;}
+.container-order-row>span {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;}
+.container-order-row small {font-size:11px;color:var(--muted);}
+.container-order-row>div {display:flex;gap:4px;flex:none;}
+.container-order-row .btn {padding:5px 10px;}
+#container-order-list {max-height:50dvh;overflow-y:auto;overscroll-behavior:contain;}
+.container-order-dragging {opacity:.5;}
+[data-container-kind] {cursor:grab;}
+[data-container-kind]:active {cursor:grabbing;}
+[data-container-drop=before] {box-shadow:0 -2px 0 var(--lime);}
+[data-container-drop=after] {box-shadow:0 2px 0 var(--lime);}
+@media(max-width:600px){.container-order-row .btn {min-width:38px;min-height:36px;}#container-order-list {max-height:45dvh;}}
