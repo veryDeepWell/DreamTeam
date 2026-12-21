@@ -115,6 +115,235 @@ function upgradeWorkspace(data, cleanDemo = false) {
  return next;
 }
 function lookup(db,id){for(const [type,key] of Object.entries(collections)){const item=db[key].find(x=>x.id===id);if(item)return {type,item};}return null;}
+const decisionStates={proposed:'Предложено',accepted:'Принято',replaced:'Заменено',cancelled:'Отменено'};
+function decisionState(record){return record.history.at(-1).state;}
+function validDecisions(p,owned){
+ if(p.decisions===undefined)return true;
+ if(!Array.isArray(p.decisions)||p.decisions.length>20000)return false;
+ const id=x=>typeof x==='string'&&/^[\w-]{1,100}$/.test(x);
+ const text=(x,max=8000)=>typeof x==='string'&&x.length<=max;
+ const unique=(list,valid)=>Array.isArray(list)&&new Set(list).size===list.length&&list.every(valid);
+ const seen=new Map(),successors=new Map();
+ for(const r of p.decisions){
+  if(!r||!id(r.id)||seen.has(r.id)||!text(r.title,200)||!r.title.trim()||!text(r.body)||!r.body.trim()||
+   !text(r.reason)||!r.reason.trim()||!text(r.options)||!text(r.revisit)||!owned(r.owner)||!unique(r.members,owned)||
+   !unique(r.links,id)||!text(r.context,2000)||!(r.question===''||id(r.question))||!(r.answer===''||r.question&&id(r.answer))||
+   !Array.isArray(r.history)||!r.history.length||r.history.length>3)return false;
+  let state='';
+  for(const h of r.history){
+   if(!h||!owned(h.actor)||!Number.isSafeInteger(h.at)||h.at<1||h.at>8640000000000000||!text(h.note,1000))return false;
+   if(!state){if(h.state!=='proposed'||h.actor!==r.owner)return false;}
+   else if(state==='proposed'){if(!['accepted','cancelled'].includes(h.state))return false;}
+   else if(state==='accepted'){if(!['replaced','cancelled'].includes(h.state))return false;}
+   else return false;
+   if(h.state==='cancelled'&&!h.note.trim())return false;
+   state=h.state;
+  }
+  if(r.previous!==''){
+   const prior=seen.get(r.previous);
+   if(!prior||prior.history[1]?.state!=='accepted')return false;
+   if(r.history[1]?.state==='accepted'){
+    if(decisionState(prior)!=='replaced'||successors.has(prior.id))return false;
+    const change=prior.history.at(-1);
+    if(change.at!==r.history[1].at||change.actor!==r.history[1].actor)return false;
+    successors.set(prior.id,r.id);
+   }
+  }
+  seen.set(r.id,r);
+ }
+ return p.decisions.every(r=>decisionState(r)!=='replaced'||successors.has(r.id));
+}
+function decisionSource(d,pid,object='',question=''){
+ const p=d.projects.find(x=>x.id===pid);
+ if(question){
+  const q=p?.questions?.find(x=>x.id===question);
+  if(!q)throw Error('Вопрос недоступен.');
+  const answer=questionChoice(q),a=q.answers.find(x=>x.id===answer);
+  return {question,answer,context:[q.title,q.body,a?.text].filter(Boolean).join('\n').slice(0,2000),revision:q.history.length};
+ }
+ if(object){
+  const t=requireActive(lookup(d,object)?.item);
+  if(!d.folders.some(f=>f.id===t.folder&&f.project===pid))throw Error('Объект перенесён.');
+  const excerpt=t.body||t.blocks?.filter(b=>b.kind!=='code').map(b=>b.text).join('\n');
+  return {object,context:[t.title,excerpt].filter(Boolean).join('\n').slice(0,2000),revision:t.versionId||t.contentRevision||0};
+ }
+ return {context:''};
+}
+function proposeDecision(d,target,actor,fields,source={context:''},previous=''){
+ validateFolderTarget(d,target);
+ const p=d.projects.find(x=>x.id===target.project),list=p.decisions||[];
+ if(previous&&!list.some(r=>r.id===previous&&decisionState(r)==='accepted'))throw Error('Прежнее решение уже не действует.');
+ if(JSON.stringify(decisionSource(d,p.id,source.object,source.question))!==JSON.stringify(source))throw Error('Источник изменился. Откройте его заново.');
+ const {title,body,reason,options,revisit,members,links}=fields;
+ for(const id of links)decisionSource(d,p.id,id);
+ const r={id:uid(),title,body,reason,options,revisit,members,links:[...new Set([...links,...(source.object?[source.object]:[])])],
+  previous,owner:actor,context:source.context,question:source.question||'',answer:source.answer||'',
+  history:[{state:'proposed',actor,at:Date.now(),note:''}]};
+ const next=[...list,r];
+ if(!validDecisions({decisions:next},id=>d.people.some(x=>x.id===id)))throw Error('Проверьте поля и участников решения.');
+ p.decisions=next;return r;
+}
+function transitionDecision(d,target,actor,id,expected,state,note=''){
+ validateFolderTarget(d,target);
+ const list=d.projects.find(x=>x.id===target.project).decisions||[],r=list.find(x=>x.id===id);
+ if(!r||decisionState(r)!==expected)throw Error('Состояние решения изменилось. Обновите карточку.');
+ if(!d.people.some(x=>x.id===actor)||!['proposed','accepted'].includes(expected)||
+  !(state==='accepted'&&expected==='proposed'||state==='cancelled'&&typeof note==='string'&&note.trim()&&note.length<=1000))throw Error('Недопустимый переход или отсутствует причина отмены.');
+ const at=Date.now();
+ if(state==='accepted'&&r.previous){
+  const prior=list.find(x=>x.id===r.previous);
+  if(!prior||decisionState(prior)!=='accepted')throw Error('Прежнее решение уже не действует.');
+  prior.history.push({state:'replaced',actor,at,note:''});
+ }
+ r.history.push({state,actor,at,note:state==='cancelled'?note.trim():''});
+}
+function validGlossary(p,owned){
+ if(p.glossary===undefined)return true;
+ const ids=new Set(),names=new Set();
+ const text=(x,max)=>typeof x==='string'&&x.length<=max;
+ const list=(a,max)=>Array.isArray(a)&&a.every(x=>text(x,max)&&x.trim())&&new Set(a).size===a.length;
+ const entry=t=>t&&text(t.title,200)&&t.title.trim()&&text(t.definition,500)&&t.definition.trim()&&
+  text(t.body,8000)&&text(t.domain,200)&&list(t.aliases,200)&&list(t.tags,200)&&list(t.links,100)&&
+  t.links.every(x=>/^[\w-]+$/.test(x))&&owned(t.owner)&&owned(t.actor)&&Number.isSafeInteger(t.at)&&t.at>0&&t.at<=8640000000000000;
+ return Array.isArray(p.glossary)&&p.glossary.every(t=>{
+  if(!entry(t)||!text(t.id,100)||!/^[-\w]+$/.test(t.id)||ids.has(t.id)||!Array.isArray(t.history)||!t.history.every(entry))return false;
+  const name=JSON.stringify([t.title.trim().toLowerCase(),t.domain.trim().toLowerCase()]);
+  if(names.has(name))return false;
+  names.add(name);ids.add(t.id);return true;
+ });
+}
+function saveTerm(d,target,actor,fields,id='',revision=0){
+ validateFolderTarget(d,target);
+ const p=d.projects.find(x=>x.id===target.project),terms=p.glossary||[],old=terms.find(t=>t.id===id);
+ if(id&&(!old||old.history.length!==revision))throw Error('Термин изменился. Откройте его заново.');
+ const {title,definition,body,domain,aliases,tags,links,owner}=fields;
+ for(const link of links){
+  if(old?.links.includes(link))continue;
+  const item=requireActive(lookup(d,link)?.item);
+  if(!d.folders.some(f=>f.id===item.folder&&f.project===p.id))throw Error('Связанный объект перенесён.');
+ }
+ const next={id:id||uid(),title,definition,body,domain,aliases,tags,links,owner,actor,at:Date.now(),history:[]};
+ if(old){
+  const {history,id:previousId,...snapshot}=old;
+  next.history=[...history,snapshot];
+ }
+ const result=old?terms.map(t=>t===old?next:t):[...terms,next];
+ if(!validGlossary({glossary:result},v=>d.people.some(x=>x.id===v)))throw Error('Проверьте поля и уникальность названия в этой области.');
+ p.glossary=result;return next;
+}
+function validQuestions(p,owned,day){
+ if(p.questions===undefined)return true;
+ const ids=new Set(),id=x=>typeof x==='string'&&/^[\w-]{1,100}$/.test(x);
+ const unique=x=>id(x)&&!ids.has(x)&&ids.add(x);
+ const text=(x,max)=>typeof x==='string'&&x.trim()&&x.length<=max;
+ const stamp=x=>owned(x.owner)&&Number.isSafeInteger(x.at)&&x.at>0&&x.at<=8640000000000000;
+ return Array.isArray(p.questions)&&p.questions.every(q=>{
+  if(!q||!unique(q.id)||!stamp(q)||!text(q.title,200)||typeof q.body!=='string'||q.body.length>8000||
+   !['project','team','person'].includes(q.audience)||(q.audience==='person'?!owned(q.to):q.to!=='')||
+   !(q.due===''||day(q.due))||!Array.isArray(q.links)||!q.links.every(id)||new Set(q.links).size!==q.links.length)return false;
+  const answers=new Set();
+  if(!Array.isArray(q.answers)||!q.answers.every(a=>a&&unique(a.id)&&stamp(a)&&text(a.text,8000)&&answers.add(a.id)))return false;
+  let chosen='';
+  return Array.isArray(q.history)&&q.history.every(h=>{
+   if(!h||!stamp(h)||h.owner!==q.owner||h.answer===chosen||h.answer!==''&&!answers.has(h.answer))return false;
+   chosen=h.answer;return true;
+  });
+ });
+}
+function questionChoice(q){return q.history.at(-1)?.answer||'';}
+function questionStatus(q){return questionChoice(q)?'Решён':q.answers.length?'Есть ответ':'Открыт';}
+function changeQuestion(d,pid,actor,action,data){
+ const p=requireActive(d.projects.find(x=>x.id===pid)),at=Date.now(),owner=actor;
+ if(!d.people.some(x=>x.id===actor))throw Error('Профиль недоступен.');
+ if(action==='create'){
+  const {title,body,due,audience,to,links}=data;
+  for(const id of links){
+   const item=requireActive(lookup(d,id)?.item);
+   if(!d.folders.some(f=>f.id===item.folder&&f.project===pid))throw Error('Объект перенесён в другой проект.');
+  }
+  const q={id:uid(),title,body,due,audience,to,links,owner,at,answers:[],history:[]};
+  if(!validQuestions({questions:[q]},v=>d.people.some(x=>x.id===v),v=>/^\d{4}-\d\d-\d\d$/.test(v)&&isoDay(new Date(v+'T12:00:00'))===v))throw Error('Проверьте вопрос, адресата и срок.');
+  (p.questions??=[]).push(q);return q;
+ }
+ const q=p.questions?.find(x=>x.id===data.id);
+ if(!q)throw Error('Вопрос недоступен.');
+ if(action==='reply'){
+  if(!data.text?.trim()||data.text.length>8000)throw Error('Введите ответ до 8000 символов.');
+  q.answers.push({id:uid(),owner,at,text:data.text.trim()});
+ }else if(action==='choose'){
+  if(q.owner!==actor)throw Error('Выбрать решение может автор вопроса.');
+  if(data.revision!==q.history.length)throw Error('Решение изменилось. Обновите вопрос.');
+  if(data.answer===questionChoice(q)||data.answer!==''&&!q.answers.some(a=>a.id===data.answer))throw Error('Проверьте выбранный ответ.');
+  q.history.push({answer:data.answer,owner,at});
+ }else throw Error('Неизвестное действие.');
+ return q;
+}
+const assessmentKinds={assumption:'Предположение',risk:'Риск'};
+const assessmentStates={open:'Открыто',checking:'На проверке',confirmed:'Подтверждено',refuted:'Опровергнуто',occurred:'Риск реализовался',mitigated:'Риск снят'};
+function assessmentOptions(kind){return kind==='risk'?['open','checking','occurred','mitigated']:['open','checking','confirmed','refuted'];}
+function assessmentActive(r){return ['open','checking'].includes(r.state);}
+function riskScales(p){
+ return p.riskScales||{probability:['Низкая','Средняя','Высокая'],impact:['Незначительное','Умеренное','Серьёзное'],revision:0};
+}
+function validRiskScales(scales){
+ const valid=a=>Array.isArray(a)&&a.length>=2&&a.length<=10&&a.every(x=>typeof x==='string'&&x.trim()===x&&x.length>0&&x.length<=60&&!/[\r\n]/.test(x))&&new Set(a.map(x=>x.toLowerCase())).size===a.length;
+ return !!scales&&Number.isSafeInteger(scales.revision)&&scales.revision>=0&&valid(scales.probability)&&valid(scales.impact);
+}
+function setRiskScales(d,target,revision,probability,impact){
+ validateFolderTarget(d,target);
+ const p=d.projects.find(x=>x.id===target.project),next={revision:revision+1,probability,impact};
+ if(riskScales(p).revision!==revision)throw Error('Шкалы уже изменились. Откройте настройки заново.');
+ if(!validRiskScales(next))throw Error('Для каждой шкалы задайте от 2 до 10 разных уровней до 60 знаков каждый.');
+ p.riskScales=next;
+}
+function validAssessments(p,owned){
+ if(p.riskScales!==undefined&&!validRiskScales(p.riskScales))return false;
+ if(p.assessments===undefined)return true;
+ const id=x=>typeof x==='string'&&/^[\w-]{1,100}$/.test(x);
+ const text=(x,max=8000)=>typeof x==='string'&&x.length<=max;
+ function valid(r,kind){
+  if(!r||r.kind!==kind||!Object.hasOwn(assessmentKinds,kind)||!assessmentOptions(kind).includes(r.state)||
+   !owned(r.actor)||!owned(r.owner)||!Number.isSafeInteger(r.at)||r.at<=0||r.at>8640000000000000||
+   !text(r.title,200)||!r.title.trim()||!['body','method','condition','evidence','result','source'].every(k=>text(r[k]))||!r.method.trim()||
+   !Array.isArray(r.links)||!r.links.every(id)||new Set(r.links).size!==r.links.length)return false;
+  if(r.due!==''&&!(text(r.due,10)&&/^\d{4}-\d\d-\d\d$/.test(r.due)&&isoDay(new Date(r.due+'T12:00:00'))===r.due))return false;
+  if(!assessmentActive(r)&&(!r.evidence.trim()||!r.result.trim()||!r.source.trim()))return false;
+  if(r.pin!==null&&(!r.pin||!id(r.pin.id)||!r.links.includes(r.pin.id)||!text(r.pin.version,140)||!/^[-\w]*$/.test(r.pin.version)||!text(r.pin.context,2000)))return false;
+  if(kind==='assumption')return r.rating===null;
+  const a=r.rating;
+  return !!a&&validRiskScales(a.scales)&&['probability','impact'].every(k=>Number.isInteger(a[k])&&a[k]>=0&&a[k]<a.scales[k].length);
+ }
+ const seen=new Set();
+ return Array.isArray(p.assessments)&&p.assessments.length<=20000&&p.assessments.every(r=>{
+  if(!r||!id(r.id)||seen.has(r.id)||!valid(r,r.kind)||!Array.isArray(r.history)||!r.history.every(v=>valid(v,r.kind)))return false;
+  seen.add(r.id);return true;
+ });
+}
+function assessmentPin(d,pid,id){
+ if(!id)return null;
+ const source=decisionSource(d,pid,id),{item,type}=lookup(d,id);
+ const version=type==='file'?fileSnapshot(item).id:type==='document'?documentVersionSnapshot(item).id:'';
+ return {id,version,context:source.context};
+}
+function saveAssessment(d,target,actor,fields,id='',revision=0){
+ validateFolderTarget(d,target);
+ const p=d.projects.find(x=>x.id===target.project),all=p.assessments||[],old=all.find(x=>x.id===id);
+ if(id&&(!old||old.history.length!==revision||old.kind!==fields.kind))throw Error('Запись изменилась. Откройте карточку заново.');
+ const {kind,title,body,owner,due,condition,method,state,evidence,result,source,rating,pin}=fields;
+ if(kind==='risk'&&JSON.stringify(rating?.scales)!==JSON.stringify(riskScales(p))&&JSON.stringify(rating)!==JSON.stringify(old?.rating))throw Error('Шкалы изменились. Проверьте оценку заново.');
+ if(!assessmentActive(fields)&&(!source?.trim()||!result?.trim()||!evidence?.trim()))throw Error('Для итога укажите результат, доказательство и источник.');
+ if(pin&&JSON.stringify(pin)!==JSON.stringify(old?.pin)&&JSON.stringify(assessmentPin(d,p.id,pin.id))!==JSON.stringify(pin))throw Error('Источник изменился. Выберите его заново.');
+ const links=[...new Set([...fields.links,...(pin?[pin.id]:[])])];
+ for(const link of links)if(!old?.links.includes(link))decisionSource(d,p.id,link);
+ const next=structuredClone({id:id||uid(),kind,title,body,owner,due,condition,method,state,evidence,result,source,rating,pin,links,actor,at:Date.now(),history:[]});
+ if(old){
+  const {history,id:originalId,...snapshot}=old;
+  next.history=[...history,snapshot];
+ }
+ if(!validAssessments({assessments:[next]},v=>d.people.some(x=>x.id===v)))throw Error('Проверьте поля, ответственного и оценку.');
+ if(old)all[all.indexOf(old)]=next;else all.push(next);
+ p.assessments=all;return next;
+}
 function validModel(db){
  if(db?.format==='dreamteam-local'&&db.version===3){try{return validModel(unpackWorkspace(db));}catch{return false;}}
  const str=v=>typeof v==='string', arr=Array.isArray, num=Number.isFinite,ids=new Set();
@@ -130,7 +359,7 @@ function validModel(db){
    }
  }
  const ps=new Set(db.projects.map(x=>x.id)),fs=new Set(db.folders.map(x=>x.id));
- if(db.projects.some(x=>!str(x.description))||db.folders.some(f=>!ps.has(f.project)||!str(f.sprint))||!validFolderTree(db))return false;
+ if(db.projects.some(x=>!str(x.description)||!validQuestions(x,owned,day)||!validGlossary(x,owned)||!validDecisions(x,owned)||!validAssessments(x,owned))||db.folders.some(f=>!ps.has(f.project)||!str(f.sprint))||!validFolderTree(db))return false;
  if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||(!['gray','amber','violet','green'].includes(s.tone)||s.complete!==undefined&&typeof s.complete!=='boolean')))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;
  if(db.tasks.some(t=>!Number.isSafeInteger(t.no)||t.no<1||!str(t.tag)||(t.owner!==''&&!owned(t.owner))||!boardStages(db.folders.find(f=>f.id===t.folder)).some(s=>s.id===t.stage)||!str(t.body)||!(t.due===''||day(t.due))||!arr(t.checks)||t.checks.some(x=>!x||!str(x.text)||typeof x.done!=='boolean')||!arr(t.comments)||t.comments.some(x=>!x||!owned(x.owner)||!str(x.text)||!num(x.at))))return false;

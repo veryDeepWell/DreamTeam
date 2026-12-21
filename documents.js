@@ -10,12 +10,12 @@ function documentListHtml(){
  const items=scoped('documents').filter(d=>(!documentTag||d.tags.includes(documentTag))&&objectText(d).toLocaleLowerCase('ru').includes(documentQuery.trim().toLocaleLowerCase('ru'))).sort((a,b)=>b.updatedAt-a.updatedAt);
  return items.length?`<div class="document-grid">${items.map(d=>`<button class="document-tile" data-act="open" ${did(d.id)}><span class="document-tile-icon">${icon('file',25)}</span><strong>${e(d.title)}</strong><p>${e(d.blocks.filter(b=>b.kind!=='code'&&b.kind!=='divider').map(b=>b.text).join(' ').slice(0,160))||'Пустой документ'}</p><span class="graph-tags">${d.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</span>${fieldSummary('document',d)}</button>`).join('')}</div>`:empty('file',scoped('documents').length?'Документы не найдены':'Документы проекта','Создайте документ или импортируйте Markdown.');
 }
-function documentInline(text,doc,depth=0){
+function documentInline(text,doc,depth=0,used){
  if(depth>4)return e(text);
  const pattern=/!?\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\(([^\s)]+)\)/g;
  let html='',last=0;
  for(const m of text.matchAll(pattern)){
-  html+=e(text.slice(last,m.index)).replace(/\n/g,'<br>');last=m.index+m[0].length;
+  html+=termInline(text.slice(last,m.index),doc.folder,used).replace(/\n/g,'<br>');last=m.index+m[0].length;
   if(m[1]){
    const [target,...labelParts]=m[1].split('|'),ref=resolveWiki(db,target,doc.folder),label=labelParts.join('|')||ref?.item.title||target;
    if(!ref||ref.deleted||ref.missingAnchor){html+=`<span class="doc-broken" title="${ref?.deleted?'Объект в корзине':ref?'Блок удалён или недоступен':'Объект не найден или название неоднозначно'}">${e(label)}</span>`;continue;}
@@ -25,11 +25,11 @@ function documentInline(text,doc,depth=0){
     html+=`<span class="doc-embed"><button data-act="open" ${did(item.id)} data-anchor="${e(ref.anchor)}">${icon(viewIcons[typeView[ref.type]],16)}<b>${e(label)}</b>${icon('chevron',13)}</button>${image?`<img src="${e(image)}" alt="${e(label)}" loading="lazy">`:excerpt?`<span>${e(excerpt.slice(0,450))}</span>`:''}<small>${typeLabel[ref.type]}${ref.type==='task'?' · '+e(boardStages(db.folders.find(f=>f.id===item.folder)).find(s=>s.id===item.stage)?.name||''):''}</small></span>`;
    }else html+=`<button class="doc-wikilink" data-act="open" ${did(ref.item.id)} data-anchor="${e(ref.anchor)}">${e(label)}</button>`;
   }else if(m[2])html+='<code>'+e(m[2])+'</code>';
-  else if(m[3])html+='<strong>'+documentInline(m[3],doc,depth+1)+'</strong>';
-  else if(m[4])html+='<em>'+documentInline(m[4],doc,depth+1)+'</em>';
+  else if(m[3])html+='<strong>'+documentInline(m[3],doc,depth+1,used)+'</strong>';
+  else if(m[4])html+='<em>'+documentInline(m[4],doc,depth+1,used)+'</em>';
   else{let allowed=false;try{allowed=['http:','https:','mailto:'].includes(new URL(m[6]).protocol);}catch{}html+=allowed?`<a href="${e(m[6])}" target="_blank" rel="noopener noreferrer">${e(m[5])}</a>`:e(m[5]);}
  }
- return html+e(text.slice(last)).replace(/\n/g,'<br>');
+ return html+termInline(text.slice(last),doc.folder,used).replace(/\n/g,'<br>');
 }
 function documentBlocksHtml(blocks,doc,controls=true){let number=0;return blocks.map(b=>{number=b.kind==='number'?number+1:0;return documentBlockHtml(b,doc,controls,number);}).join('');}
 function documentBlockHtml(block,doc,controls=true,number=1){

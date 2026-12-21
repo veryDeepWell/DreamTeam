@@ -1,0 +1,38 @@
+.qa-filters{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+.qa-filters label{flex:1 1 145px;min-width:0}
+.qa-filters select,.qa-filters input{width:100%;min-width:0}
+.qa-links{max-height:24dvh;overflow:auto}
+.qa-links label{padding:6px;overflow-wrap:anywhere}
+.qa-card,#qa-results,.result[data-qa]{overflow-wrap:anywhere}
+.qa-card p{white-space:pre-wrap;line-height:1.55}
+.qa-card article{margin:14px 3px;padding:14px;border:1px solid #80808060;border-radius:10px}
+.qa-card article.chosen{background:#a1c96a14;border-color:#94b66a}
+.qa-card article.focused{outline:2px solid #91bcef}
+.qa-card form,.qa-card details{margin-top:16px}
+.qa-card summary{cursor:pointer}
+#assessment-form label.check{display:flex;align-items:center;gap:8px}
+#assessment-form summary{cursor:pointer}
+#assessment-form .description{overflow-wrap:anywhere;white-space:pre-wrap}
+#assessment-form select,#assessment-form label,#assessment-pin{min-width:0;max-width:100%}
+[data-assess=list].nav-item span{white-space:normal;text-align:left}
+.decision-row span{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.decision-row small{display:block;margin:4px 0}
+#decision-form .qa-links label{display:flex;align-items:center;gap:8px}
+#decision-form summary{cursor:pointer}
+#decision-form .description{overflow-wrap:anywhere;white-space:pre-wrap}
+#decision-state{display:inline-block;padding:4px 9px;border-radius:6px;background:#95bf681f}
+.result[data-qa] small{display:block;margin-top:5px}
+.result[data-qa] span{min-width:0;white-space:normal}
+.term-info,.result[data-term] span{overflow-wrap:anywhere;white-space:normal;min-width:0}
+.term-info article{border-top:1px solid #8885;padding:12px 0}
+.term-info summary{cursor:pointer;margin-top:18px}
+.review-group{overflow-wrap:anywhere}
+.review-buttons{display:inline-flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.review-group h3{margin:6px 0}
+.review-group .detail-tools,#review-results>.detail-tools{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.review-group .btn{white-space:normal;height:auto;min-height:32px;max-width:100%}
+.review-group [data-review=open]{color:var(--accent);text-align:left}
+.review-group summary{cursor:pointer;padding:8px 0}
+.review-line{padding:5px 0}
+.review-group details .review-line{padding-left:12px;border-left:2px solid #8886}
+.term-ref:focus-visible::after{content:attr(title);display:block;padding:6px;white-space:normal;overflow-wrap:anywhere}
