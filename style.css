@@ -128,8 +128,6 @@ html,body,#app {
 
 body {
   zoom:var(--ui-scale);
-  height:calc(100% / var(--ui-scale));
-  min-height:calc(100% / var(--ui-scale));
   background:var(--page);
   color:var(--text);
   font:14px/1.45 var(--font);
@@ -2137,7 +2135,16 @@ audio,.pdf {
 .field-row [data-act="field-up"] svg,.field-row [data-act="field-down"] svg { transform:rotate(90deg); }
 .card-open h3:only-child { margin:4px 0; }
 @media(max-width:560px){.section-title+.actions{flex-wrap:wrap}.field-row{gap:2px}.field-row .tool{width:23px}}
-.tabs .module-settings { align-self:flex-start; margin-left:auto; min-height:26px; font-size:11px; }
+.tabs-scroll {position:relative;display:flex;gap:inherit;min-width:0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#495048 transparent}
+.tabs .module-settings {align-self:center;flex:none;margin-left:auto;min-height:26px;font-size:11px}
+.module-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.project-tool-settings {border-top:1px solid var(--line);padding-top:12px}
+.project-tool-settings h3 {margin:0}
+.project-tool-settings p {font-size:12px;color:var(--muted)}
+.project-tool-settings>div {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
+.project-tool-settings .btn {padding:5px 9px;font-size:12px}
+#modules-form .check {cursor:pointer}
+#modules-form input[type=checkbox] {flex:none}
 #modules-form label.check { display:flex; align-items:center; gap:8px; }
 #modules-form input { accent-color:var(--lime); }
 

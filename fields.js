@@ -9,15 +9,41 @@ const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
 const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents'];
 function activeModules(f){return f?.modules || ['kanban'];}
+const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Предположения и риски'};
+const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
+function projectToolButtons(f,tree=false){
+ return (f.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'}" data-act="project-tool" data-tool="${key}">${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
+}
+function openProjectTool(key){
+ const show={review:reviewList,questions:questionList,decisions:decisionList,glossary:termList,assessments:assessmentList}[key];
+ if(!Object.hasOwn(projectToolLabels,key))return;
+ if(mobileNav){mobileNav=false;render();}
+ show();
+}
 function moduleSettings(){
  const enabled=activeModules(folder);
- modal('modules','Разделы папки',`<form id="modules-form">${moduleKeys.map(key=>`<label class="check"><input type="checkbox" name="module_${key}" ${enabled.includes(key)?'checked':''}>${moduleNames[key]}</label>`).join('')}<small class="muted">Скрытый раздел можно вернуть вместе со всеми записями.</small>${saveBar()}</form>`);
+ const tools=folder.projectTools||[];
+ modal('modules','Разделы папки',`<form id="modules-form">
+ <div class="module-grid">${moduleKeys.map(key=>`<label class="check"><input type="checkbox" name="module_${key}" ${enabled.includes(key)?'checked':''}>${moduleNames[key]}</label>`).join('')}</div>
+ <small class="muted">Скрытый раздел можно вернуть вместе со всеми записями.</small>
+ <section class="project-tool-settings"><h3>Инструменты проекта</h3>
+ <p>Отметьте инструменты, чтобы закрепить их во вкладках и дереве этой папки. Записи общие для всего проекта.</p>
+ ${Object.entries(projectToolLabels).map(([key,label])=>`<div><label class="check"><input type="checkbox" name="tool_${key}" ${tools.includes(key)?'checked':''}>${label}</label><button type="button" class="btn" data-act="project-tool" data-tool="${key}" aria-label="Открыть — ${label}">Открыть</button></div>`).join('')}</section>
+ ${saveBar()}</form>`);
+ const form=$('#modules-form');
+ form.moduleTarget=makeFolderTargetPlan(db,project.id,folder.id);
+ form.initialModules=JSON.stringify([enabled,tools]);
+ form.onchange=()=>{
+  const dirty=Array.from(form.querySelectorAll('input')).some(el=>el.checked!==el.defaultChecked);
+  for(const button of form.querySelectorAll('[data-tool]'))button.disabled=dirty;
+ };
 }
 function definitions(f,type){return f?.fields?.[type] || [];}
 function enabledFields(f,type){return definitions(f,type).filter(d=>d.active);}
 function hasField(type,key){return enabledFields(folder,type).some(d=>d.id===key);}
 function validProperties(model){
  for(const f of model.folders){
+  if(f.projectTools!==undefined&&(!Array.isArray(f.projectTools)||new Set(f.projectTools).size!==f.projectTools.length||f.projectTools.some(k=>typeof k!=='string'||!Object.hasOwn(projectToolLabels,k))))return false;
   if(f.modules!==undefined&&(!Array.isArray(f.modules)||!f.modules.length||f.modules.some(k=>!moduleKeys.includes(k))||new Set(f.modules).size!==f.modules.length))return false;
   if(f.fields===undefined)continue;
   if(!f.fields||typeof f.fields!=='object'||Array.isArray(f.fields))return false;

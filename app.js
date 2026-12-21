@@ -107,7 +107,7 @@ function projectHeader(){
  if(!folder)return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<strong>${e(project.title)}</strong></div><div class="top-actions">${navigationPinButton({kind:'project',id:project.id})}${tool('search','search','Поиск')}</div></header><div class="content" id="content"><section class="empty-project">${empty('folder','В проекте пока нет папок','Создайте папку или перенесите её из другого проекта.')}${btn('newfolder','plus','Создать папку','primary')}</section></div><footer><button type="button" class="storage-status" data-storage-act="info"><i class="status-light"></i>${localStatus()}</button></footer>`;
  const ts=scoped('tasks'),done=ts.filter(t=>taskCompleted(db,t)).length;
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${folderCrumbs(folder)}</div><div class="top-actions">${navigationPinButton({kind:'folder',id:folder.id,view})}<button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
- <nav class="tabs" aria-label="Модули проекта">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${btn('modules','grid','Разделы','module-settings')}</nav>
+ <nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>
  <div class="content" id="content">${bodyView()}</div><footer><button type="button" class="storage-status" data-storage-act="info" title="Хранилище пространства"><i class="status-light"></i>${localStatus()}</button><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
 }
 function render(){
@@ -126,6 +126,8 @@ function render(){
  currentUser=person(currentUser).id;
  $('#app').className=(mobileNav?'nav-open ':'')+(collapsed?'collapsed':'');
  $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
+ const tabs=$('.tabs-scroll'),activeTab=tabs?.querySelector('.tab.active');
+ if(activeTab&&activeTab.offsetLeft+activeTab.offsetWidth>tabs.clientWidth)tabs.scrollLeft=activeTab.offsetLeft-(tabs.clientWidth-activeTab.offsetWidth)/2;
  const position=viewScroll.get(renderedView);
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
@@ -323,6 +325,7 @@ document.addEventListener('click',async ev=>{
  const a=b.dataset.act,id=b.dataset.id;
  switch(a){
  case 'modules':moduleSettings();break;
+ case 'project-tool':openProjectTool(b.dataset.tool);break;
  case 'fields':case 'new-field':case 'field-edit':case 'field-visible':case 'field-up':case 'field-down':case 'field-off':await fieldAction(a,id);break;
  case 'dismiss':dismiss();break;
  case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
@@ -383,8 +386,17 @@ document.addEventListener('submit',async ev=>{
  }
  if(f.id==='modules-form'){
   const selected=moduleKeys.filter(k=>data['module_'+k]);
-  if(!selected.length){notify('Оставьте хотя бы один раздел.');return;}
-  if(await alter(d=>{d.folders.find(x=>x.id===folder.id).modules=selected;})){closeDialog();route(selected.includes(view==='mine'?'kanban':view)?view:selected[0]);}
+  if(!selected.length){notify('Оставьте хотя бы один раздел папки.');return;}
+  const tools=Object.keys(projectToolLabels).filter(key=>data['tool_'+key]);
+  const target=f.moduleTarget;
+  const ok=await alter(d=>{
+   validateFolderTarget(d,target);
+   const item=d.folders.find(x=>x.id===target.parentId);
+   if(JSON.stringify([activeModules(item),item.projectTools||[]])!==f.initialModules)throw Error('Разделы изменились в другой вкладке. Откройте настройки заново.');
+   item.modules=selected;
+   if(tools.length)item.projectTools=tools;else delete item.projectTools;
+  });
+  if(ok&&f.isConnected&&dlg.open){closeDialog();route(selected.includes(view==='mine'?'kanban':view)?view:selected[0],target.parentId);}
  }
  if(f.id==='builtin-form'||f.id==='field-form')await saveFieldForm(f,data);
  if(f.id==='workspace-settings'){
