@@ -12,7 +12,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  const original=page.url();assert.match(original,/decision=/);await page.click('#decision-accept');await page.waitForSelector('[data-decision=replace]');
  await page.click('[data-decision=replace]');await page.fill('[name=body]','South');await submit();const replacement=page.url();
  assert.notEqual(original,replacement);await page.click('#decision-accept');await page.waitForSelector('[data-decision=replace]');
- await page.click('.decision-row');await page.waitForSelector('#decision-state:has-text("Заменено")');assert.equal(page.url(),original);
+ await page.click('dialog .decision-row');await page.waitForSelector('#decision-state:has-text("Заменено")');assert.equal(page.url(),original);
  await page.reload();await ready(page);await page.waitForSelector('#decision-state:has-text("Заменено")');
  await page.click('dialog [data-decision=list]');await page.selectOption('#decision-filters [name=state]','accepted');
  assert.equal(await page.locator('#decision-results button').count(),1);await page.click('.decision-row');await page.waitForSelector('#decision-cancel',{state:'attached'});
@@ -22,7 +22,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-choose]');await page.waitForSelector('.chosen');
  await page.click('[data-decision=question]');assert.equal(await page.inputValue('[name=body]'),'West');await submit();
  await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1));
- await page.click('.qa-card a');await page.waitForSelector('.chosen.focused');await page.click('.decision-row');await page.waitForSelector('#decision-accept');
+ await page.click('.qa-card a');await page.waitForSelector('.chosen.focused');await page.click('dialog .decision-row');await page.waitForSelector('#decision-accept');
  assert.equal(await page.evaluate(()=>reviewRows(db,reviewJournal,currentUser,'p').filter(r=>r.type==='decision').length),7);
  const other=await context.newPage();await other.goto(page.url());await ready(other);await other.click('#decision-accept');await other.waitForSelector('[data-decision=replace]');
  await page.click('#decision-accept');await page.waitForSelector('#decision-refresh');await page.click('#decision-refresh');await page.waitForSelector('[data-decision=replace]');

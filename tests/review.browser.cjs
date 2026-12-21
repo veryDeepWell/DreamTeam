@@ -14,7 +14,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.waitForSelector('dialog [data-preview]',{state:'detached'});
  await page.keyboard.press('Escape');await page.waitForFunction(()=>!objectId);
  const change=text=>page.evaluate(async text=>{if(!await alter(d=>d.notes[0].body=text))throw Error('save');render();},text);
- await change('First');await change('Second');await page.click('[data-review=list]');
+ await change('First');await change('Second');await page.click('.module-settings');await page.click('#modules-form [data-tool=review]');
  await page.waitForSelector('.review-group details');assert.equal(await page.locator('.review-line').count(),2);
  await page.selectOption('#review-filters [name=focus]','watch');await page.click('.review-line [data-review=later]');
  await page.waitForFunction(()=>document.querySelectorAll('.review-line').length===1);
@@ -22,13 +22,13 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.selectOption('#review-filters [name=mode]','later');await page.waitForSelector('.review-group');
  await page.click('[data-review=open]');await page.waitForSelector('[data-qa=new]');
  await page.keyboard.press('Escape');await page.waitForFunction(()=>!objectId);await change('Third');await page.reload();await ready(page);
- await page.click('[data-review=list]');await page.waitForSelector('.review-group');assert.equal(await page.locator('.review-line').count(),1);
+ await page.click('.module-settings');await page.click('#modules-form [data-tool=review]');await page.waitForSelector('.review-group');assert.equal(await page.locator('.review-line').count(),1);
  await page.click('[data-review=mute]');await page.waitForSelector('.review-group',{state:'detached'});
  await page.selectOption('#review-filters [name=mode]','muted');assert.equal(await page.locator('.review-line').count(),3);
  await page.evaluate(()=>sessionStorage.setItem('dt-profile','alex'));await page.reload();await ready(page);
- await page.setViewportSize({width:390,height:844});await page.click('.topbar [data-act=sidebar]');await page.click('[data-review=list]');
+ await page.setViewportSize({width:390,height:844});
  await page.waitForSelector('.review-group');assert.equal(await page.locator('.review-line').count(),3);
- assert.ok(await page.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1));
+ assert.ok(await page.evaluate(()=>document.querySelector('#content').scrollWidth<=document.querySelector('#content').clientWidth+1));
  assert.equal(await page.evaluate(()=>reviewProfile(reviewJournal,currentUser).watch.length),0);
  assert.deepEqual(errors,[]);console.log('PASS review');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

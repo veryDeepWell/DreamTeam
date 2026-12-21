@@ -58,6 +58,7 @@ function readRoute(){
  const [,p,f,v,id]=path.split('/');objectAnchor=new URLSearchParams(query).get('anchor')||'';eventOccurrence=new URLSearchParams(query).get('occurrence')||'';fileVersionId=new URLSearchParams(query).get('version')||'';documentVersionId=fileVersionId;
  project=db.projects.find(x=>x.id===p)||db.projects[0];
  if(!project){folder=null;view='kanban';objectId='';return;}
+ if(readHomeRoute(p,f,v,id,query))return;
  const ref=lookup(db,id);folder=ref?db.folders.find(x=>x.id===ref.item.folder):db.folders.find(x=>x.id===f)||db.folders.find(x=>x.project===project.id);
  if(ref&&f!==ref.item.folder){filterOwner='';filterTag='';propertyFilters={};}
  if(!folder){view='project';objectId='';return;}
@@ -68,7 +69,7 @@ function readRoute(){
  if(!objectId&&!activeModules(folder).includes(view==='mine'?'kanban':view))view=activeModules(folder)[0];
  if(!objectId&&f===folder.id&&p!==project.id)history.replaceState(null,'','#/'+project.id+'/'+folder.id+'/'+view+(query?'?'+query:''));
 }
-function routeProject(id,replace=false){const p=db.projects.find(p=>p.id===id);if(!p)return;const f=folderTreeRows(db,id)[0]?.folder;if(f){route(activeModules(f)[0],f.id,'',replace);return;}mobileNav=false;const hash='#/'+id;if(replace){history.replaceState(null,'',hash);paintRoute();}else if(location.hash===hash)paintRoute();else location.hash=hash;}
+function routeProject(id,replace=false){if(db.projects.some(p=>p.id===id)){projectFolds.set(id,true);goPage('#/'+id,replace);}}
 function route(v=view,f=folder?.id,id='',replace=false,anchor='',occurrence='',version=''){
  const dest=db.folders.find(x=>x.id===f);if(!dest)return;
  if(folder?.id!==f){filterOwner='';filterTag='';propertyFilters={};}
@@ -80,7 +81,14 @@ function route(v=view,f=folder?.id,id='',replace=false,anchor='',occurrence='',v
 }
 function openObject(id,anchor=''){const entry=lookup(db,id);if(entry)route(entry.type==='task'&&view==='mine'&&entry.item.folder===folder?.id?'mine':typeView[entry.type],entry.item.folder,id,false,anchor);else notify('Объект недоступен');}
 function closeDialog(){closeFileViewer();if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
-function dismiss(){if(dialogKind.startsWith('assessment')&&location.hash.includes('?assessment='))history.replaceState(null,'',location.hash.split('?')[0]);if(dialogKind.startsWith('decision')&&location.hash.includes('?decision='))history.replaceState(null,'',location.hash.split('?')[0]);if(dialogKind.startsWith('glossary')&&location.hash.includes('?term='))history.replaceState(null,'',location.hash.split('?')[0]);if(dialogKind.startsWith("questions")&&location.hash.includes("?question="))history.replaceState(null,"",location.hash.split("?")[0]);if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}closeDialog();if(objectId)route(view,folder.id,'',true);else lastFocus?.focus?.();}
+function dismiss(){
+ if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}
+ if(Object.hasOwn(projectToolLabels,view)&&/[?](term|assessment|decision|question)=/.test(location.hash)){
+  const hash='#/'+project.id+'/'+(folder?.id||'@')+'/'+view;
+  history.replaceState(null,'',hash);
+ }
+ closeDialog();if(objectId)route(view,folder.id,'',true);else lastFocus?.focus?.();
+}
 function modal(kind,title,content,wide=false){
  if(canvasStrokeGesture)cancelCanvasStroke();if(canvasRotateGesture)cancelCanvasRotation();cancelCanvasInteraction();if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();
  closeFileViewer();
@@ -94,21 +102,29 @@ function paintRoute(){closeDialog();readRoute();render();if(openAssessmentRoute(
 function localStatus(){return damaged?'Ошибка хранилища':'Локальная БД';}
 function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>isActive(t)&&t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
 function sidebar(){
- const tree=db.projects.map(p=>{const active=p.id===project.id;
- return `<div class="project-branch"><div class="navigation-tree-row"><button class="nav-item project-row" data-act="project" ${did(p.id)} ${containerOrderAttrs('project',p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b>${icon(active?'down':'chevron',13)}</button>${navigationPinButton({kind:'project',id:p.id})}</div>${active?folderSidebarTree(p.id):''}</div>`;
+ const tree=db.projects.map(p=>{
+  const active=view!=='person'&&p.id===project.id,expanded=projectExpanded(p.id);
+  return `<div class="project-branch"><div class="navigation-tree-row">
+  <button class="tool project-fold" data-act="project-fold" ${did(p.id)} aria-expanded="${expanded}" aria-label="${expanded?'Свернуть':'Развернуть'} проект ${e(p.title)}">${icon(expanded?'down':'chevron',14)}</button>
+  <button class="nav-item project-row ${active&&view==='project'?'selected':''}" data-act="project" ${did(p.id)} ${containerOrderAttrs('project',p.id)}><span class="project-square ${p.tone==='violet'?'violet':'lime'}"></span><b>${e(p.title)}</b></button>${navigationPinButton({kind:'project',id:p.id})}</div>
+  ${expanded?folderSidebarTree(p.id):''}</div>`;
  }).join('');
- return `<aside class="sidebar"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><div class="side-scroll"><button class="workspace" data-act="team"><span class="workspace-icon">${icon("members",18)}</span><span><b>${e(db.teamName)}</b><small>Команда</small></span>${icon('down',13)}</button>
- <div class="side-label">Рабочее пространство</div>${folder&&activeModules(folder).includes('kanban')?navButton('mine'):''}${folder&&activeModules(folder).includes('calendar')?navButton('calendar'):''}${folder&&activeModules(folder).includes('files')?navButton('files','Файлы проекта'):''}
- ${reviewSidebar()}${questionSidebar()}<button class="nav-item" data-decision="list">${icon("check",16)}<span>Журнал решений</span></button><button class="nav-item" data-term-action="list">${icon("file",16)}<span>Словарь</span></button><button class="nav-item" data-assess="list">${icon("review",16)}<span>Предположения и риски</span></button>${navigationSidebar()}<div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${tool('newproject','plus','Создать проект')}</div>${tree}
- <button class="add-folder" data-act="newfolder">${icon('plus',13)} Новая папка</button></div>
- <div class="side-bottom"><button class="nav-item" data-life-act="manager">${icon('trash',16)} Архив и корзина</button><button class="nav-item" data-act="transfer">${icon('exchange',16)} Импорт и экспорт</button><button class="profile" data-act="team">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Локальный профиль</small></span>${icon('dots',16)}</button></div></aside>`;
+ return `<aside class="sidebar"><button class="brand" data-act="person-home" title="Моя страница"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></button>
+ <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${tool('newproject','plus','Создать проект')}</div>${tree}</div>
+ <div class="side-bottom"><div class="utility-row">
+ <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
+ <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
+ <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
+ ${tool('transfer','exchange','Импорт и экспорт')}<button class="tool" data-storage-act="info" title="Хранилище пространства" aria-label="Хранилище пространства">${icon('folder',16)}</button></div>
+ <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Моя страница</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
 }
 function projectHeader(){
- if(!folder)return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<strong>${e(project.title)}</strong></div><div class="top-actions">${navigationPinButton({kind:'project',id:project.id})}${tool('search','search','Поиск')}</div></header><div class="content" id="content"><section class="empty-project">${empty('folder','В проекте пока нет папок','Создайте папку или перенесите её из другого проекта.')}${btn('newfolder','plus','Создать папку','primary')}</section></div><footer><button type="button" class="storage-status" data-storage-act="info"><i class="status-light"></i>${localStatus()}</button></footer>`;
- const ts=scoped('tasks'),done=ts.filter(t=>taskCompleted(db,t)).length;
- return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs"><span>Проекты</span>${icon('chevron',12)}<span>${e(project.title)}</span>${folderCrumbs(folder)}</div><div class="top-actions">${navigationPinButton({kind:'folder',id:folder.id,view})}<button class="search-trigger" data-act="search">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
- <nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>
- <div class="content" id="content">${bodyView()}</div><footer><button type="button" class="storage-status" data-storage-act="info" title="Хранилище пространства"><i class="status-light"></i>${localStatus()}</button><span>${icon('folder',13)} ${e(folder.title)}</span><span class="footer-progress" ${ts.length&&activeModules(folder).includes("kanban")?"":"hidden"}>${done} из ${ts.length} задач завершено <i><b style="width:${ts.length?done*100/ts.length:0}%"></b></i></span></footer>`;
+ const personal=view==='person',home=view==='project',isTool=Object.hasOwn(projectToolLabels,view);
+ const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${e(project.title)}</button>`;
+ const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
+ const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
+ return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
+ ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
 function render(){
  cancelContainerOrderDrag();
@@ -117,7 +133,7 @@ function render(){
  const previousContent=$('#content'), previousSidebar=$('.side-scroll');
  if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft,dockTop:$('.canvas-dock-body')?.scrollTop||0,treeTop:$('.canvas-tree-list')?.scrollTop||0});
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
- renderedView=folder?folder.id+'/'+view+'/'+layout:'';
+ renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   $('#app').className='start-screen';
   $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><h1>Первый проект</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button></section>`;
@@ -126,6 +142,7 @@ function render(){
  currentUser=person(currentUser).id;
  $('#app').className=(mobileNav?'nav-open ':'')+(collapsed?'collapsed':'');
  $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
+ if(Object.hasOwn(projectToolLabels,view))renderToolPage();
  const tabs=$('.tabs-scroll'),activeTab=tabs?.querySelector('.tab.active');
  if(activeTab&&activeTab.offsetLeft+activeTab.offsetWidth>tabs.clientWidth)tabs.scrollLeft=activeTab.offsetLeft-(tabs.clientWidth-activeTab.offsetWidth)/2;
  const position=viewScroll.get(renderedView);
@@ -134,7 +151,7 @@ function render(){
  if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
  if(view==='canvas'&&position&&$('.canvas-dock-body')){$('.canvas-dock-body').scrollTop=position.dockTop||0;if($('.canvas-tree-list'))$('.canvas-tree-list').scrollTop=position.treeTop||0;}
  if(view==='chat')afterChatRender();
- document.title=(folder?moduleNames[view]+' · ':'')+project.title+' — DreamTeam';
+ document.title=(view==='person'?person(profilePageId).name:((projectToolLabels[view]||moduleNames[view])? (projectToolLabels[view]||moduleNames[view])+' · ':'')+project.title)+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id&&isActive(x));}
 function boardTasks(){
@@ -264,7 +281,7 @@ async function recordAction(type,data,id,form){
  const f=folder?.id,parentProject=project?.id, targetId=id||uid(), newFolderId=uid();
  const write=type==='note'?fn=>canvasTransaction(f,fn):alter;
  const ok=await write(d=>{
-  if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Канбан'});return;}
+  if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',participantIds:[currentUser],tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Канбан'});return;}
   if(type==='folder'){createWorkspaceFolder(d,{id:targetId,title:data.title,sprint:data.sprint},form?.folderTargetPlan||makeFolderTargetPlan(d,parentProject));return;}
   const old=id?lookup(d,id)?.item:null;if(id&&!old)throw Error('Объект уже удалён.');
   if(old){requireActive(old);if(old.folder!==editBase.expected.folder||(old.lifecycleRev||0)!==(editBase.expected.lifecycleRev||0))throw Error('Объект перемещён или изменил состояние. Откройте редактор заново.');}
@@ -298,7 +315,7 @@ async function recordAction(type,data,id,form){
   }else if(type==='event'){d.events.push({id:targetId,folder:f,links:[],body:'',remind:0,time:'12:00',...data});}
  });
  if(!ok)return;closeDialog();
- if(type==='project'||type==='folder')route('kanban',type==='project'?newFolderId:targetId);
+ if(type==='project')routeProject(targetId);else if(type==='folder')route('kanban',targetId);
  else if(id)openObject(id);
  else{if(type==='event')month=new Date(data.day+'T12:00:00');route(type==='task'&&view==='mine'?'mine':typeView[type],f);}
  notify(id?'Изменения сохранены':'Создано');
@@ -331,8 +348,11 @@ document.addEventListener('click',async ev=>{
  case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
  case 'nav':filterOwner='';filterTag='';propertyFilters={};route(b.dataset.view);break;
  case 'project':routeProject(id);break;
+ case 'project-fold':projectFolds.set(id,!projectExpanded(id));render();break;
+ case 'person-home':goPage('#/@person/'+(id||currentUser));break;
+ case 'project-settings':projectSettings();break;
  case 'container-project-order':containerOrderShow('project',project.id);break;
- case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else route('kanban',id);break;
+ case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else{closedFolders.delete(id);route(activeModules(db.folders.find(f=>f.id===id))[0],id);}break;
  case 'newproject':editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
@@ -345,7 +365,7 @@ document.addEventListener('click',async ev=>{
  case 'open':openObject(id,b.dataset.anchor||'');break;
  case 'edit':if(!isActive(lookup(db,id)?.item)){notify('Сначала верните объект в работу.');break;}if(lookup(db,id).type==='document')documentEditor(id);else editor(lookup(db,id).type,id);break;
  case 'team':showTeam();break;
- case 'profile':currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();render();{const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}break;
+ case 'profile':currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();if(view==='person')goPage('#/@person/'+id);else render();{const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}break;
  case 'search':searchModal();break;
  case 'addlink':searchModal(id);break;
  case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const ref=lookup(d,src),item=requireActive(ref?.item);if(!lookup(d,id)||lookup(d,id).item.deletedAt)throw Error('Объект недоступен');if(!item.links.includes(id)){if(ref.type==='document')commitDocument(d,{...item,links:[...item.links,id]},item.revision,{actor:currentUser,restoreLinks:true,reason:'Добавление связи'});else item.links.push(id);}})){render();detail(src);notify('Связь добавлена');}break;}
@@ -375,7 +395,7 @@ document.addEventListener('click',async ev=>{
  }
 });
 document.addEventListener('submit',async ev=>{
- if(ev.target.matches('#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
+ if(ev.target.matches('#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
  const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
  const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
  if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)){notify('Введите текст');return;}

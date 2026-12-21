@@ -25,7 +25,7 @@ function buildWorkspaceImport(current,plan){
  const group=(folderId,id)=>groupMaps.get(folderId)?.get(id)||id;
  for(const p of source.projects){
   let dest=result.projects.find(x=>x.id===mapped(p.id));
-  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.decisions;delete dest.assessments;result.projects.push(dest);}
+  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.decisions;delete dest.assessments;if(dest.participantIds)dest.participantIds=dest.participantIds.map(person);result.projects.push(dest);}
   if(p.decisions?.length){
    const incoming=structuredClone(p.decisions),local=new Map((dest.decisions||[]).map(r=>[r.id,r]));
    for(const r of incoming){

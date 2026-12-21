@@ -53,18 +53,21 @@ function reviewAreaDialog(button){
    panel.querySelector('[data-close]').disabled=false;return;
   }
   panel.close();
-  if(dialogKind==='review')reviewPaint();else if(button.isConnected)button.closest('.review-buttons').outerHTML=reviewWatchButton(key);
+  if(view==='review'&&!dlg.open)reviewPaint();else if(button.isConnected)button.closest('.review-buttons').outerHTML=reviewWatchButton(key);
  };
 }
 function reviewList(){
- mobileNav=false;render();
- modal('review','Что изменилось · '+project.title,`<div class="qa-filters" id="review-filters">
+ mountTool(`<div class="qa-filters" id="review-filters">
  ${select('mode','Показать',[['unread','Непрочитанные'],['all','Все изменения'],['later','Отложенные'],['muted','Отключённые источники']],'unread')}
  ${select('focus','Подборка',[['','Весь проект'],['work','Касается моей работы'],['needs','Нужен мой ответ'],['requirements','Изменились требования'],['versions','Новые версии связанных материалов'],['important','Важные'],['watch','Подписки']],'')}
  ${select('kind','Объект',[['','Все типы'],...Object.entries(reviewTypes)],'')}
  ${select('change','Событие',[['','Все события'],...['Создание','Проект',...Object.keys(reviewFields)].map(k=>[k,k])],'')}
  ${input('since','Начиная с','','date')}</div>
- <div id="review-results"></div><small class="muted">Последние ${reviewLimit} событий пространства с момента установки обновления. Важные — подписки, упоминания и запросы ответа.</small>`,true);
+ <div id="review-results"></div><small class="muted">Последние ${reviewLimit} событий пространства с момента установки обновления. Важные — подписки, упоминания и запросы ответа.</small>`);
+ if(new URLSearchParams(location.hash.split('?')[1]).has('week')){
+  $('#review-filters [name=mode]').value='all';
+  $('#review-filters [name=since]').value=nearDay(-6);
+ }
  $('#review-filters').oninput=ev=>{
   if(ev.target.name==='since'&&ev.target.value)$('#review-filters [name=mode]').value='all';
   reviewPaint();
@@ -73,7 +76,7 @@ function reviewList(){
 }
 function reviewPaint(){
  const root=$('#review-results');if(!root)return;
- const filters=Object.fromEntries(Array.from(dlg.querySelectorAll('#review-filters [name]'),x=>[x.name,x.value]));
+ const filters=Object.fromEntries(Array.from(document.querySelectorAll('#review-filters [name]'),x=>[x.name,x.value]));
  if(filters.since)filters.since=new Date(filters.since+'T00:00:00').getTime();
  const rows=reviewFilter(reviewRows(db,reviewJournal,currentUser,project.id),filters);
  const groups=new Map();
@@ -115,7 +118,7 @@ function reviewOpen(id){
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-review]');if(!b||b.disabled)return;
  const action=b.dataset.review;
- if(action==='list'){reviewList();return;}
+ if(action==='list'){openProjectTool('review');return;}
  if(action==='area'){reviewAreaDialog(b);return;}
  const watch=action==='watch',ids=watch?[b.dataset.key]:b.dataset.ids.split(',');
  const actor=currentUser,pid=project.id,scope=db.settings?.navigationScopeId||'local';
@@ -129,9 +132,9 @@ document.addEventListener('click',async ev=>{
   reviewUpdate(journal,actor,action==='open'?'read':action,ids,on);
  },false,true);
  b.disabled=false;
- if(!ok||!b.isConnected||!dlg.open||currentUser!==actor||project.id!==pid)return;
- const side=document.querySelector('[data-review=list]');if(side)side.outerHTML=reviewSidebar();
+ if(!ok||!b.isConnected||currentUser!==actor||project.id!==pid)return;
+ refreshToolCounters();
  if(action==='open'){reviewOpen(ids[0]);return;}
- if(dialogKind==='review')reviewPaint();else if(watch)b.closest('.review-buttons').outerHTML=reviewWatchButton(ids[0]);
+ if(view==='review'&&!dlg.open)reviewPaint();else if(watch)b.closest('.review-buttons').outerHTML=reviewWatchButton(ids[0]);
 });
 

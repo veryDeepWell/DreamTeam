@@ -36,21 +36,20 @@ function termUses(p,id){
  return result;
 }
 function termList(){
- if(location.hash.includes('?term='))history.replaceState(null,'',location.hash.split('?')[0]);
- modal('glossary','Словарь · '+project.title,`<div class="detail-tools"><button class="btn primary" data-term-action="new">Добавить термин</button></div>
- <label>Поиск<input id="term-search" type="search" placeholder="Термин, сокращение, тег или определение"></label><div id="term-results" class="result-list"></div>`,true);
+ mountTool(`<div class="detail-tools"><button class="btn primary" data-term-action="new">Добавить термин</button></div>
+ <label>Поиск<input id="term-search" type="search" placeholder="Термин, сокращение, тег или определение"></label><div id="term-results" class="result-list"></div>`);
  const search=$('#term-search');
  search.oninput=()=>$('#term-results').innerHTML=termResults(project,search.value.trim().toLowerCase()).join('')||'<p class="muted">Терминов нет</p>';
- search.oninput();search.focus();
+ search.oninput();
 }
 function termUrl(pid,id){return '#/'+pid+'?term='+id;}
 function termGo(pid,id){
- const hash=termUrl(pid,id);
+ const hash=toolRecordUrl('glossary',pid,termUrl(pid,id));
  if(location.hash===hash)openTermRoute();else location.hash=hash;
 }
 function openTermRoute(){
  const [path,query]=location.hash.split('?'),id=new URLSearchParams(query).get('term');
- if(!project||!id||path!=='#/'+project.id)return false;
+ if(!project||!id||path.split('/')[1]!==project.id||objectId)return false;
  const t=project.glossary?.find(t=>t.id===id);
  if(!t){modal('glossary-missing','Термин недоступен','В этом проекте нет такого термина.');return true;}
  const uses=termUses(project,id),stamp=v=>e(person(v.actor).name)+' · '+new Date(v.at).toLocaleString('ru-RU');
@@ -104,7 +103,7 @@ function termEditor(id){
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-term-action]');if(!b)return;
  const {termAction:action,term,project:pid}=b.dataset;
- if(action==='list'){mobileNav=false;render();termList();}
+ if(action==='list'){openProjectTool('glossary');}
  if(action==='open')termGo(pid,term);
  if(action==='edit'||action==='new')termEditor(term);
  if(action==='url'||action==='token'){

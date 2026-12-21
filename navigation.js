@@ -19,7 +19,7 @@ function navigationPaint(){
  for(const b of document.querySelectorAll('[data-navigation-pin]')){try{const ref=JSON.parse(b.dataset.navigationPin),pinned=navigationPinned(ref),label=(pinned?'Убрать из избранного: ':'В избранное: ')+navigationTarget(db,ref).title;b.setAttribute('aria-pressed',String(pinned));b.setAttribute('aria-label',label);b.title=label;}catch{}}
  if(dlg.open&&dialogKind==='personal-navigation'&&navigationListUi)navigationPaintList();
 }
-function navigationOpen(ref){const target=navigationTarget(db,ref);if(!target.available){notify(target.reason);return;}closeDialog();if(!target.folderId){routeProject(target.projectId);return;}route(target.view,target.folderId,target.objectId,false,ref.anchor||'',ref.occurrence||'',ref.version||'');}
+function navigationOpen(ref){const target=navigationTarget(db,ref);if(!target.available){notify(target.reason);return;}closeDialog();if(ref.kind==='project'||!target.folderId){routeProject(target.projectId);return;}route(target.view,target.folderId,target.objectId,false,ref.anchor||'',ref.occurrence||'',ref.version||'');}
 function navigationShowList(kind){
  navigationListUi={kind,query:'',personId:currentUser,scopeId:navigationScopeId()};modal('personal-navigation',kind==='favorites'?'Избранное':'Недавние переходы',`<p class="muted">${e(person(currentUser).name)} · локальный профиль. ${kind==='favorites'?'До 100 записей, порядок задаётся стрелками.':'Последние 20 переходов, включая выбранные версии файлов и документов.'}</p><input type="search" id="navigation-query" placeholder="Название или проект…" aria-label="Поиск в персональной навигации"><div id="navigation-rows"></div>${kind==='recent'?'<button type="button" class="btn" data-navigation-act="clear">Очистить недавние</button>':''}`,true);navigationPaintList();$('#navigation-query').focus();
 }
@@ -33,7 +33,7 @@ function navigationPaintList(){
 function navigationScheduleRecent(ref){
  if(!validNavigationRef(ref)||!navigationTarget(db,ref).available)return;clearTimeout(navigationRecentTimer);const personId=currentUser,scopeId=navigationScopeId(),at=Date.now();navigationRecentTimer=setTimeout(()=>{navigationRecentTimer=0;navigationWrite((state,id)=>navigationRemember(state,id,ref,at),{silent:true,personId,scopeId});},180);
 }
-function navigationCurrentRef(){return objectId?{kind:'object',id:objectId,...(objectAnchor?{anchor:objectAnchor}:{}),...(eventOccurrence?{occurrence:eventOccurrence}:{}),...(fileVersionId?{version:fileVersionId}:{})}:folder?{kind:'folder',id:folder.id,view}:null;}
+function navigationCurrentRef(){return objectId?{kind:'object',id:objectId,...(objectAnchor?{anchor:objectAnchor}:{}),...(eventOccurrence?{occurrence:eventOccurrence}:{}),...(fileVersionId?{version:fileVersionId}:{})}:folder&&!Object.hasOwn(projectToolLabels,view)?{kind:'folder',id:folder.id,view}:null;}
 function initPersonalNavigation(){
  navigationRead();
  document.addEventListener('click',async ev=>{try{

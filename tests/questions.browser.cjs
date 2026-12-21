@@ -11,7 +11,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-question-form=create] button.primary');await page.waitForSelector('.qa-card');
  const url=page.url();assert.match(url,/question=/);
  await page.evaluate(()=>sessionStorage.setItem('dt-profile','alex'));await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
- await page.waitForSelector('[data-qa=list] small');await page.click('[data-qa=list]');await page.selectOption('[name=target]','mine');await page.click('[data-qa=show]');
+ await page.click('.module-settings');await page.click('#modules-form [data-tool=questions]');await page.waitForSelector('[data-unread=questions]:visible');await page.selectOption('[name=target]','mine');await page.click('[data-qa=show]');
  for(const text of ['South','North']){
   await page.fill('.qa-card textarea',text);await page.click('.qa-card button.primary');await page.waitForSelector('article.focused:has-text("'+text+'")');
  }

@@ -24,13 +24,13 @@ function questionOptions(){
 function questionList(){
  const rows=project.questions||[],people=db.people.map(p=>[p.id,p.name]);
  const links=[...new Set(rows.flatMap(q=>q.links))].map(id=>[id,questionLabel(id)]);
- modal('questions','Вопросы · '+project.title,`<div class="detail-tools"><button class="btn primary" data-qa="new">Задать вопрос</button></div>
+ mountTool(`<div class="detail-tools"><button class="btn primary" data-qa="new">Задать вопрос</button></div>
  <div class="qa-filters"><label>Поиск<input type="search" placeholder="Вопрос или ответ"></label>
  ${select('status','Статус',[['','Все'],...['Открыт','Есть ответ','Решён'].map(x=>[x,x])],'')}
  ${select('target','Адресат',[['','Все'],['mine','Мне'],...questionOptions()],'')}
  ${select('author','Автор',[['','Все'],...people],'')}
- ${select('object','Связь',[['','Все объекты'],...links],'')}</div><div class="result-list" id="qa-results"></div>`,true);
- const filters=dlg.querySelector('.qa-filters');
+ ${select('object','Связь',[['','Все объекты'],...links],'')}</div><div class="result-list" id="qa-results"></div>`);
+ const filters=$('#tool-page .qa-filters');
  function paint(){
   const [query,status,target,author,object]=Array.from(filters.querySelectorAll('input,select'),x=>x.value);
   const matches=rows.filter(q=>(!status||questionStatus(q)===status)&&(!author||q.owner===author)&&(!object||q.links.includes(object))&&
@@ -65,7 +65,7 @@ function questionNew(link){
  };
 }
 function questionHash(pid,id,answer='',permanent=false){
- const context=!permanent&&folder?.project===pid?'/'+folder.id+'/'+view:'';
+ const context=!permanent&&view==='questions'&&folder?.project===pid?'/'+folder.id+'/questions':'';
  return '#/'+pid+context+'?question='+id+(answer?'&answer='+answer:'');
 }
 function openQuestionRoute(){
@@ -74,7 +74,8 @@ function openQuestionRoute(){
  const q=project.questions?.find(x=>x.id===id),focus=params.get('answer');
  if(!q||focus&&!q.answers.some(a=>a.id===focus)){modal('questions-missing','Ссылка недоступна','Вопрос или ответ отсутствует в этом проекте.');return true;}
  try{localStorage.setItem(questionKey(q),String(q.answers.length+1));}catch{}
- const nav=document.querySelector('[data-qa=list].nav-item');if(nav)nav.outerHTML=questionSidebar();
+ refreshToolCounters();
+ $('#tool-page .qa-filters')?.oninput?.();
  const selected=questionChoice(q),target=makeFolderTargetPlan(db,project.id);
  const copy=id=>`<button class="btn" type="button" data-qa="copy" data-q="${q.id}" data-answer="${id}">${icon('link',14)} Ссылка на ${id?'ответ':'вопрос'}</button>`;
  const answers=[...q.answers].sort((a,b)=>Number(b.id===selected)-Number(a.id===selected));
@@ -117,7 +118,7 @@ document.addEventListener('click',async ev=>{
   if(location.hash===hash)openQuestionRoute();else location.hash=hash;
  }else if(qa==='list'){
   if(location.hash.includes('?question='))history.replaceState(null,'',location.hash.split('?')[0]);
-  mobileNav=false;render();questionList();
+  openProjectTool('questions');
  }
  else if(qa==='new')questionNew(link);
 });

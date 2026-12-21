@@ -7,11 +7,11 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.goto(base);await ready(page);await page.evaluate(async()=>{const d=seed();for(const id of ['p','q','r'])d.projects.push({id,title:'Проект '+id,description:''});for(const [id,parentId,title] of [['a','','Альфа'],['x','a','Первая подпапка'],['b','','Бета'],['y','a','Вторая подпапка'],['z','','Зета']])d.folders.push({id,project:'p',...(parentId?{parentId}:{}),title,sprint:'',modules:[...moduleKeys],canvasViewport:{x:12,y:34,zoom:1.2}});for(const f of d.folders)d.notes.push({id:'note-'+f.id,folder:f.id,title:f.title,body:'Content',links:['note-a'],color:'mint',x:20,y:20});await workspaceStorage.replace(packWorkspace(d));});
  await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
  const tools=['review','questions','decisions','glossary','assessments'];
- const checkHeight=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight===innerHeight&&Math.abs(document.querySelector('footer').getBoundingClientRect().bottom-innerHeight)<1));
+ const checkHeight=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight===innerHeight&&Math.abs(document.querySelector('main').getBoundingClientRect().bottom-innerHeight)<1));
  await checkHeight();
  for(const key of tools){
   await page.click('.module-settings');await page.click('#modules-form [data-tool='+key+']');
-  await page.waitForFunction(()=>dlg.open&&dialogKind!=='modules');await page.keyboard.press('Escape');
+  await page.waitForFunction(k=>view===k&&!dlg.open,key);await page.goBack();await page.waitForSelector('.module-settings');
  }
  await page.click('.module-settings');
  for(const key of tools)await page.check('[name=tool_'+key+']');
@@ -26,13 +26,13 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    await page.click('.tabs [data-view='+key+']');await page.waitForFunction(k=>view===k,key);await checkHeight();
   }
   for(const key of tools){
-   await page.click('.tabs [data-tool='+key+']');await page.waitForFunction(()=>dlg.open);
-   await page.keyboard.press('Escape');await checkHeight();
+   await page.click('.tabs [data-tool='+key+']');await page.waitForFunction(k=>view===k&&!dlg.open,key);
+   await page.waitForSelector('#tool-page h1');await checkHeight();
   }
   const rect=await page.locator('.module-settings').boundingBox();assert.ok(rect.x>=0&&rect.x+rect.width<=width);
  }
  await page.click('.module-settings');await page.uncheck('[name=tool_questions]');await page.click('#modules-form .primary');
  await page.waitForSelector('.tabs [data-tool=questions]',{state:'detached'});
- assert.equal(await page.locator('.sidebar [data-qa=list]').count(),1);
+ assert.equal(await page.locator('.sidebar [data-qa=list],footer,.workspace').count(),0);
  assert.deepEqual(errors,[]);console.log('PASS sections: five tools, settings, per-folder tabs, reload and no page overflow across seven views on desktop/mobile.');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

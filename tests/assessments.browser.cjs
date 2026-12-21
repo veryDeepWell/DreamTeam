@@ -9,8 +9,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.evaluate(async()=>{await alter(d=>d.people.push({id:'alex',name:'Alex',initials:'A',tone:'lime'}));openObject('note-a');});
  const submit=async()=>{await page.click('#assessment-form button.primary');await page.waitForSelector('[data-assess=edit]');};
  await page.click('[data-assess=from]');await page.fill('[name=title]','Guard sees player');await page.fill('[name=method]','Test in lobby');
- await page.selectOption('[name=owner]','alex');await page.selectOption('[name=pin]','@note-a');await page.fill('[name=due]','2020-01-01');await submit();
- const url=page.url();assert.match(url,/assessment=/);await page.click('[data-assess=edit]');await page.selectOption('[name=state]','refuted');
+ await page.selectOption('#assessment-form [name=owner]','alex');await page.selectOption('[name=pin]','@note-a');await page.fill('[name=due]','2020-01-01');await submit();
+ const url=page.url();assert.match(url,/assessment=/);await page.click('[data-assess=edit]');await page.selectOption('#assessment-form [name=state]','refuted');
  assert.ok(await page.evaluate(()=>!document.querySelector('#assessment-form').checkValidity()));
  for(const key of ['result','evidence','source'])await page.fill('[name='+key+']',key+' 1');
  await submit();assert.equal(page.url(),url);await page.reload();await ready(page);await page.waitForSelector('.qa-card details');

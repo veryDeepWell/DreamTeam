@@ -12,13 +12,13 @@ function activeModules(f){return f?.modules || ['kanban'];}
 const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Предположения и риски'};
 const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
- return (f.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'}" data-act="project-tool" data-tool="${key}">${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
+ return (f?.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
 }
 function openProjectTool(key){
- const show={review:reviewList,questions:questionList,decisions:decisionList,glossary:termList,assessments:assessmentList}[key];
  if(!Object.hasOwn(projectToolLabels,key))return;
- if(mobileNav){mobileNav=false;render();}
- show();
+ if(view===key&&dlg.open){dismiss();render();return;}
+ if(folder?.projectTools?.includes(key))route(key,folder.id);
+ else goPage('#/'+project.id+'/@/'+key);
 }
 function moduleSettings(){
  const enabled=activeModules(folder);

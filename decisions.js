@@ -2,7 +2,7 @@
 const decisionNotice='<p class="muted">Локальный режим · Профили и решения без серверного подтверждения личности.</p>';
 function decisionUrl(pid,id){return '#/'+pid+'?decision='+id;}
 function decisionGo(pid,id){
- const hash=decisionUrl(pid,id);
+ const hash=toolRecordUrl('decisions',pid,decisionUrl(pid,id));
  if(location.hash===hash)openDecisionRoute();else location.hash=hash;
 }
 function decisionButton(action,label,id=''){
@@ -24,14 +24,12 @@ function decisionMatches(p,query){
  return (p.decisions||[]).filter(r=>[r.title,r.body,r.reason,r.options,r.revisit,r.context].some(x=>x.toLowerCase().includes(query)));
 }
 function decisionList(){
- mobileNav=false;render();
- if(location.hash.includes('?decision='))history.replaceState(null,'',location.hash.split('?')[0]);
- modal('decisions','Журнал решений · '+project.title,`${decisionNotice}
+ mountTool(`${decisionNotice}
  <button class="btn primary" data-decision="new">Предложить решение</button>
  <div class="qa-filters" id="decision-filters"><label>Поиск<input type="search" placeholder="Вопрос, решение, обоснование"></label>
  ${select('state','Состояние',[['','Все'],...Object.entries(decisionStates)],'')}
  ${select('member','Автор или участник',[['','Все'],...db.people.map(x=>[x.id,x.name])],'')}</div>
- <div id="decision-results" class="result-list"></div>`,true);
+ <div id="decision-results" class="result-list"></div>`);
  const filters=$('#decision-filters');
  function paint(){
   const [query,state,member]=Array.from(filters.querySelectorAll('input,select'),x=>x.value.trim());
@@ -83,7 +81,7 @@ function decisionEditor(action,id){
 }
 function openDecisionRoute(){
  const [path,query]=location.hash.split('?'),id=new URLSearchParams(query).get('decision');
- if(!project||!id||path!=='#/'+project.id)return false;
+ if(!project||!id||path.split('/')[1]!==project.id||objectId)return false;
  const list=project.decisions||[],r=list.find(x=>x.id===id);
  if(!r){modal('decision-missing','Решение недоступно','В этом проекте нет такой записи.');return true;}
  const state=decisionState(r),old=list.find(x=>x.id===r.previous),next=list.filter(x=>x.previous===id);
@@ -124,7 +122,7 @@ function openDecisionRoute(){
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-decision]');if(!b)return;
  const {decision:action,id,project:pid}=b.dataset;
- if(action==='list')decisionList();
+ if(action==='list')openProjectTool('decisions');
  else if(action==='open')decisionGo(pid,id);
  else if(action==='copy'){
   const url=new URL(decisionUrl(project.id,id),location.href).href;
