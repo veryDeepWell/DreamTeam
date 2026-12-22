@@ -1,0 +1,37 @@
+.rp-block{padding:10px;border:1px solid var(--line);border-radius:8px;margin:10px 0}
+.rp-block [hidden],#rp-operations[hidden],.rp-viewbar [hidden],#rp-operations button[hidden]{display:none}
+.rp-block textarea{width:100%;margin-top:8px;resize:vertical}
+.rp-rich .detail-tools,.rp-viewbar,#rp-operations,#rp-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rp-rich [data-kind]{min-width:120px;flex:1}
+.rp-rich [data-preview]{padding:12px;border-left:2px solid var(--lime);overflow-wrap:anywhere}
+.rp-viewbar{align-items:flex-end;margin-bottom:12px}
+.rp-viewbar label{min-width:160px;max-width:340px;flex:1}
+#rp-bulk{margin:16px 0 6px}
+.rp-name{display:flex;align-items:center;gap:10px;min-width:215px}
+#rp-results .trial-table :is(td,th){text-align:left}
+#rp-results .rp-name .result{text-align:left;padding:8px;white-space:normal;overflow-wrap:anywhere}
+.rp-checklist{max-height:200px;overflow:auto}
+#rp-columns .detail-tools{flex-wrap:wrap}
+.rp-name input[type=checkbox]{flex-shrink:0;width:16px;height:16px;accent-color:var(--lime)}
+.rp-page{max-width:980px;margin:auto;overflow-wrap:anywhere}
+.rp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px}
+.rp-box,.rp-phone{min-width:0;border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+.rp-box summary{cursor:pointer;color:var(--lime);padding:5px 0}
+.rp-box p,.rp-box pre,#report-form pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 16px}
+.rp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.rp-field{grid-column:1/-1;min-width:0}
+.rp-field.half{grid-column:span 1}
+.rp-field[hidden]{display:none}
+.rp-field h3{margin:12px 0 0;border-bottom:1px solid var(--line);padding-bottom:8px}
+.rp-field small,.rp-box small{color:var(--muted)}
+.rp-field [role=alert]{color:#ff997e}
+.rp-phone{max-width:375px;margin-inline:auto}
+.rp-phone .rp-grid{display:block}
+.rp-phone .rp-field{margin:12px 0}
+.rp-bar{margin-top:16px;justify-content:flex-end}
+.rp-options .detail-tools{align-items:flex-end}
+.rp-options label{flex:1}
+#rp-filters label{min-width:120px}
+#rp-results .result{width:100%}
+#report-form fieldset{min-width:0}
+@media(max-width:680px){.rp-grid{display:block}.rp-field{margin:12px 0}.rp-page .detail-tools{flex-wrap:wrap}}

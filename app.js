@@ -83,6 +83,7 @@ function openObject(id,anchor=''){const entry=lookup(db,id);if(entry)route(entry
 function closeDialog(){closeFileViewer();if(dlg.open)dlg.close();dialogKind='';if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}}
 function dismiss(){
  if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}
+ if(view==='project'&&location.hash.includes('?assessment='))history.replaceState(null,'','#/'+project.id);
  if(Object.hasOwn(projectToolLabels,view)&&/[?](term|assessment|decision|question)=/.test(location.hash)){
   const hash='#/'+project.id+'/'+(folder?.id||'@')+'/'+view;
   history.replaceState(null,'',hash);
@@ -151,6 +152,7 @@ function render(){
  if(view==='canvas'){paintCanvas();paintCanvasTools();paintCanvasDrawing();paintCanvasTransform();paintCanvasLayout();}else{cancelCanvasStroke();cancelCanvasRotation(false);cancelCanvasInteraction(false);if(canvasLayoutDraft||canvasAutoDraft)cancelCanvasLayout();}
  if(view==='canvas'&&position&&$('.canvas-dock-body')){$('.canvas-dock-body').scrollTop=position.dockTop||0;if($('.canvas-tree-list'))$('.canvas-tree-list').scrollTop=position.treeTop||0;}
  if(view==='chat')afterChatRender();
+ if(view==='reports')rpMountList();
  document.title=(view==='person'?person(profilePageId).name:((projectToolLabels[view]||moduleNames[view])? (projectToolLabels[view]||moduleNames[view])+' · ':'')+project.title)+' — DreamTeam';
 }
 function scoped(key){return db[key].filter(x=>x.folder===folder.id&&isActive(x));}
@@ -162,7 +164,7 @@ function boardTasks(){
   &&custom.every(d=>t[d.id]===propertyFilters[d.id])&&boardTaskMatches(db,t,extra,today));
 }
 function card(t){
- const s=boardState();return `<article class="task ${taskCompleted(db,t)?'completed':''} ${s.selected.has(t.id)?'is-selected':''}" draggable="${!s.selecting}" data-card="${t.id}">${boardSelectionBox(t)}<button class="card-open" data-act="open" ${did(t.id)}><h3>${e(t.title)}</h3>${fieldSummary('task',t)}</button></article>`;
+ const s=boardState();return `<article class="task ${taskCompleted(db,t)?'completed':''} ${s.selected.has(t.id)?'is-selected':''}" draggable="${!s.selecting}" data-card="${t.id}">${boardSelectionBox(t)}<button class="card-open" data-act="open" ${did(t.id)}><h3>${e(t.title)}${riskFlag(t)}</h3>${fieldSummary('task',t)}</button></article>`;
 }
 function boards(){
  const ts=boardTasks(),selection=boardSelectionControls(ts);const filters=Boolean(filterOwner||filterTag||Object.keys(propertyFilters).length||boardFiltersActive());
@@ -178,6 +180,7 @@ function bodyView(){
  if(view==='graph')return graphView();
  if(view==='documents')return documentsView();
  if(view==='canvas')return canvasView();
+ if(view==='reports')return reportScreen();
  if(view==='chat')return chatScreen();
  const files=scoped('files');
  return heading('Файлы проекта',btn('samples','file','Из образца')+btn('upload','upload','Загрузить','primary'),'folder',files.length)+`<p class="upload-limit">До 1,5 МБ на файл · Оригиналы и версии в пространстве: ${fileSize(db.files.reduce((sum,f)=>sum+(f.size||0)+(f.versions||[]).reduce((n,v)=>n+(v.size||0),0),0))} · Хранение в этом браузере, место проверяется при сохранении</p><input type="file" multiple id="upload" hidden><div class="file-grid">${files.map(f=>`<button class="file-tile" data-act="open" ${did(f.id)}><div class="file-thumb">${Object.hasOwn(assetPaths,f.asset)?`<img src="${assetPaths[f.asset]}" alt="">`:icon('file',40)}</div><strong>${e(f.title)}</strong><small class="muted">${(f.versions||[]).length+1} верс.</small>${fieldSummary("file",f)}</button>`).join('')}</div>${files.length?'':empty('folder','Папка пока пуста','Загрузите файлы с устройства.')}`;
@@ -229,7 +232,7 @@ function detail(id){
  if(t.deletedAt){deletedObjectDetail(id);return;}
  if(type==='document'&&documentVersionId){openDocumentVersion(id,documentVersionId);return;}
  let content=lifeStateBanner(t);
- content+=fieldSummary(type,t,false);
+ content+=riskFlag(t)+fieldSummary(type,t,false);
  if(type==='note'&&t.canvasKind)content+=`<div class="canvas-detail-preview" style="aspect-ratio:${t.width}/${t.height}">${canvasElementVisual(t)}</div>`;
  if(type==='note'&&t.body)content+=`<p class="description">${termInline(t.body,t.folder)}</p>`;
  if(type==='note')content+=canvasFrameDetail(t);
@@ -243,7 +246,7 @@ function detail(id){
  const back=[];for(const key of Object.values(collections))for(const x of db[key])if(!x.deletedAt&&x.id!==id&&objectLinks(db,x).includes(id))back.push(x.id);
  content+=`<div class="detail-tools">${reviewWatchButton(reviewKey(type,t.id))}${navigationPinButton({kind:'object',id:t.id})}${fieldsButton()}${type==='task'&&isActive(t)?'<button type="button" class="btn" data-board-act="copy" '+did(id)+'>Копировать</button>':''}${isActive(t)&&(type!=='message'||t.owner===currentUser)?btn('edit','edit',type==='event'&&t.recurrence?'Изменить серию':'Изменить','',did(id)):''}${btn('copylink','link','Скопировать ссылку','',did(id))}${lifeObjectTools(id)}</div>`;
  if(type==='task'&&hasField(type,'checks'))content+=`<section class="detail-section"><h3>Чек-лист</h3>${t.checks.map((c,i)=>`<label class="check"><input type="checkbox" data-act="check" ${did(id)} data-index="${i}" ${c.done?'checked':''}>${e(c.text)}</label>`).join('')}<form class="inline-form" data-extra="check" ${did(id)}><input name="text" required maxlength="250" aria-label="Новый пункт" placeholder="Новый пункт"><button class="btn">${icon('plus',14)}</button></form></section>`;
- content+=assessmentBacklinks(t)+decisionBacklinks(t)+termBacklinks(t)+questionBacklinks(t)+`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
+ content+=reportContext(t)+assessmentBacklinks(t)+decisionBacklinks(t)+termBacklinks(t)+questionBacklinks(t)+`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
  if(type==='task'&&hasField(type,'comments'))content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${e(person(c.owner).name)}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
  modal('detail',type==='event'&&eventOccurrence?calendarOccurrence(t,eventOccurrence)?.title||t.title:t.title||'Сообщение',content,type==='file'||type==='document'||type==='event');
  if(type==='file'){mountFileViewer(t,fileVersionId);if(!fileVersionId||fileVersionId===fileSnapshot(t).id){$('#file-preview').insertAdjacentHTML('beforeend',(isActive(t)&&editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'')+(/\.md$/i.test(t.title)&&typeof t.base64==='string'?`<button class="btn" data-doc-act="from-file" ${did(t.id)}>Создать документ из Markdown</button>`:''));}}
@@ -320,16 +323,19 @@ async function recordAction(type,data,id,form){
  else{if(type==='event')month=new Date(data.day+'T12:00:00');route(type==='task'&&view==='mine'?'mine':typeView[type],f);}
  notify(id?'Изменения сохранены':'Создано');
 }
+async function prepareUploads(files,targetFolder,actor){
+  if([...files].some(f=>f.size>1500000))throw Error('Лимит локального прототипа — 1,5 МБ на файл.');
+  if([...files].reduce((n,f)=>n+f.size,0)>3500000)throw Error('Для этой загрузки слишком много данных. Выберите меньше файлов.');
+  return Promise.all([...files].map(async f=>{
+   const bytes=new Uint8Array(await f.arrayBuffer());let bin='';
+   for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
+   return {id:uid(),folder:targetFolder,title:f.name,mime:f.type||'application/octet-stream',size:f.size,base64:btoa(bin),links:[],fileRevision:1,versionId:uid(),versionAt:Date.now(),versionOwner:actor,versionReason:'Загрузка файла',versions:[]};
+  }));
+}
 async function uploadFiles(files){
  const targetFolder=folder.id;
  try{
-  if([...files].some(f=>f.size>1500000))throw Error('Лимит локального прототипа — 1,5 МБ на файл.');
-  if([...files].reduce((n,f)=>n+f.size,0)>3500000)throw Error('Для этой загрузки слишком много данных. Выберите меньше файлов.');
-  const added=await Promise.all([...files].map(async f=>{
-   const bytes=new Uint8Array(await f.arrayBuffer());let bin='';
-   for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
-   return {id:uid(),folder:targetFolder,title:f.name,mime:f.type||'application/octet-stream',size:f.size,base64:btoa(bin),links:[],fileRevision:1,versionId:uid(),versionAt:Date.now(),versionOwner:currentUser,versionReason:'Загрузка файла',versions:[]};
-  }));
+  const added=await prepareUploads(files,targetFolder,currentUser);
   if(added.length&&await alter(d=>{d.files.push(...added);})){render();notify('Загружено файлов: '+added.length);}
  }catch(err){notify(err.message);}
 }
@@ -395,7 +401,7 @@ document.addEventListener('click',async ev=>{
  }
 });
 document.addEventListener('submit',async ev=>{
- if(ev.target.matches('#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
+ if(ev.target.matches('#report-form,#qa-form,#trial-form,#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
  const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
  const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
  if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)){notify('Введите текст');return;}

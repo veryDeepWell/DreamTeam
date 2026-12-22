@@ -43,18 +43,31 @@ function unpackWorkspace(document){
  }
  return d;
 }
-function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,sections=[...Object.keys(workspaceSections),'graph','questions','glossary','decisions','assessments'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
+function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,sections=[...Object.keys(workspaceSections),'graph','questions','glossary','decisions','assessments','reports'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
  const selectedProjects=new Set(projectIds??(folderIds.length===model.folders.length&&model.folders.every(f=>folderIds.includes(f.id))?model.projects.map(p=>p.id):[]));
  const selectedFolders=new Set(folderIds),selectedSections=new Set(sections),included=new Set(),records=new Map();
  for(const key of Object.values(collections))for(const item of model[key])records.set(item.id,{key,item});
  const eligible=item=>item.deletedAt?includeDeleted:item.archivedAt?includeArchived:true;
  for(const [section,key] of Object.entries(workspaceSections))if(selectedSections.has(section))for(const t of model[key])if(selectedFolders.has(t.folder)&&eligible(t))included.add(t.id);
+ const reportWiki=(folderId,include)=>text=>text.replace(/`[^`]*`|!?\[\[([^\]\n]+)\]\]/g,(token,inside)=>{
+  if(!inside)return token;
+  const [target,label]=inside.split('|'),ref=resolveWiki(model,target,folderId);
+  if(!ref)return token;
+  if(include&&eligible(ref.item))included.add(ref.item.id);
+  return included.has(ref.item.id)?token:label||ref.item.title||target;
+ });
+ const withReports=f=>selectedSections.has('reports')&&selectedFolders.has(f.id);
+ if(includeLinked)for(const f of model.folders.filter(withReports))reportRemap({reports:structuredClone((f.reports||[]).filter(eligible))},x=>x,id=>{if(records.has(id)&&eligible(records.get(id).item))included.add(id);return id;},(_,v)=>v,reportWiki(f.id,true));
  const graphFolders=new Set(selectedSections.has('graph')?folderIds.filter(id=>model.folders.some(f=>f.id===id)):[]);
  const withAssessments=p=>selectedSections.has('assessments')&&selectedProjects.has(p.id);
  const withDecisions=p=>selectedSections.has('decisions')&&selectedProjects.has(p.id);
  const withGlossary=p=>selectedSections.has('glossary')&&selectedProjects.has(p.id);
  const withQuestions=p=>selectedSections.has('questions')&&selectedProjects.has(p.id);
  const primaryCount=included.size;
+ if(includeLinked)for(const p of model.projects.filter(withAssessments)){
+  const include=id=>{if(records.has(id)&&eligible(records.get(id).item))included.add(id);return id;};
+  qaMapRefs(structuredClone(p),f=>{include(f.fileId);return f;},include);
+ }
  if(includeLinked)for(const p of model.projects.filter(withAssessments))for(const r of p.assessments||[])for(const id of r.links)if(records.has(id)&&eligible(records.get(id).item))included.add(id);
  if(includeLinked)for(const p of model.projects.filter(withDecisions))for(const r of p.decisions||[])for(const id of r.links)if(records.has(id)&&eligible(records.get(id).item))included.add(id);
  if(includeLinked)for(const p of model.projects.filter(withGlossary))for(const t of p.glossary||[])for(const id of t.links)if(records.has(id)&&eligible(records.get(id).item))included.add(id);
@@ -71,6 +84,8 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,
  d.folders=d.folders.filter(f=>usedFolders.has(f.id));
  for(const f of d.folders){
   if(!graphFolders.has(f.id))delete f.graph;
+  if(!withReports(f)){delete f.reportViews;delete f.reportForms;delete f.reports;}
+  else {if(f.reports)f.reports=f.reports.filter(eligible);reportRemap(f,x=>x,id=>included.has(id)?id:'',(_,v)=>v,reportWiki(f.id,false));}
   if(f.graph){f.graph.nodes=f.graph.nodes.filter(eligible);const ids=new Set(f.graph.nodes.map(n=>n.id));f.graph.edges=f.graph.edges.filter(e=>ids.has(e.from)&&ids.has(e.to));}
   if(f.graph)for(const n of f.graph.nodes)n.links=n.links.filter(id=>included.has(id));
   const available=new Set([...(selectedFolders.has(f.id)?selectedSections:[]),...Object.entries(workspaceSections).filter(([,key])=>d[key].some(t=>t.folder===f.id)).map(([section])=>section)]);
@@ -85,10 +100,11 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,
   if(key==='tasks'&&item.cover&&!Object.hasOwn(assetPaths,item.cover)&&!included.has(item.cover))item.cover='';
   if(key==='messages'&&item.attachments){const previous=item.attachments.length;item.attachments=item.attachments.filter(a=>included.has(a.fileId));if(previous&&!item.attachments.length&&!item.body.trim())item.body='[Вложение не включено в экспорт]';}
  }
- for(const p of d.projects)if(!withAssessments(p)){delete p.assessments;delete p.riskScales;}else for(const r of p.assessments||[])for(const v of [r,...r.history]){
+ for(const p of d.projects)if(!withAssessments(p)){delete p.assessments;delete p.testRuns;delete p.qaCatalog;delete p.riskScales;}else for(const r of p.assessments||[])for(const v of [r,...r.history]){
   v.links=v.links.filter(id=>included.has(id));
   if(v.pin&&!included.has(v.pin.id))v.pin=null;
  }
+ for(const p of d.projects)if(withAssessments(p))qaMapRefs(p,f=>included.has(f.fileId)?f:null,id=>included.has(id)?id:null);
  for(const p of d.projects)if(!withDecisions(p))delete p.decisions;else for(const r of p.decisions||[]){
   r.links=r.links.filter(id=>included.has(id));
   if(!withQuestions(p)){r.question='';r.answer='';}

@@ -17,6 +17,7 @@ function readHomeRoute(p,f,v,id,query){
  if(p==='@person'||!p){
   view='person';profilePageId=person(f||currentUser).id;folder=null;objectId='';return true;
  }
+ if(detail==='assessments'&&project.assessments?.some(r=>r.id===params.get('assessment')&&r.kind==='risk')){view='project';folder=null;objectId='';return true;}
  if(!f&&!detail){view='project';folder=null;objectId='';return true;}
  const key=detail||(Object.hasOwn(projectToolLabels,v)?v:'');
  if(!key)return false;
@@ -80,6 +81,7 @@ function projectStats(p){
  const contents=Object.fromEntries(Object.entries(workspaceSections).map(([key,col])=>[key,db[col].filter(t=>ids.has(t.folder)&&isActive(t))]));
  const done=contents.kanban.filter(t=>taskCompleted(db,t)).length;
  const count=Object.fromEntries(Object.entries(contents).map(([key,list])=>[key,list.length]));
+ count.reports=folders.reduce((sum,f)=>sum+(f.reports||[]).filter(isActive).length,0);
  count.graph=folders.reduce((sum,f)=>sum+folderGraph(f).nodes.filter(isActive).length,0);
  return {folders,done,count,tasks:contents.kanban};
 }
@@ -87,7 +89,7 @@ function projectHome(){
  const p=project,{folders,done,count,tasks}=projectStats(p),people=projectParticipants(p,reviewObjects(db));
  const since=new Date(nearDay(-6)+'T00:00:00').getTime();
  const changes=reviewRows(db,reviewJournal,currentUser,p.id).filter(r=>r.event.at>=since&&!r.muted);
- const records={review:changes.length,questions:p.questions?.length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.length||0,decisions:p.decisions?.length||0};
+ const records={review:changes.length,questions:p.questions?.length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
  const recent=changes.slice(0,6).map(r=>`<button class="home-change" data-home-event="${r.event.id}">${avatar(r.event.actor,true)}<span><b>${e(labelOf(r.item))}</b><small>${e(person(r.event.actor).name)} · ${e(r.event.changes.join(' · '))}</small></span><time>${e(dayName(r.event.at))}</time></button>`).join('');
  const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');
@@ -99,6 +101,7 @@ function projectHome(){
  <div class="home-columns"><section class="home-panel"><div class="home-heading"><h2>За последние 7 дней</h2><button class="btn" data-home-week>Все изменения · ${changes.length}</button></div>${recent||'<p class="muted">За неделю в журнале нет изменений.</p>'}</section>
  <section class="home-panel"><div class="home-heading"><h2>Участники · ${people.length}</h2>${tool('project-settings','edit','Изменить состав')}</div>
  ${p.participantIds?'':'<p class="muted">По назначениям и авторству в проекте</p>'}${people.map(homeMember).join('')||'<p class="muted">Участники пока не указаны.</p>'}</section></div>
+ ${projectDiagnostics(p)}
  <h2>Инструменты проекта</h2><div class="home-tools">${tools}</div>
  <div class="home-heading"><h2>Папки и разделы</h2>${btn('newfolder','plus','Новая папка')}</div>
  ${paths||'<p class="empty-project">В проекте пока нет папок.</p>'}</div>`;

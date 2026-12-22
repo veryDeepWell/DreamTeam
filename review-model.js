@@ -1,6 +1,6 @@
 'use strict';
 const reviewLimit=1000;
-const reviewTypes={...typeLabel,term:'Термин',question:'Вопрос',decision:'Решение',...assessmentKinds};
+const reviewTypes={...typeLabel,term:'Термин',question:'Вопрос',decision:'Решение',...assessmentKinds,assumption:'Тест'};
 function reviewKey(type,id,pid=''){return [type,pid,id].join(':');}
 function reviewObjects(d){
  const result=new Map(),folders=new Map(d.folders.map(f=>[f.id,f.project]));
@@ -23,7 +23,7 @@ const reviewFields={
  'Столбец':['stage'],'Срок':['due'],'Расписание':['day','time','endDay','endTime','timeZone','allDay','recurrence','exceptions'],
  'Теги':['tag','tags'],'Папка':['folder'],'Связи':['links','attachments','cover'],'Архив':['archivedAt'],
  'Комментарии':['comments'],'Чек-лист':['checks'],'Реакции':['reactions','pinned'],
- 'Проверка':['method','condition','state','evidence','result','source','pin'],'Оценка риска':['rating'],
+ 'Прогон':[],'Проверка':['mode','method','condition','state','evidence','result','source','pin'],'Оценка риска':['rating'],
  'Ответ':['answers'],'Решение':['history'],'Редакция':['versionId','revision','fileRevision'],
  'Оформление':['color','canvasLocked','canvasHidden','canvasKind','canvasLayout','canvasFrame','canvasGroup','rotation','width','height','arrowFrom','arrowTo']
 };
@@ -36,6 +36,7 @@ function reviewSnapshot(d){
    if(keys.some(k=>item[k]!==undefined))fields[label]=JSON.stringify(keys.map(k=>item[k]));
   }
   fields['Проект']=pid;
+  if(type==='assumption')fields['Прогон']=item.trials?.length||0;
   if(type==='term')fields['Редакция']=item.history.length;
   state.set(key,fields);
  }

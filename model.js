@@ -23,8 +23,8 @@ function addStage(db,folderId,name){
  return column;
 }
 const tags={'Геймдизайн':'violet','Разработка':'blue','Арт':'peach','Звук':'yellow','Интерфейс':'mint','QA':'pink'};
-const moduleNames={kanban:'Канбан',canvas:'Доска',calendar:'Календарь',chat:'Чат',files:'Файлы',mine:'Мои задачи',graph:'Граф ТЗ',documents:'Документы'};
-const viewIcons={kanban:'board',canvas:'canvas',calendar:'calendar',chat:'chat',files:'folder',mine:'mine',graph:'graph',documents:'file'};
+const moduleNames={kanban:'Канбан',canvas:'Доска',calendar:'Календарь',chat:'Чат',files:'Файлы',mine:'Мои задачи',graph:'Граф ТЗ',documents:'Документы',reports:'Отчёты'};
+const viewIcons={kanban:'board',canvas:'canvas',calendar:'calendar',chat:'chat',files:'folder',mine:'mine',graph:'graph',documents:'file',reports:'list'};
 const graphRelations={idea:'Идея',data:'Поток данных',dependency:'Зависимость',reference:'Ссылка'};
 const collections={task:'tasks',note:'notes',event:'events',message:'messages',file:'files',document:'documents'};
 const typeView={task:'kanban',note:'canvas',event:'calendar',message:'chat',file:'files',document:'documents'};
@@ -296,7 +296,158 @@ function setRiskScales(d,target,revision,probability,impact){
  if(!validRiskScales(next))throw Error('Для каждой шкалы задайте от 2 до 10 разных уровней до 60 знаков каждый.');
  p.riskScales=next;
 }
+const testModes={functional:'Функциональный',ab:'A/B',stress:'Стресс-тест',mechanic:'Механика',decision:'Решение',hypothesis:'Гипотеза',other:'Другой'};
+function testStats(values){
+ const sorted=[...values].sort((a,b)=>a-b),n=sorted.length;
+ if(!n)return null;
+ return {n,min:sorted[0],max:sorted[n-1],mean:sorted.reduce((a,b)=>a+b,0)/n,median:(sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2,p95:sorted[Math.ceil(n*.95)-1]};
+}
+function testAnalysis(run){
+ const a=testStats(run.a),b=testStats(run.b);
+ const passes=x=>run.limit===null?null:run.direction==='min'?x.mean>=run.limit:x.mean<=run.limit;
+ return {a,b,delta:b?b.mean-a.mean:null,percent:b&&a.mean!==0?(b.mean-a.mean)/Math.abs(a.mean)*100:null,passA:passes(a),passB:b?passes(b):null};
+}
+function validTrial(t,owned){
+ const text=(x,n)=>typeof x==='string'&&x.length<=n;
+ const number=x=>Number.isFinite(x)&&Math.abs(x)<=1e100;
+ const values=x=>Array.isArray(x)&&x.length<=10000&&x.every(number);
+ return !!t&&typeof t.id==='string'&&/^[\w-]{1,100}$/.test(t.id)&&owned(t.actor)&&Number.isSafeInteger(t.at)&&t.at>0&&t.at<=8640000000000000&&
+  Object.hasOwn(testModes,t.mode)&&typeof t.mode==='string'&&['build','metric','unit','environment'].every(k=>text(t[k],200)&&t[k].trim())&&
+  text(t.variant,200)&&text(t.comment,8000)&&text(t.method,8000)&&!!t.method.trim()&&text(t.title,200)&&!!t.title.trim()&&
+  ['min','max'].includes(t.direction)&&(t.limit===null||number(t.limit))&&values(t.a)&&t.a.length>0&&values(t.b)&&
+  (t.mode==='ab'?t.b.length>0&&!!t.variant.trim()&&t.variant!==t.build:!t.b.length&&!t.variant);
+}
+function appendTrial(d,target,actor,id,revision,data){
+ validateFolderTarget(d,target);
+ const r=d.projects.find(p=>p.id===target.project).assessments?.find(x=>x.id===id);
+ if(!r||r.kind!=='assumption'||r.history.length!==revision)throw Error('Условия теста изменились. Откройте его заново.');
+ const trial={...structuredClone(data),id:uid(),actor,at:Date.now(),mode:r.mode||'hypothesis',title:r.title,method:r.method};
+ if(!validTrial(trial,v=>d.people.some(p=>p.id===v)))throw Error('Проверьте сборки и замеры. Для A/B нужны два разных варианта с данными.');
+ (r.trials??=[]).push(trial);
+ return trial;
+}
+const qaOutcomes={pending:'Не выполнен',pass:'Пройден',fail:'Не пройден',blocked:'Заблокирован',skip:'Пропущен',na:'Не применимо'};
+const qaStates={draft:'Подготовка',running:'Выполняется',done:'Завершён',cancel:'Отменён'};
+function qaSteps(r){
+ return r.spec?.steps.length?r.spec.steps:[{id:'method',action:r.method,expected:'',note:'',attachment:''}];
+}
+function qaOutcome(c){
+ const o=c.overrides?.at(-1);
+ return o&&o.count===c.steps.reduce((n,s)=>n+s.attempts.length,0)?o.status:qaComputed(c);
+}
+function qaComputed(c){
+ const results=c.steps.map(s=>s.attempts.at(-1)?.status||'pending');
+ return ['fail','blocked','pending','skip','pass','na'].find(v=>results.includes(v));
+}
+function qaSnapshot(r){
+ return {id:r.id,revision:r.history.length,title:r.title,method:r.method,condition:r.condition,body:r.body,
+  data:r.spec?.data||'',environment:r.spec?.environment||'',priority:r.spec?.priority||'Обычный',
+  files:structuredClone(r.spec?.files||[]),steps:qaSteps(r).map(s=>({...s,attempts:[]}))};
+}
+function qaChange(p,id,revision,actor,action,data={}){
+ const run=p.testRuns?.find(x=>x.id===id);
+ if(!run||run.revision!==revision)throw Error('Прогон изменился. Откройте его заново.');
+ if(action==='cancel'&&['draft','running'].includes(run.state))run.state='cancel';
+ else if(action==='start'&&run.state==='draft'){
+  const cases=run.cases.map(c=>p.assessments.find(r=>r.id===c.id));
+  if(cases.some((r,i)=>!r||r.history.length!==run.cases[i].revision))throw Error('Тест изменился. Создайте новый прогон с актуальными шагами.');
+  run.state='running';
+ }else if(action==='finish'&&run.state==='running'){
+  if(run.cases.some(c=>c.steps.some(s=>!s.attempts.length))&&!data.reason?.trim())throw Error('Объясните завершение с непроверенными шагами.');
+  run.reason=data.reason||'';run.state='done';
+ }else if(action==='override'&&run.state==='running'){
+  const c=run.cases[data.index],{status,comment}=data;
+  if(!c||!comment.trim()||!Object.hasOwn(qaOutcomes,status)||status==='pending'||status==='pass'&&qaComputed(c)!=='pass')throw Error('Для зачёта пройдите обязательные шаги. Для изменения итога укажите причину.');
+  (c.overrides??=[]).push({actor,at:Date.now(),status,comment,count:c.steps.reduce((n,s)=>n+s.attempts.length,0)});
+ }else if(action==='record'&&run.state==='running'){
+  const step=run.cases[data.index]?.steps[data.step];
+  if(!step||!Object.hasOwn(qaOutcomes,data.status)||data.status==='pending'||(['blocked','skip','na'].includes(data.status)&&!data.comment.trim()))throw Error('Укажите результат и причину.');
+  const {status,comment,evidence}=data;
+  step.attempts.push({status,comment,evidence,files:data.files||[],actor,at:Date.now()});
+ }else throw Error('Недоступное действие.');
+ run.revision++;run.at=Date.now();run.actor=actor;
+}
+function qaValidList(list,validate){
+ return Array.isArray(list)&&new Set(list.map(x=>x?.id)).size===list.length&&list.every(x=>x&&typeof x.id==='string'&&/^[\w-]{1,100}$/.test(x.id)&&validate(x));
+}
+function qaStrings(x,fields){
+ return fields.every(k=>typeof x[k]==='string'&&x[k].length<=8000);
+}
+
+function qaValidCatalog(p){
+ const entries=p.qaCatalog;
+ if(entries===undefined)return true;
+ if(!qaValidList(entries,x=>typeof x.title==='string'&&x.title.trim()&&x.title.length<=200&&typeof x.parent==='string'))return false;
+ const index=new Map(entries.map(x=>[x.id,x]));
+ return entries.every(x=>{
+  let depth=0;
+  while(x.parent){
+   x=index.get(x.parent);
+   if(!x||++depth>32)return false;
+  }
+  return true;
+ });
+}
+function qaRefsValid(x){
+ const key=v=>typeof v==='string'&&/^[-\w]{1,140}$/.test(v);
+ return (x.files===undefined||Array.isArray(x.files)&&x.files.length<=10&&x.files.every(f=>f&&key(f.fileId)&&key(f.versionId)))&&
+ (x.bugs===undefined||Array.isArray(x.bugs)&&x.bugs.every(key));
+}
+function qaMapRefs(p,mapFile,mapTask){
+ const update=x=>{
+  if(x.files)x.files=x.files.map(mapFile).filter(Boolean);
+  if(x.bugs)x.bugs=x.bugs.map(mapTask).filter(Boolean);
+  if(x.reports)x.reports=x.reports.map(r=>({task:mapTask(r.task),files:r.files.map(mapFile).filter(Boolean)})).filter(r=>r.task);
+ };
+ for(const r of p.assessments||[])for(const v of [r,...r.history])if(v.spec){update(v.spec);v.spec.steps.forEach(update);}
+ for(const run of p.testRuns||[])for(const c of run.cases){update(c);for(const s of c.steps){
+  update(s);s.attempts.forEach(update);}
+ }
+}
+function qaLinkBug(d,pid,runId,revision,indices,fields){
+ const p=d.projects.find(x=>x.id===pid),run=p?.testRuns?.find(x=>x.id===runId);
+ const [i,j,k]=indices,c=run?.cases[i],attempt=c?.steps[j]?.attempts[k];
+ if(!run||run.revision!==revision||attempt?.status!=='fail')throw Error('Результат изменился. Откройте прогон заново.');
+ let task=d.tasks.find(t=>t.id===fields.existing);
+ if(fields.existing){
+  if(!task||!isActive(task))throw Error('Задача недоступна.');
+  makeFolderTargetPlan(d,pid,task.folder);
+ }else{
+  const f=d.folders.find(f=>f.id===fields.folder);
+  if(!f||!fields.title.trim()||!fields.body.trim())throw Error('Выберите папку, заполните название и описание.');
+  makeFolderTargetPlan(d,pid,f.id);
+  const links=[...new Set(fields.links)];
+  for(const id of links){
+   const file=d.files.find(x=>x.id===id);
+   if(!file||!isActive(file))throw Error('Вложение недоступно.');
+   makeFolderTargetPlan(d,pid,file.folder);
+  }
+  const stages=boardStages(f);
+  task={id:uid(),folder:f.id,title:fields.title.trim(),body:fields.body.trim(),stage:(stages.find(x=>!stageCompleted(x))||stages[0]).id,no:nextNumber(d),links,comments:[],checks:[],cover:'',owner:fields.owner,tag:'Баг',due:''};
+  d.tasks.push(task);
+ }
+ if(attempt.bugs?.includes(task.id))throw Error('Задача уже связана с этой попыткой.');
+ (attempt.bugs??=[]).push(task.id);
+ if(!fields.existing)(attempt.reports??=[]).push({task:task.id,files:structuredClone(fields.files||[])});
+ run.revision++;run.at=Date.now();run.actor=fields.actor;
+ return task;
+}
+
+function qaValidSpec(x,check=()=>true){
+ return x&&qaRefsValid(x)&&(x.catalog===undefined||typeof x.catalog==='string'&&/^[-\w]{0,100}$/.test(x.catalog))&&qaStrings(x,['data','environment','priority'])&&qaValidList(x.steps,s=>qaStrings(s,['action','expected','note','attachment'])&&s.action.trim()&&qaRefsValid(s)&&check(s));
+}
+function qaValidRuns(p,owned){
+ const cases=new Set((Array.isArray(p.assessments)?p.assessments:[]).filter(r=>r?.kind==='assumption').map(r=>r.id));
+ const time=x=>Number.isSafeInteger(x.at)&&x.at>0&&x.at<=8640000000000000&&owned(x.actor);
+ const rev=x=>Number.isSafeInteger(x.revision)&&x.revision>=0;
+ return qaValidList(p.testRuns,r=>time(r)&&rev(r)&&owned(r.owner)&&qaStrings(r,['title','build','environment','due','reason','state'])&&Object.hasOwn(qaStates,r.state)&&
+  qaValidList(r.cases,c=>cases.has(c.id)&&rev(c)&&qaStrings(c,['title','method','condition','body'])&&
+   (c.overrides===undefined||Array.isArray(c.overrides)&&c.overrides.every(o=>o&&time(o)&&qaStrings(o,['status','comment'])&&o.comment.trim()&&Object.hasOwn(qaOutcomes,o.status)&&o.status!=='pending'&&Number.isSafeInteger(o.count)))&&
+   qaValidSpec(c,s=>Array.isArray(s.attempts)&&s.attempts.every(a=>a&&time(a)&&qaRefsValid(a)&&(a.reports===undefined||Array.isArray(a.reports)&&a.reports.every(r=>r&&a.bugs?.includes(r.task)&&Array.isArray(r.files)&&r.files.every(f=>qaRefsValid({files:[f]}))))&&qaStrings(a,['status','comment','evidence'])&&Object.hasOwn(qaOutcomes,a.status)&&a.status!=='pending'&&(!['blocked','skip','na'].includes(a.status)||a.comment.trim())))&&c.steps.length)&&r.cases.length);
+}
 function validAssessments(p,owned){
+ if(!qaValidCatalog(p))return false;
+ if(p.testRuns!==undefined&&!qaValidRuns(p,owned))return false;
  if(p.riskScales!==undefined&&!validRiskScales(p.riskScales))return false;
  if(p.assessments===undefined)return true;
  const id=x=>typeof x==='string'&&/^[\w-]{1,100}$/.test(x);
@@ -309,13 +460,16 @@ function validAssessments(p,owned){
   if(r.due!==''&&!(text(r.due,10)&&/^\d{4}-\d\d-\d\d$/.test(r.due)&&isoDay(new Date(r.due+'T12:00:00'))===r.due))return false;
   if(!assessmentActive(r)&&(!r.evidence.trim()||!r.result.trim()||!r.source.trim()))return false;
   if(r.pin!==null&&(!r.pin||!id(r.pin.id)||!r.links.includes(r.pin.id)||!text(r.pin.version,140)||!/^[-\w]*$/.test(r.pin.version)||!text(r.pin.context,2000)))return false;
-  if(kind==='assumption')return r.rating===null;
+  if(r.spec!==undefined&&(kind!=='assumption'||!qaValidSpec(r.spec)))return false;
+  if(kind==='assumption')return r.rating===null&&(r.mode===undefined||typeof r.mode==='string'&&Object.hasOwn(testModes,r.mode));
+  if(r.mode!==undefined)return false;
   const a=r.rating;
   return !!a&&validRiskScales(a.scales)&&['probability','impact'].every(k=>Number.isInteger(a[k])&&a[k]>=0&&a[k]<a.scales[k].length);
  }
  const seen=new Set();
  return Array.isArray(p.assessments)&&p.assessments.length<=20000&&p.assessments.every(r=>{
   if(!r||!id(r.id)||seen.has(r.id)||!valid(r,r.kind)||!Array.isArray(r.history)||!r.history.every(v=>valid(v,r.kind)))return false;
+  if(r.trials!==undefined&&(r.kind!=='assumption'||!Array.isArray(r.trials)||!r.trials.every(t=>validTrial(t,owned))||new Set(r.trials.map(t=>t.id)).size!==r.trials.length))return false;
   seen.add(r.id);return true;
  });
 }
@@ -336,14 +490,182 @@ function saveAssessment(d,target,actor,fields,id='',revision=0){
  const links=[...new Set([...fields.links,...(pin?[pin.id]:[])])];
  for(const link of links)if(!old?.links.includes(link))decisionSource(d,p.id,link);
  const next=structuredClone({id:id||uid(),kind,title,body,owner,due,condition,method,state,evidence,result,source,rating,pin,links,actor,at:Date.now(),history:[]});
+ if(kind==='assumption'){
+  next.mode=fields.mode||old?.mode||'hypothesis';
+  if(fields.spec||old?.spec)next.spec=structuredClone(fields.spec||old.spec);
+  if(next.spec?.catalog&&!p.qaCatalog?.some(x=>x.id===next.spec.catalog))throw Error('Каталог больше недоступен.');
+ }
  if(old){
-  const {history,id:originalId,...snapshot}=old;
+  const {history,id:originalId,trials,...snapshot}=old;
+  if(trials)next.trials=trials;
   next.history=[...history,snapshot];
  }
  if(!validAssessments({assessments:[next]},v=>d.people.some(x=>x.id===v)))throw Error('Проверьте поля, ответственного и оценку.');
  if(old)all[all.indexOf(old)]=next;else all.push(next);
  p.assessments=all;return next;
 }
+
+
+const reportColumns={form:'Форма и версия',status:'Статус',owner:'Ответственный',tags:'Теги',updated:'Обновлён',author:'Автор',created:'Создан'};
+const reportFilterKeys=['scope','search','formId','owner','status','author','version','tags','since','until','sort','linked','field','answer'];
+function reportBlocksValid(blocks){
+ return Array.isArray(blocks)&&blocks.length<=2000&&qaValidList(blocks,b=>typeof b.kind==='string'&&Object.hasOwn(documentBlockTypes,b.kind)&&typeof b.text==='string'&&b.text.length<=200000&&(b.kind!=='check'||typeof b.checked==='boolean'))&&blocks.reduce((n,b)=>n+b.text.length,0)<=1000000;
+}
+function reportViewValid(v){
+ return typeof v.name==='string'&&!!v.name.trim()&&v.name.length<=100&&Number.isSafeInteger(v.rev)&&v.rev>0&&v.filter&&typeof v.filter==='object'&&!Array.isArray(v.filter)&&Object.entries(v.filter).every(([k,x])=>reportFilterKeys.includes(k)&&typeof x==='string'&&x.length<=1000)&&Array.isArray(v.columns)&&v.columns.every(k=>typeof k==='string'&&Object.hasOwn(reportColumns,k))&&new Set(v.columns).size===v.columns.length;
+}
+function reportSaveView(d,target,view,remove=false){
+ const dest=reportFolder(d,target),list=dest.reportViews??=[],index=list.findIndex(v=>v.id===view.id);
+ if((list[index]?.rev||0)!==view.rev)throw Error('Представление изменилось. Откройте список заново.');
+ if(remove){if(index>=0)list.splice(index,1);return;}
+ const next=structuredClone({...view,name:view.name.trim(),rev:view.rev+1});
+ if(!reportViewValid(next)||list.some(v=>v.id!==view.id&&v.name.toLowerCase()===next.name.toLowerCase()))throw Error('Укажите уникальное название представления до 100 знаков.');
+ if(index<0)list.push(next);else list[index]=next;
+}
+function reportBatch(d,target,refs,actor,op,data){
+ const dest=reportFolder(d,target),byId=new Map((dest.reports||[]).map(r=>[r.id,r]));
+ if(!refs.length||new Set(refs.map(r=>r.id)).size!==refs.length)throw Error('Проверьте выбор отчётов.');
+ const labels={owner:'Ответственный',status:'Статус',tags:'Теги',archive:'В архив',restore:'Восстановление'};
+ if(!Object.hasOwn(labels,op))throw Error('Неизвестная операция.');
+ const pending=refs.map(ref=>{
+  const r=byId.get(ref.id);
+  if(!r||r.rev!==ref.rev)throw Error('Выборка изменилась. Обновите список и повторите операцию.');
+  if(op==='restore'?isActive(r):!isActive(r))throw Error('Проверьте состояние записей.');
+  const next={...r};
+  let detail='';
+  if(op==='owner'){
+   if(data.owner&&!d.people.some(x=>x.id===data.owner))throw Error('Исполнитель недоступен.');
+   next.owner=data.owner;detail=d.people.find(x=>x.id===data.owner)?.name||'Не назначен';
+  }
+  if(op==='status'){
+   if(r.draft||![...reportStages,...(r.schema.states||[])].includes(data.status))throw Error('Для смены статуса выберите отправленные отчёты с общим статусом назначения.');
+   if(data.status==='Закрыт'&&!data.outcome?.trim())throw Error('Укажите исход закрытия.');
+   if(r.status==='Закрыт'&&data.status!=='Закрыт'&&!data.comment?.trim())throw Error('Укажите причину возврата.');
+   next.status=data.status;next.outcome=data.status==='Закрыт'?data.outcome.trim():'';
+   detail=[next.status,next.outcome,data.comment].filter(Boolean).join(' · ');
+  }
+  if(op==='tags'){
+   const parse=text=>text.split(',').map(s=>s.trim()).filter(Boolean),tags=parse(data.tags),before=parse(r.tags);
+   if(!tags.length)throw Error('Укажите теги через запятую.');
+   next.tags=[...new Set(data.mode==='remove'?before.filter(t=>!tags.includes(t)):data.mode==='replace'?tags:[...before,...tags])].join(', ');
+   detail=next.tags;
+  }
+  if(op==='archive')next.archivedAt=Date.now();
+  if(op==='restore'){delete next.deletedAt;delete next.archivedAt;}
+  return {next,note:[labels[op],detail].filter(Boolean).join(' · ')};
+ });
+ for(const {next,note} of pending)reportCommit(d,target,next,next.rev,actor,note);
+}
+
+const reportKinds={rich:'Блочный текст',section:'Раздел',text:'Короткий текст',long:'Многострочный текст',number:'Число',date:'Дата',datetime:'Дата и время',choice:'Один вариант',multi:'Несколько вариантов',boolean:'Да / нет',check:'Стандартная проверка',person:'Участник',url:'Ссылка',object:'Объект проекта',files:'Вложения',images:'Изображения'};
+const reportStages=['Новый','На разборе','Нужны сведения','В работе','На проверке','Закрыт'];
+function reportSchemaOK(s){
+ if(s?.states!==undefined&&(!Array.isArray(s.states)||!s.states.every(v=>typeof v==='string'&&v.trim()&&v.length<=200)))return false;
+ if(!s||!qaStrings(s,['title','description','icon'])||!s.title.trim()||!Array.isArray(s.fields)||s.fields.length>200)return false;
+ const seen=new Set();
+ return qaValidList(s.fields,f=>{
+  if(!qaStrings(f,['label','kind','hint','example','initial','min','max','when','equals'])||!Object.hasOwn(reportKinds,f.kind)||!f.label.trim()||typeof f.required!=='boolean'||typeof f.half!=='boolean'||f.when&&!seen.has(f.when)||!qaValidList(f.options,o=>qaStrings(o,['label'])&&o.label.trim()))return false;
+  if(['choice','multi'].includes(f.kind)&&!f.options.length)return false;
+  const source=f.when&&s.fields.find(x=>x.id===f.when);
+  if(source&&['choice','multi'].includes(source.kind)&&!source.options.some(o=>o.id===f.equals))return false;
+  if(['number','long','text'].includes(f.kind)&&([f.min,f.max].some(x=>x!==''&&!Number.isFinite(Number(x)))||f.min!==''&&f.max!==''&&Number(f.min)>Number(f.max)))return false;
+  seen.add(f.id);return true;
+ });
+}
+function reportVisible(schema,values){
+ const visible=new Set();let section=true;
+ for(const f of schema.fields){
+  const v=values[f.when];
+  const show=!f.when||visible.has(f.when)&&(Array.isArray(v)?v.includes(f.equals):v===f.equals);
+  if(f.kind==='section')section=show;
+  if(section&&show)visible.add(f.id);
+ }
+ return visible;
+}
+function reportErrors(schema,values){
+ const errors=new Map(),visible=reportVisible(schema,values);
+ for(const f of schema.fields){
+  if(!visible.has(f.id)||f.kind==='section')continue;
+  const v=values[f.id],blank=f.kind==='rich'?!Array.isArray(v)||!v.some(b=>b.kind!=='divider'&&b.text.trim()):v==null||typeof v==='string'&&!v.trim()||Array.isArray(v)&&!v.length;
+  if(blank){if(f.required)errors.set(f.id,'Заполните поле');continue;}
+  if(f.kind==='check'&&v==='na'&&!values[f.id+':reason']?.trim())errors.set(f.id,'Укажите причину');
+  if(['choice','multi'].includes(f.kind)&&![v].flat().every(id=>f.options.some(o=>o.id===id)))errors.set(f.id,'Выберите доступный вариант');
+  if(f.kind==='url'&&!/^https?:\/\/[^\s]+$/i.test(v))errors.set(f.id,'Введите адрес http или https');
+  if(['number','text','long','date','datetime'].includes(f.kind)){
+   const x=f.kind==='number'?Number(v):['text','long'].includes(f.kind)?v.length:v;
+   if(typeof x==='number'&&!Number.isFinite(x)||f.min!==''&&x<f.min||f.max!==''&&x>f.max)errors.set(f.id,'Значение вне допустимого диапазона');
+  }
+ }
+ return errors;
+}
+function reportValidFolder(folder,owned){
+ const rev=x=>Number.isSafeInteger(x.rev)&&x.rev>0;
+ const valid=r=>r&&reportSchemaOK(r.schema)&&qaStrings(r,['title','status','outcome','tags','task','context','form','test'])&&
+  Number.isSafeInteger(r.created)&&Number.isSafeInteger(r.updated)&&owned(r.author)&&(!r.owner||owned(r.owner))&&Number.isSafeInteger(r.number)&&r.number>0&&Number.isSafeInteger(r.version)&&r.version>0&&
+  r.values&&typeof r.values==='object'&&!Array.isArray(r.values)&&Object.values(r.values).every(v=>typeof v==='string'||Array.isArray(v)&&v.every(a=>typeof a==='string'||a&&(qaRefsValid({files:[a]})||typeof a.text==='string')))&&
+  r.schema.fields.every(f=>{
+   const v=r.values[f.id];
+   return v===undefined||(f.kind==='rich'?reportBlocksValid(v):['files','images'].includes(f.kind)?Array.isArray(v)&&v.every(a=>a&&qaRefsValid({files:[a]})):f.kind==='multi'?Array.isArray(v)&&v.every(a=>typeof a==='string'):typeof v==='string');
+  });
+ return (folder.reportViews===undefined||qaValidList(folder.reportViews,reportViewValid))&&
+ (folder.reportForms===undefined||qaValidList(folder.reportForms,f=>rev(f)&&Array.isArray(f.versions)&&f.versions.every(reportSchemaOK)&&(!f.draft||reportSchemaOK(f.draft))&&(f.draft||f.versions.length)))&&
+  (folder.reports===undefined||qaValidList(folder.reports,r=>rev(r)&&valid(r)&&Array.isArray(r.history)&&r.history.every(h=>valid(h)&&qaStrings(h,['note'])&&owned(h.actor))));
+}
+function reportFolder(d,target){
+ validateFolderTarget(d,target);
+ const dest=d.folders.find(f=>f.id===target.parentId);
+ if(!dest||!activeModules(dest).includes('reports'))throw Error('Раздел отчётов отключён.');
+ return dest;
+}
+function reportSaveForm(d,target,id,rev,schema,publish){
+ const folder=reportFolder(d,target),forms=folder.reportForms??=[];
+ let f=forms.find(x=>x.id===id);
+ if((f?.rev||0)!==rev)throw Error('Форма изменилась. Откройте её заново.');
+ if(!reportSchemaOK(schema)||publish&&!schema.fields.some(x=>x.kind!=='section'))throw Error('Заполните название, подписи, варианты списков и проверьте порядок условий. Для публикации нужно поле.');
+ if(!f){f={id,rev:0,versions:[]};forms.push(f);}
+ if(publish){f.versions.push(structuredClone(schema));f.draft=null;f.retired=false;}
+ else f.draft=structuredClone(schema);
+ f.rev++;
+}
+function reportCommit(d,target,record,rev,actor,note){
+ const dest=reportFolder(d,target),list=dest.reports??=[],old=list.find(x=>x.id===record.id);
+ if((old?.rev||0)!==rev)throw Error('Отчёт изменён в другой вкладке. Ваши правки не записаны.');
+ const next=structuredClone(record);
+ if(!old){
+  const form=dest.reportForms?.find(f=>f.id===next.form);
+  if(!form||form.retired||form.versions.length!==next.version)throw Error('Форма изменена. Выберите актуальную версию.');
+  next.schema=structuredClone(form.versions.at(-1));next.number=1+Math.max(0,...list.map(x=>x.number));next.created=Date.now();next.author=actor;
+ }
+ if(!next.draft&&(!next.title.trim()||reportErrors(next.schema,next.values).size))throw Error('Проверьте обязательные поля.');
+ next.history=old?.history||[];
+ if(old&&note){
+  const {history,...snapshot}=old;
+  next.history.push({...snapshot,note,actor});
+ }
+ next.rev=rev+1;next.updated=Date.now();
+ if(old)list[list.indexOf(old)]=next;else list.push(next);
+ return next;
+}
+function reportRemap(folder,person,object,version,wiki=text=>text){
+ for(const view of folder.reportViews||[]){
+  for(const key of ['author','owner'])if(view.filter[key])view.filter[key]=person(view.filter[key]);
+  if(view.filter.linked)view.filter.linked=object(view.filter.linked)||'';
+ }
+ for(const r of folder.reports||[])for(const v of [r,...r.history]){
+  v.author=person(v.author);if(v.actor)v.actor=person(v.actor);if(v.owner)v.owner=person(v.owner);
+  for(const key of ['task','context'])if(v[key])v[key]=object(v[key])||'';
+  for(const f of v.schema.fields){
+   const value=v.values[f.id];if(!value)continue;
+   if(f.kind==='rich')for(const block of value)if(block.kind!=='code')block.text=wiki(block.text);
+   if(f.kind==='person')v.values[f.id]=person(value);
+   if(f.kind==='object')v.values[f.id]=object(value)||'';
+   if(['files','images'].includes(f.kind))v.values[f.id]=value.flatMap(a=>{
+    const fileId=object(a.fileId);return fileId?[{fileId,versionId:version(a.fileId,a.versionId)}]:[];
+   });
+  }
+ }
+}
+
 function validModel(db){
  if(db?.format==='dreamteam-local'&&db.version===3){try{return validModel(unpackWorkspace(db));}catch{return false;}}
  const str=v=>typeof v==='string', arr=Array.isArray, num=Number.isFinite,ids=new Set();
@@ -359,6 +681,7 @@ function validModel(db){
    }
  }
  const ps=new Set(db.projects.map(x=>x.id)),fs=new Set(db.folders.map(x=>x.id));
+ if(db.folders.some(f=>!reportValidFolder(f,owned)))return false;
  if(db.projects.some(x=>!str(x.description)||x.participantIds!==undefined&&(!arr(x.participantIds)||!x.participantIds.every(owned)||new Set(x.participantIds).size!==x.participantIds.length)||!validQuestions(x,owned,day)||!validGlossary(x,owned)||!validDecisions(x,owned)||!validAssessments(x,owned))||db.folders.some(f=>!ps.has(f.project)||!str(f.sprint))||!validFolderTree(db))return false;
  if(db.folders.some(f=>f.stages!==undefined&&(!arr(f.stages)||!f.stages.length||new Set(f.stages.map(s=>s?.id)).size!==f.stages.length||f.stages.some(s=>!s||!str(s.id)||!/^[-a-zA-Z0-9_]{1,100}$/.test(s.id)||!str(s.name)||!s.name.trim()||s.name.length>200||!['circle','progress','review','done'].includes(s.icon)||(!['gray','amber','violet','green'].includes(s.tone)||s.complete!==undefined&&typeof s.complete!=='boolean')))))return false;
  for(const key of Object.values(collections))for(const x of db[key])if(!fs.has(x.folder)||!arr(x.links)||x.links.some(id=>!str(id)))return false;

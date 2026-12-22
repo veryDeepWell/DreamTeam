@@ -25,7 +25,7 @@ function buildWorkspaceImport(current,plan){
  const group=(folderId,id)=>groupMaps.get(folderId)?.get(id)||id;
  for(const p of source.projects){
   let dest=result.projects.find(x=>x.id===mapped(p.id));
-  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.decisions;delete dest.assessments;if(dest.participantIds)dest.participantIds=dest.participantIds.map(person);result.projects.push(dest);}
+  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.decisions;delete dest.assessments;delete dest.testRuns;if(dest.participantIds)dest.participantIds=dest.participantIds.map(person);result.projects.push(dest);}
   if(p.decisions?.length){
    const incoming=structuredClone(p.decisions),local=new Map((dest.decisions||[]).map(r=>[r.id,r]));
    for(const r of incoming){
@@ -63,7 +63,7 @@ function buildWorkspaceImport(current,plan){
    (dest.questions??=[]).push(next);
   }
  }
- for(const f of source.folders)if(!result.folders.some(x=>x.id===mapped(f.id))){const next={...structuredClone(f),id:mapped(f.id),project:mapped(f.project),...(f.parentId?{parentId:mapped(f.parentId)}:{})};delete next.graph;if(next.canvasGroups)next.canvasGroups=next.canvasGroups.map(g=>({...g,id:group(f.id,g.id),...(g.parentId?{parentId:group(f.id,g.parentId)}:{})}));if(next.chat)next.chat.readStates=next.chat.readStates.map(r=>({...r,personId:person(r.personId),id:mapped(r.id)}));result.folders.push(next);}
+ for(const f of source.folders)if(!result.folders.some(x=>x.id===mapped(f.id))){const next={...structuredClone(f),id:mapped(f.id),project:mapped(f.project),...(f.parentId?{parentId:mapped(f.parentId)}:{})};delete next.graph;delete next.reportViews;delete next.reportForms;delete next.reports;if(next.canvasGroups)next.canvasGroups=next.canvasGroups.map(g=>({...g,id:group(f.id,g.id),...(g.parentId?{parentId:group(f.id,g.parentId)}:{})}));if(next.chat)next.chat.readStates=next.chat.readStates.map(r=>({...r,personId:person(r.personId),id:mapped(r.id)}));result.folders.push(next);}
  for(const f of source.folders)if(f.canvasGroups){const to=result.folders.find(t=>t.id===mapped(f.id));to.canvasGroups??=[];for(const g of f.canvasGroups){const incoming={...structuredClone(g),id:group(f.id,g.id),...(g.parentId?{parentId:group(f.id,g.parentId)}:{})};if(!to.canvasGroups.some(t=>t.id===incoming.id))to.canvasGroups.push(incoming);}}
  function schemas(sourceId,targetId){const key=sourceId+'/'+targetId;if(folderMaps.has(key))return folderMaps.get(key);const from=source.folders.find(f=>f.id===sourceId),to=result.folders.find(f=>f.id===targetId),map={props:new Map(),stages:new Map(),channels:new Map()};if(!from||!to)throw Error('Не найдена родительская папка импорта.');folderMaps.set(key,map);
   for(const [type,defs] of Object.entries(from.fields||{})){const perType=new Map();map.props.set(type,perType);for(const definition of defs){let target=definitions(to,type).find(d=>d.id===definition.id),compatible=d=>d.kind===definition.kind&&(d.kind!=='choice'||importStable(d.options)===importStable(definition.options));if(target&&!compatible(target)){target=definitions(to,type).find(d=>d.name===definition.name&&compatible(d));if(!target){const id='prop_'+importAllocate(plan,'field/'+key+'/'+type+'/'+definition.id);target={...structuredClone(definition),id,visible:false};to.fields??={};to.fields[type]??=[];to.fields[type].push(target);warnings.push('Несовместимое поле «'+definition.name+'» сохранено отдельно.');}}else if(!target){target={...structuredClone(definition)};to.fields??={};to.fields[type]??=[];to.fields[type].push(target);}perType.set(definition.id,target.id);}}
@@ -73,15 +73,45 @@ function buildWorkspaceImport(current,plan){
  for(const f of source.folders)schemas(f.id,mapped(f.id));
  for(const f of source.files){const old=copy?null:current.files.find(x=>x.id===f.id),map=importVersionMap(plan,'file',f.id,fileVersions(f),old?fileVersions(old):[],copy);if(copy&&!f.versionId)map.set(fileSnapshot(f).id,'original-'+mapped(f.id));fileMaps.set(f.id,map);}
  for(const doc of source.documents){const old=copy?null:current.documents.find(x=>x.id===doc.id);docMaps.set(doc.id,importVersionMap(plan,'document',doc.id,documentVersions(doc),old?documentVersions(old):[],copy));const blocks=new Map();for(const v of documentVersions(doc))for(const b of v.blocks)if(!blocks.has(b.id))blocks.set(b.id,copy?importAllocate(plan,'block/'+doc.id+'/'+b.id):b.id);blockMaps.set(doc.id,blocks);}
+ for(const f of source.folders)if(f.reportForms||f.reports||f.reportViews){
+  const to=result.folders.find(x=>x.id===mapped(f.id)),incoming=structuredClone(f);
+  reportRemap(incoming,person,id=>copy&&!ids.has(id)?'':mapped(id),(id,v)=>fileMaps.get(id)?.get(v)||v,text=>wiki(text,f.id));
+  for(const key of ['reportForms','reports','reportViews'])for(const item of incoming[key]||[]){
+   const local=to[key]?.find(x=>x.id===item.id);
+   if(local){if(importStable(local)!==importStable(item))warnings.push('Сохранена местная форма или отчёт в папке «'+to.title+'».');continue;}
+   if(key==='reports'&&to.reports?.some(x=>x.number===item.number))item.number=1+Math.max(...to.reports.map(x=>x.number));
+   (to[key]??=[]).push(item);
+  }
+ }
  for(const f of source.folders){const nodes=new Map(),edges=new Map();graphMaps.set(f.id,{nodes,edges});for(const n of folderGraph(f).nodes){const old=lifeLookup(current,n.id);if(!copy&&old&&(old.type!=='graphNode'||old.folder!==mapped(f.id)))throw Error('Вершина '+n.id+' находится в другом графе или занята другим объектом. Используйте копию.');nodes.set(n.id,copy?importAllocate(plan,'node/'+f.id+'/'+n.id):n.id);}for(const edge of folderGraph(f).edges)edges.set(edge.id,copy?importAllocate(plan,'edge/'+f.id+'/'+edge.id):edge.id);}
  for(const p of source.projects){
   const dest=result.projects.find(x=>x.id===mapped(p.id));
   if(p.riskScales&&importStable(p.riskScales)!==importStable(dest.riskScales))warnings.push('Сохранены местные шкалы рисков проекта «'+p.title+'».');
+  for(const node of p.qaCatalog||[]){
+   const local=dest.qaCatalog?.find(x=>x.id===node.id);
+   if(!local)(dest.qaCatalog??=[]).push(structuredClone(node));
+   else if(importStable(local)!==importStable(node))warnings.push('Сохранён местный каталог «'+local.title+'».');
+  }
+  const remapQA=part=>qaMapRefs(part,f=>copy&&!ids.has(f.fileId)?null:{fileId:mapped(f.fileId),versionId:fileMaps.get(f.fileId)?.get(f.versionId)||f.versionId},id=>copy&&!ids.has(id)?null:mapped(id));
+  for(const src of p.testRuns||[]){
+   const run=structuredClone(src);
+   remapQA({testRuns:[run]});
+   run.actor=person(run.actor);run.owner=person(run.owner);
+   for(const c of run.cases){
+    for(const o of c.overrides||[])o.actor=person(o.actor);
+    for(const step of c.steps)for(const a of step.attempts)a.actor=person(a.actor);
+   }
+   const local=dest.testRuns?.find(x=>x.id===run.id);
+   if(!local)(dest.testRuns??=[]).push(run);
+   else if(importStable(local)!==importStable(run))warnings.push('Сохранён местный прогон «'+run.title+'».');
+  }
   const existing=new Map((dest.assessments||[]).map(r=>[r.id,r]));
   for(const incoming of p.assessments||[]){
    const local=existing.get(incoming.id);
    if(local){if(importStable(local)!==importStable(incoming))warnings.push('Сохранена местная запись «'+local.title+'».');continue;}
    const next=structuredClone(incoming);
+   remapQA({assessments:[next]});
+   for(const t of next.trials||[])t.actor=person(t.actor);
    for(const v of [next,...next.history]){
     v.actor=person(v.actor);v.owner=person(v.owner);
     v.links=v.links.filter(id=>!copy||ids.has(id)).map(mapped);

@@ -7,9 +7,9 @@ const builtinFields = {
 };
 const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:'message',files:'file',documents:'document'};
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
-const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents'];
+const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents','reports'];
 function activeModules(f){return f?.modules || ['kanban'];}
-const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Предположения и риски'};
+const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
 const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
  return (f?.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');

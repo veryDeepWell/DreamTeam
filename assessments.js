@@ -14,29 +14,34 @@ function assessmentRating(r){
 }
 function assessmentRow(p,r){
  return `<button type="button" class="result decision-row" data-assess="open" data-project="${p.id}" data-id="${r.id}"><span>
- <b>${e(r.title)}</b><small>${assessmentKinds[r.kind]} · ${assessmentStates[r.state]} · ${e(person(r.owner).name)}${r.due?' · '+r.due:''}${assessmentLate(r)?' · Просрочено':''} · ${e(p.title)}</small>${assessmentRating(r)}</span></button>`;
+ <b>${e(r.title)}</b><small>${r.kind==='risk'?'Риск':testModes[r.mode||'hypothesis']} · ${assessmentStates[r.state]} · ${e(person(r.owner).name)}${r.due?' · '+r.due:''}${assessmentLate(r)?' · Просрочено':''} · ${e(p.title)}</small>${r.kind==='risk'?assessmentRating(r):'Прогонов · '+(r.trials?.length||0)}</span></button>`;
 }
 function assessmentMatches(p,q){
- return (p.assessments||[]).filter(r=>[r.title,r.body,r.method,r.condition,r.evidence,r.result,r.source].some(x=>x.toLowerCase().includes(q)));
+ return (p.assessments||[]).filter(r=>[r.title,r.body,r.method,r.condition,r.evidence,r.result,r.source,...(r.trials||[]).flatMap(t=>[t.metric,t.build,t.variant,t.environment])].some(x=>x.toLowerCase().includes(q)));
+}
+function riskFlag(item){
+ const active=db.projects.some(p=>p.assessments?.some(r=>r.kind==='risk'&&assessmentActive(r)&&r.links.includes(item.id)));
+ return active?'<span class="risk-flag" title="Открытый риск">⚑ Риск</span>':'';
 }
 function assessmentBacklinks(item){
  const rows=db.projects.flatMap(p=>(p.assessments||[]).filter(r=>r.links.includes(item.id)).map(r=>assessmentRow(p,r)));
- return `<section class="detail-section"><div class="detail-heading"><h3>Предположения и риски</h3>${isActive(item)?assessmentButton('from','Добавить',item.id):''}</div>${rows.join('')}</section>`;
+ return `<section class="detail-section"><div class="detail-heading"><h3>Тесты и риски</h3>${isActive(item)?assessmentButton('from','Создать тест',item.id)+assessmentButton('flag','Отметить риск',item.id):''}</div>${qaBugBacklinks(item)}${rows.join('')}</section>`;
 }
 function assessmentList(){
  mountTool(`<div class="detail-tools">
- ${assessmentButton('assumption','Добавить предположение')}${assessmentButton('risk','Добавить риск')}${assessmentButton('scales','Настроить шкалы')}</div>
+ <button class="btn primary" data-assess="assumption">Создать тест</button>${qaMenu()}</div>
  <div id="assessment-filters" class="qa-filters"><label>Поиск<input type="search" placeholder="Название, проверка, результат"></label>
- ${select('kind','Тип',[['','Все'],...Object.entries(assessmentKinds)],'')}
- ${select('state','Состояние',[['','Все'],['active','Без итога'],['late','Просрочено'],...Object.entries(assessmentStates)],'')}
+ ${select('layout','Вид',[['tree','Дерево'],['list','Список']],'tree')}
+ ${select('kind','Тип',[['','Все'],...Object.entries(testModes)],'')}
+ ${select('state','Состояние',[['','Все'],['active','Без итога'],['late','Просрочено'],...assessmentOptions('assumption').map(k=>[k,assessmentStates[k]])],'')}
  ${select('owner','Ответственный',[['','Все'],...db.people.map(x=>[x.id,x.name])],'')}</div><div class="result-list" id="assessment-results"></div>`);
  const filters=$('#assessment-filters');
  function paint(){
-  const [query,kind,state,owner]=Array.from(filters.querySelectorAll('input,select'),x=>x.value.trim());
-  const rows=assessmentMatches(project,query.toLowerCase()).filter(r=>(!kind||r.kind===kind)&&(!owner||r.owner===owner)&&
+  const [query,layout,kind,state,owner]=Array.from(filters.querySelectorAll('input,select'),x=>x.value.trim());
+  const rows=assessmentMatches(project,query.toLowerCase()).filter(r=>r.kind==='assumption'&&(!kind||(r.mode||'hypothesis')===kind)&&(!owner||r.owner===owner)&&
    (!state||(state==='active'?assessmentActive(r):state==='late'?assessmentLate(r):r.state===state)));
   rows.sort((a,b)=>Number(!!assessmentLate(b))-Number(!!assessmentLate(a))||Number(assessmentActive(b))-Number(assessmentActive(a))||b.at-a.at);
-  $('#assessment-results').innerHTML=rows.map(r=>assessmentRow(project,r)).join('')||'<p class="muted">Нет записей по выбранным условиям.</p>';
+  $('#assessment-results').innerHTML=(layout==='tree'?qaTree(rows):rows.map(r=>assessmentRow(project,r)).join(''))||'<p class="muted">Нет записей по выбранным условиям.</p>';
  }
  filters.oninput=paint;paint();
 }
@@ -52,29 +57,29 @@ function assessmentScaleEditor(){
   const levels=key=>form.elements[key].value.split('\n').map(x=>x.trim()).filter(Boolean);
   const a=levels('probability'),b=levels('impact');form.dataset.busy='1';
   const ok=await alter(d=>setRiskScales(d,target,s.revision,a,b));delete form.dataset.busy;
-  if(ok&&form.isConnected&&dlg.open)openProjectTool('assessments');
+  if(ok&&form.isConnected&&dlg.open){closeDialog();render();}
  };
 }
 function assessmentEditor(action,id){
  const r=action==='edit'?project.assessments?.find(x=>x.id===id):null;
  if(action==='edit'&&!r){notify('Запись недоступна');return;}
  const actor=currentUser,target=makeFolderTargetPlan(db,project.id),scales=riskScales(project);
- const kind=r?.kind||(action==='risk'?'risk':'assumption');
+ const kind=r?.kind||(action==='flag'?'risk':'assumption');
  const field=(key,label,required=false)=>`<label><span>${label}</span><textarea rows="2" name="${key}" maxlength="8000" ${required?'required':''}>${e(r?.[key])}</textarea></label>`;
- const linked=new Set(r?.links||[]);if(action==='from')linked.add(id);
+ const linked=new Set(r?.links||[]);if(action==='from'||action==='flag')linked.add(id);
  const folders=new Set(db.folders.filter(f=>f.project===project.id).map(f=>f.id));
  const items=Object.entries(collections).flatMap(([type,key])=>db[key].filter(t=>folders.has(t.folder)&&isActive(t)).map(t=>[t.id,typeLabel[type]+' · '+labelOf(t)]));
  const names=new Map(items);
  for(const key of linked)if(!names.has(key))names.set(key,questionLabel(key));
  const changed=r?.rating&&JSON.stringify(scales)!==JSON.stringify(r.rating.scales);
  const ratingSelect=(key,label)=>select(key,label,scales[key].map((x,i)=>[String(i),x]),String(!changed&&r?.rating?r.rating[key]:Math.floor(scales[key].length/2)));
- modal('assessment-editor',r?'Изменить запись':'Новая запись',`<form id="assessment-form">
- <div class="qa-filters">${r?`<b>${assessmentKinds[kind]}</b>`:select('kind','Тип',Object.entries(assessmentKinds),kind)}
+ modal('assessment-editor',r?'Изменить запись':kind==='risk'?'Отметить риск':'Новый тест',`<form id="assessment-form">
+ <div class="qa-filters">${kind==='risk'?'<b>Риск</b>':select('mode','Тип теста',Object.entries(testModes),r?.mode||(r?'hypothesis':'functional'))}
  ${select('owner','Ответственный',db.people.map(p=>[p.id,p.name]),r?.owner||actor)}${input('due','Срок проверки',r?.due,'date')}</div>
  ${input('title','Название',r?.title,'text',true)}${field('body','Описание')}${field('condition','При каком условии проверить')}
  <div id="risk-rating">${changed?`<p>${assessmentRating(r)}</p><label class="check"><input type="checkbox" name="rescore">Оценить заново по текущим шкалам</label>`:''}
  <div class="qa-filters">${ratingSelect('probability','Вероятность')}${ratingSelect('impact','Влияние')}</div></div>
- ${field('method','Способ проверки',true)}
+ ${field('method','Способ проверки',true)}${kind==='assumption'?qaEditor(r):''}
  <label>Связи и источник<input type="search" placeholder="Найти объект проекта"></label><div class="qa-links" id="assessment-links"></div>
  <div id="assessment-pin"></div>
  ${select('state','Состояние',[],'')}
@@ -82,12 +87,13 @@ function assessmentEditor(action,id){
  ${field('evidence','Доказательство или наблюдение')}${field('source','Источник — отчёт, ссылка или описание проверки')}${field('result','Результат')}
  <button class="btn primary">Сохранить</button></form>`,true);
  const form=$('#assessment-form'),els=form.elements,search=form.querySelector('[type=search]'),list=$('#assessment-links');
- const kindNow=()=>r?.kind||els.kind.value;
+ if(kind==='assumption')qaBindSteps(form);
+ const kindNow=()=>kind;
  function updateKind(){
   const risk=kindNow()==='risk';
   $('#risk-rating').hidden=!risk;
   $('#risk-rating .qa-filters').hidden=!!changed&&!els.rescore.checked;
-  els.method.closest('label').querySelector('span').textContent=risk?'Меры снижения риска и план действий':'Способ подтверждения или опровержения';
+  els.method.closest('label').querySelector('span').textContent=risk?'Меры снижения риска и план действий':'Как проверить и какой результат ожидается';
   const state=els.state.value||r?.state||'open';
   els.state.innerHTML=assessmentOptions(kindNow()).map(k=>option(k,assessmentStates[k],state)).join('');
   updateState();
@@ -95,7 +101,7 @@ function assessmentEditor(action,id){
  function updateState(){
   for(const name of ['source','result','evidence'])els[name].required=!assessmentActive({state:els.state.value});
  }
- if(!r)els.kind.onchange=updateKind;
+
  if(changed)els.rescore.onchange=updateKind;
  els.state.onchange=updateState;updateKind();
  let pin=r?.pin||null;
@@ -131,9 +137,19 @@ function assessmentEditor(action,id){
   ev.preventDefault();if(form.dataset.busy)return;
   const data={kind:kindNow(),links:[...linked],pin,rating:null};
   for(const name of ['title','body','condition','method','owner','due','state','evidence','source','result'])data[name]=els[name].value.trim();
+  if(kind==='assumption'){data.mode=els.mode.value;data.spec=qaRead(form);}
+  if(action==='flag'&&!linked.has(id)){notify('Оставьте связь с исходным объектом.');return;}
   if(data.kind==='risk')data.rating=changed&&!els.rescore.checked?r.rating:{scales,probability:Number(els.probability.value),impact:Number(els.impact.value)};
   form.dataset.busy='1';let saved;
-  const ok=await alter(d=>{saved=saveAssessment(d,target,actor,data,r?.id,r?.history.length);});
+  const added=[];
+  try{
+   if(data.spec){
+    data.spec.files=await qaReadFiles(form.querySelector('#qa-case-files'),added,actor);
+    const steps=[...form.querySelectorAll('[data-step]')];
+    for(const [i,s] of data.spec.steps.entries())s.files=await qaReadFiles(steps[i],added,actor);
+   }
+  }catch(err){delete form.dataset.busy;notify(err.message);return;}
+  const ok=await alter(d=>{qaStoreFiles(d,target.project,added);saved=saveAssessment(d,target,actor,data,r?.id,r?.history.length);});
   delete form.dataset.busy;
   if(ok&&form.isConnected&&dlg.open){render();assessmentGo(target.project,saved.id);}
  };
@@ -153,15 +169,20 @@ function openAssessmentRoute(){
  if(!project||!id||path.split('/')[1]!==project.id||objectId)return false;
  const r=project.assessments?.find(x=>x.id===id);
  if(!r){modal('assessment-missing','Запись недоступна','Запись отсутствует в проекте.');return true;}
- modal('assessment-detail',r.title,`<div class="detail-tools">${assessmentButton('list','Все записи')}${assessmentButton('edit','Изменить',id)}${assessmentButton('copy','Скопировать ссылку',id)}${reviewWatchButton(reviewKey(r.kind,id,project.id))}</div>
- <div class="qa-card"><h3>${assessmentKinds[r.kind]}</h3>${assessmentDetails(r)}
+ modal('assessment-detail',r.title,`<div class="detail-tools">${r.kind==='risk'?assessmentButton('home','К проекту'):assessmentButton('list','Все тесты')+assessmentButton('trial','Записать прогон',id)+assessmentButton('metrics','Импорт метрик',id)}${assessmentButton('edit','Изменить',id)}${assessmentButton('copy','Скопировать ссылку',id)}${reviewWatchButton(reviewKey(r.kind,id,project.id))}</div>
+ <div class="qa-card"><h3>${r.kind==='risk'?'Риск':testModes[r.mode||'hypothesis']}</h3>${assessmentDetails(r)}
+ ${r.kind==='assumption'?qaSummary(r)+qaChart(r):''}
+ ${r.trials?.length?'<h3>Прогоны и метрики</h3>'+[...r.trials].reverse().map(trialReport).join(''):''}
  ${r.history.length?`<details><summary>Предыдущие редакции · ${r.history.length}</summary>${[...r.history].reverse().map(v=>`<article><h3>${e(v.title)}</h3>${assessmentDetails(v)}</article>`).join('')}</details>`:''}</div>`,true);
  return true;
 }
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-assess]');if(!b)return;
  const {assess:action,id,project:pid,version}=b.dataset;
- if(action==='list')openProjectTool('assessments');
+ if(action==='home')routeProject(project.id);
+ else if(action==='metrics')qaImport(project.assessments.find(r=>r.id===id));
+ else if(action==='trial')trialEditor(project.assessments.find(r=>r.id===id));
+ else if(action==='list')openProjectTool('assessments');
  else if(action==='scales')assessmentScaleEditor();
  else if(action==='open')assessmentGo(pid,id);
  else if(action==='version'){
