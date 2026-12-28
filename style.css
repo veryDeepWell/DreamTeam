@@ -2117,6 +2117,14 @@ audio,.pdf {
 #app.start-screen { display:grid; place-items:center; padding:20px; }
 .first-project { width:min(390px,100%); padding:30px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
 .first-project [data-login-open] { width:100%; margin-bottom:24px; }
+.account-screen { max-height:calc(100dvh - 40px); overflow:auto; overflow-wrap:anywhere; }
+.account-screen>.btn,.account-screen form .btn { width:100%; justify-content:center; min-height:40px; }
+.account-screen>.btn { margin-bottom:8px; }
+.account-screen details { margin:12px 0 20px; }
+.account-screen summary { cursor:pointer; color:var(--muted); }
+.account-screen input { width:100%; min-width:0; }
+.account-screen [role=status]:empty { display:none; }
+.account-screen [role=status] { line-height:1.5; margin-bottom:0; }
 .first-project .brand { padding:0; height:auto; margin-bottom:30px; }
 .first-project h1 { font-size:24px; margin:0 0 17px; }
 .first-project form { display:grid; gap:15px; margin-bottom:12px; }

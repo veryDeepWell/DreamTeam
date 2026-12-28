@@ -3,6 +3,99 @@
 const cloudUrl='https://gogejfxslylqtwqrzzqs.supabase.co';
 const cloudPublicKey='sb_publishable_R8sPOCA1s8i7PSJkgYV_Nw_qBQM5J7u';
 let cloudAuth,cloudBusy=false;
+// Keep the isolated development fixtures available to the local browser suite.
+const cloudOnly=location.protocol!=='file:'&&(location.hostname!=='127.0.0.1'||location.search.includes('online'));
+let cloudEmail='';
+
+function accountScreen(title,body){
+ const root=$('#app');
+ root.className='start-screen';
+ root.innerHTML=`<section class="first-project account-screen"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>
+ <h1>${e(title)}</h1>${body}<p role="status"></p></section>`;
+ document.title=title+' — DreamTeam';
+ return root.querySelector('[role=status]');
+}
+function accountForm(register=false,email='',message=''){
+ const status=accountScreen(register?'Регистрация':'Вход',`<form id="cloud-login">
+ ${register?'<label>Ваше имя<input name="display" autocomplete="name" maxlength="100" required></label>':''}
+ <label>Электронная почта<input type="email" name="email" value="${e(email)}" required autocomplete="email"></label>
+ <label>Пароль<input type="password" name="password" required autocomplete="${register?'new-password':'current-password'}" ${register?'minlength="6" placeholder="Минимум 6 символов"':''}></label>
+ <button class="btn primary">${register?'Создать аккаунт':'Войти'}</button></form>
+ <button type="button" class="btn" data-toggle-auth>${register?'Уже есть аккаунт? Войти':'Зарегистрироваться'}</button>`);
+ status.textContent=message;
+ const form=$('#cloud-login'),toggle=$('[data-toggle-auth]');
+ toggle.onclick=()=>accountForm(!register,form.elements.email.value);
+ form.onsubmit=async ev=>{
+  ev.preventDefault();ev.stopPropagation();
+  const credentials={email:form.elements.email.value.trim(),password:form.elements.password.value};
+  if(register){
+   const name=form.elements.display.value.trim();
+   if(!name){status.textContent='Укажите имя.';return;}
+   credentials.options={data:{display_name:name}};
+  }
+  toggle.disabled=form.querySelector('button').disabled=true;
+  status.textContent=register?'Создаём аккаунт…':'Входим…';
+  try{
+   const {data,error}=await (register?cloudClient().signUp(credentials):cloudClient().signInWithPassword(credentials));
+   if(error)throw error;
+   if(!data.session)return accountForm(false,credentials.email,'Подтвердите адрес по ссылке из письма, затем войдите.');
+   await accountStart();
+  }catch(err){status.textContent=cloudMessage(err);}
+  finally{toggle.disabled=form.querySelector('button').disabled=false;}
+ };
+}
+async function accountStart(choose=false){
+ const status=accountScreen('Открываем проекты…','');
+ try{
+  const {data,error}=await cloudClient().getSession();
+  if(error)throw error;
+  if(!data.session)return accountForm();
+  const {id:user,email,user_metadata}=data.session.user;
+  const rpc=(action,args)=>cloudRpc(user,action,args);
+  const [head,teams]=await Promise.all([rpc('head'),cloudRpc(user,'list',{},true)]);
+  const spaces=teams.map(t=>({title:t.title,link:{user,owner:t.owner,profile:t.profile}}));
+  const own={user,owner:user,profile:'self'};
+  if(head.revision)spaces.unshift({title:'Мои проекты',link:own});
+  const note=accountScreen('Пространства',`<p class="muted">${e(email)}</p>
+   ${spaces.map((s,i)=>`<button class="btn primary" data-space="${i}">${e(s.title)}</button>`).join('')}
+   ${head.revision?'':'<button class="btn primary" data-create-space>Создать своё пространство</button>'}
+   <button class="btn" data-refresh-spaces>Обновить список</button>
+   <details><summary>Присоединиться к команде</summary><p>Передайте владельцу код и обновите список после приглашения.</p><input aria-label="Код участника" readonly value="${e(user)}"></details>
+   <button class="btn" data-account-out>Выйти</button>`);
+  $('[data-refresh-spaces]').onclick=()=>accountStart(true);
+  $('[data-account-out]').onclick=()=>accountExit(note);
+  const connect=async(link,button,create=false)=>{
+   const buttons=$('#app').querySelectorAll('button');
+   buttons.forEach(b=>b.disabled=true);
+   try{
+    if(create){
+     const model=seed(),p=model.people[0];
+     p.name=(String(user_metadata?.display_name||'').trim()||email.split('@')[0]).slice(0,100);
+     p.initials=initials(p.name);
+     await cloudUpload(packWorkspace(model),head,rpc,text=>note.textContent=text);
+    }
+    await syncConnect(link,button);
+   }catch(err){note.textContent=cloudMessage(err);}
+   finally{buttons.forEach(b=>b.disabled=false);}
+  };
+  for(const b of document.querySelectorAll('[data-space]'))b.onclick=()=>connect(spaces[b.dataset.space].link,b);
+  const create=$('[data-create-space]');
+  if(create)create.onclick=()=>connect(own,create,true);
+  if(!choose&&spaces.length===1)await connect(spaces[0].link,$('[data-space]'));
+ }catch(err){
+  const note=accountScreen('Не удалось открыть проекты','<button class="btn primary" data-retry>Повторить</button><button class="btn" data-account-out>Выйти</button>');
+  note.textContent=cloudMessage(err);
+  $('[data-retry]').onclick=()=>accountStart(choose);
+  $('[data-account-out]').onclick=()=>accountExit(note);
+ }
+}
+async function accountExit(note){
+ try{
+  const {error}=await cloudClient().signOut({scope:'local'});
+  if(error)throw error;
+  syncSwitch(null);
+ }catch(err){note.textContent=cloudMessage(err);}
+}
 function cloudClient(){
  if(!cloudAuth)cloudAuth=new DreamTeamAuth.AuthClient({
   url:cloudUrl+'/auth/v1',headers:{apikey:cloudPublicKey},storageKey:'dreamteam-auth-gogejfxslylqtwqrzzqs',

@@ -118,7 +118,7 @@ function sidebar(){
  <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
  <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
- ${tool('transfer','exchange','Импорт и экспорт')}<button class="tool" data-storage-act="info" title="Хранилище пространства" aria-label="Хранилище пространства">${icon('folder',16)}</button></div>
+ ${tool('transfer','exchange','Импорт и экспорт')}${syncLink?'':`<button class="tool" data-storage-act="info" title="Хранилище пространства" aria-label="Хранилище пространства">${icon('folder',16)}</button>`}</div>
  <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>${syncLink?"Моя страница · Облако":"Локальный профиль"}</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
 }
 function cloudEntry(first=false){
@@ -143,7 +143,7 @@ function render(){
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   $('#app').className='start-screen';
-  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button><button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
+  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;
@@ -280,7 +280,7 @@ function updateSearch(){
 }
 function initials(name){return name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
 function showTeam(){
- modal('team',db.teamName,`<form id="workspace-settings" data-project="${e(project.id)}" data-folder="${e(folder?.id||'')}">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${folder?input('folderName','Папка',folder.title,'text',true):''}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><div class="result-list">${db.people.map(p=>`<button class="result" data-act="profile" ${did(p.id)}>${avatar(p.id)}<span>${e(p.name)}</span>${p.id===currentUser?icon('check',17):''}</button>`).join('')}</div><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
+ modal('team',db.teamName,`<form id="workspace-settings" data-project="${e(project.id)}" data-folder="${e(folder?.id||'')}">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${folder?input('folderName','Папка',folder.title,'text',true):''}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
 }
 function showTransfer(){
  modal('transfer','Импорт и экспорт',`<p class="muted">Копия JSON включает все проекты, связи, сообщения и загруженные файлы. Импорт принимает JSON до 100 МиБ и сохраняет его в локальную базу. Её можно открыть в другом браузере с DreamTeam.</p><div class="transfer-row"><span>${icon('download',20)} Экспорт пространства</span>${btn('export','','Скачать JSON')}</div><div class="transfer-row"><span>${icon('upload',20)} Восстановление из копии</span>${btn('import','','Выбрать файл')}</div><p><button type="button" class="btn" data-storage-act="info">Хранилище и резервная копия</button></p><p><a href="./examples/kanban-workspace.json" download>Скачать образец канбана в формате DreamTeam</a></p><input id="import-file" type="file" accept=".json,application/json" hidden>`);
@@ -377,7 +377,7 @@ document.addEventListener('click',async ev=>{
  case 'open':openObject(id,b.dataset.anchor||'');break;
  case 'edit':if(!isActive(lookup(db,id)?.item)){notify('Сначала верните объект в работу.');break;}if(lookup(db,id).type==='document')documentEditor(id);else editor(lookup(db,id).type,id);break;
  case 'team':showTeam();break;
- case 'profile':if(syncLink)return notify('В облачном режиме профиль привязан к аккаунту.');currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();if(view==='person')goPage('#/@person/'+id);else render();{const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}break;
+
  case 'search':searchModal();break;
  case 'addlink':searchModal(id);break;
  case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const ref=lookup(d,src),item=requireActive(ref?.item);if(!lookup(d,id)||lookup(d,id).item.deletedAt)throw Error('Объект недоступен');if(!item.links.includes(id)){if(ref.type==='document')commitDocument(d,{...item,links:[...item.links,id]},item.revision,{actor:currentUser,restoreLinks:true,reason:'Добавление связи'});else item.links.push(id);}})){render();detail(src);notify('Связь добавлена');}break;}
@@ -521,7 +521,7 @@ document.addEventListener('drop',async ev=>{
  render();
 });
 document.addEventListener('dragend',()=>{dragged='';stopDragScroll();clearDrops();});
-window.addEventListener('hashchange',paintRoute);
+window.addEventListener('hashchange',()=>{if(workspaceReady)paintRoute();});
 let workspaceReloadSerial=0;
 async function reloadWorkspaceFromDatabase(){
  const serial=++workspaceReloadSerial;
@@ -530,13 +530,25 @@ async function reloadWorkspaceFromDatabase(){
   if(!dlg.open)render();else if(dialogKind==='detail'){render();objectId?detail(objectId):dismiss();}else if(dialogKind==='lifecycle'){render();refreshLifeManager();}else if(dialogKind==='review'){render();reviewPaint();}
  }catch(error){notify(error.message);}
 }
-workspaceStorage.subscribe(event=>{if(event.legacy){notify('Старая вкладка записала данные прежнего формата. Откройте «Хранилище пространства», чтобы сохранить и импортировать эту копию.');return;}reloadWorkspaceFromDatabase();});
-window.addEventListener('focus',()=>reloadWorkspaceFromDatabase());
+workspaceStorage.subscribe(event=>{if(!workspaceReady)return;if(event.legacy){notify('Старая вкладка записала данные прежнего формата. Откройте «Хранилище пространства», чтобы сохранить и импортировать эту копию.');return;}reloadWorkspaceFromDatabase();});
+window.addEventListener('focus',()=>{if(workspaceReady)reloadWorkspaceFromDatabase();});
 function reminders(){calendarReminders();}
 async function startApplication(){
+ if(cloudOnly&&!syncLink){
+  const choose=sessionStorage.getItem('dt-choose-space')==='1';
+  sessionStorage.removeItem('dt-choose-space');
+  return accountStart(choose);
+ }
  $('#app').innerHTML='<div class="storage-startup" role="status">Открываем пространство…</div>';
  let migrated=false;
  try{const record=syncLink?await syncStartup():await workspaceStorage.initialize(packWorkspace(seed()));db=upgradeWorkspace(record.payload,true);reviewJournal=record.review;workspaceRevision=record.revision;migrated=record.migrated;}catch(error){damaged=true;workspaceStorageError=error.message;workspaceRevision=workspaceStorage.revision;}
+ if(syncLink&&(damaged||!db.people.some(p=>p.id===syncLink.profile))){
+  const note=accountScreen('Пространство недоступно','<button class="btn" data-retry>Повторить</button><button class="btn" data-account-out>Выйти</button>');
+  note.textContent=workspaceStorageError||'Профиль участника не найден.';
+  $('[data-retry]').onclick=()=>location.reload();
+  $('[data-account-out]').onclick=()=>accountExit(note);
+  return;
+ }
  try{currentUser=person(syncLink?.profile||sessionStorage.getItem('dt-profile')).id;}catch{}
  initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initContainerOrder();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;

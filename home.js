@@ -121,7 +121,7 @@ function personHome(){
  return `<div class="home-page"><div class="page-title">${avatar(who.id)}<div><small>${who.id===currentUser?'Моя страница':'Участник'}</small><h1>${e(who.name)}</h1></div>${tool('team','dots','Команда и настройки')}</div>
  <div class="home-heading"><h2>Проекты · ${involved.length}</h2>${btn('newproject','plus','Новый проект')}</div>
  <div class="person-projects">${cards||'<p class="muted">Участие в проектах пока не указано.</p>'}</div>
- <h2>Команда</h2><div class="home-tools">${db.people.map(x=>homeMember(x.id)).join('')}</div></div>`;
+ </div>`;
 }
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('[data-home-folder],[data-home-event],[data-home-week]');if(!b)return;

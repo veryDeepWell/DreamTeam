@@ -89,6 +89,7 @@ function syncSwitch(link){
 async function syncStartup(){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==syncLink.user){syncSwitch(null);throw Error('Повторите вход.');}
+ cloudEmail=session.user.email;
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
  if(!base)throw Error('Не найдена точка синхронизации.');
  syncRemote=base.revision;syncClean=base.clean;
@@ -112,8 +113,8 @@ async function syncConnect(link,button){
     return payload;
    },{allowDamaged:true});
   }
-  if(button.isConnected&&dlg.open)syncSwitch(link);
- }catch(err){button.textContent='Повторить подключение';notify(cloudMessage(err));}
+  if(button.isConnected&&(dlg.open||cloudOnly))syncSwitch(link);
+ }catch(err){button.textContent='Повторить подключение';if(cloudOnly)$('#app [role=status]').textContent=cloudMessage(err);else notify(cloudMessage(err));}
  finally{store.close();button.disabled=false;cloudBusy=false;}
 }
 function syncDirty(){
@@ -252,19 +253,19 @@ async function syncPanel(){
  <strong>${e(db.teamName)} · ${own?'Владелец':'Редактор'}</strong>
  <p data-sync-status>${e(syncLabel)}</p><p data-sync-error>${e(syncRun.error||'')}</p>
  <div class="detail-tools"><button class="btn" data-sync-now>Проверить сейчас</button><button class="btn primary" data-sync-resolve ${syncConflict?'':'hidden'}>Выбрать версии</button></div>
- <label>Мой ID аккаунта<input readonly value="${e(user)}"></label>
+ <p>${e(cloudEmail)}</p><details><summary>Присоединиться к команде</summary><label>Код участника<input readonly value="${e(user)}"></label></details>
  <p>Изменения отправляются автоматически. При потере связи правки остаются в кеше этого браузера. Выход не удаляет кеш.</p>
- <div class="detail-tools"><button class="btn" data-sync-local>В локальный режим</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
+ <div class="detail-tools"><button class="btn" data-sync-choose>Сменить пространство</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
  <div data-sync-members></div></div>`,true);
  const panel=$('#sync-panel');
  panel.querySelector('[data-sync-resolve]').onclick=syncConflictPanel;
  panel.querySelector('[data-sync-now]').onclick=()=>syncConflict?syncConflictPanel():syncRun();
- for(const button of panel.querySelectorAll('[data-sync-local],[data-sync-out]'))button.onclick=async()=>{
+ for(const button of panel.querySelectorAll('[data-sync-choose],[data-sync-out]'))button.onclick=async()=>{
   if(syncRunning)return notify('Дождитесь окончания синхронизации.');
   if(button.hasAttribute('data-sync-out')){
    syncStopped=true;const {error}=await cloudClient().signOut({scope:'local'});
    if(error){syncStopped=false;syncSchedule(0);notify(cloudMessage(error));return;}
-  }
+  }else sessionStorage.setItem('dt-choose-space','1');
   syncSwitch(null);
  };
  if(!own||damaged)return;
@@ -274,13 +275,15 @@ async function syncPanel(){
   const members=await rpc('members');
   if(!Array.isArray(members))return;
   const profiles=db.people.filter(x=>x.id!=='self'&&!members.some(m=>m.profile===x.id));
-  slot.innerHTML=`<hr><h3>Команда · ${members.length} редакторов</h3>
+  slot.innerHTML=`<hr><details><summary data-manage-team>Управление доступом · ${members.length}</summary>
   <p>Редактор получит доступ ко всем проектам, включая файлы, архив и корзину. Отзыв остановит дальнейший обмен, но сохранённые на других устройствах данные останутся там.</p>
-  ${members.map(m=>`<p>${e(db.people.find(p=>p.id===m.profile)?.name||m.profile)} · ${e(m.account)} <button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button></p>`).join('')}
-  ${profiles.length?`<form id="sync-grant">${input('account','ID аккаунта участника','','text',true)}
+  ${members.map(m=>`<p>${e(db.people.find(p=>p.id===m.profile)?.name||m.profile)} <button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button></p>`).join('')}
+  ${profiles.length?`<form id="sync-grant">${input('account','Код участника','','text',true)}
   ${select('profile','Связать с участником',profiles.map(x=>[x.id,x.name]),profiles[0].id)}
   <label class="check"><input type="checkbox" required>Разрешить редактирование всего пространства</label>
-  <button class="btn primary">Дать доступ</button></form>`:'<p>Добавьте участника через «Команда и настройки», затем вернитесь сюда.</p>'}`;
+  <button class="btn primary">Дать доступ</button></form>`:'<p>Добавьте участника через «Команда и настройки», затем вернитесь сюда.</p>'}</details>`;
+  slot.querySelector('details').open=syncPanel.manage===true;
+  slot.querySelector('details').ontoggle=ev=>{syncPanel.manage=ev.target.open;};
   for(const b of slot.querySelectorAll('[data-revoke]'))b.onclick=async()=>{
    try{await rpc('revoke',{member:b.dataset.revoke});if(panel.isConnected)syncPanel();}catch(err){notify(cloudMessage(err));}
   };
@@ -288,7 +291,7 @@ async function syncPanel(){
   form.onsubmit=async ev=>{
    ev.stopPropagation();ev.preventDefault();
    const data=new FormData(form),member=data.get('account').trim();
-   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(member)||member===user)return notify('Введите ID другого аккаунта из раздела «Облако и вход».');
+   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(member)||member===user)return notify('Введите код другого участника из раздела «Присоединиться к команде».');
    if(workspaceRevision!==syncClean||syncRunning)return notify('Сначала дождитесь синхронизации участников.');
    try{await rpc('grant',{member,person:data.get('profile'),title:db.teamName.slice(0,150)});if(panel.isConnected)syncPanel();}catch(err){notify(cloudMessage(err));}
   };

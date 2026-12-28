@@ -17,7 +17,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   if(index)tab.on('pageerror',err=>errors.push(err.message));
   await tab.route('https://*.supabase.co/**',async route=>{
    const req=route.request(),url=req.url();let json={},status=200;
-   if(url.includes('/token'))json={user,access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
+   if(url.includes('/signup'))json={user:{...user,user_metadata:req.postDataJSON().data},access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
+   else if(url.includes('/token'))json={user,access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
    else if(url.includes('/user'))json=user;
    else if(url.includes('/rpc/')){
     const x=req.postDataJSON(),params=[x.action,x.expected??0,x.keys||[],JSON.stringify(x.chunks||{})];
@@ -32,6 +33,14 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    }
    await route.fulfill({status,json,headers:{'Access-Control-Allow-Origin':'*'}});
   });
+  if(index){
+   await tab.goto(base+'/?online');
+   await tab.waitForSelector('#cloud-login');
+   assert.equal(await tab.locator('[data-cloud-open],#editor,[data-storage-act]').count(),0);
+   await tab.fill('#cloud-login [name=email]',user.email);
+   await tab.fill('#cloud-login [name=password]','fake-browser-fixture');
+   return;
+  }
   await tab.goto(base);await ready(tab);
   if(!index)await tab.evaluate(async()=>{
    await alter(d=>{d.people.push({id:'misha',name:'Миша',initials:'М',tone:'blue'});d.projects.push({id:'p',title:'Test',description:''});d.folders.push({id:'a',title:'QA',project:'p',modules:['canvas'],sprint:''});for(const id of ['one','two'])d.notes.push({id,folder:'a',title:id,body:'initial',links:[],color:'mint',x:10,y:20});});render();
@@ -49,9 +58,10 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.fill('#cloud-login [name=email]','user0@example.test');
  await page.fill('#cloud-login [name=password]','fake-browser-fixture');
  await connect(page,'#cloud-login button.primary');await page.click('[data-cloud-open]');
+ await page.click('[data-manage-team]');
  await page.fill('#sync-grant [name=account]',users[1]);await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-revoke]');
  await page.keyboard.press('Escape');
- await prepare(peer,1);await connect(peer,'[data-sync-spaces] button');
+ await prepare(peer,1);await connect(peer,'#cloud-login button.primary');
  assert.equal(await peer.evaluate(()=>currentUser),'misha');
  const edit=(t,n,value)=>t.evaluate(async([n,value])=>{if(!await alter(d=>{d.notes[n].body=value;}))throw Error('Edit failed');},[n,value]);
  const run=t=>t.evaluate(async()=>{clearTimeout(syncTimer);await syncRun();if(syncRun.error)throw Error(syncRun.error);});
@@ -68,8 +78,21 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.waitForFunction(()=>!syncConflict&&!syncRunning);await run(page);
  assert.equal(await page.evaluate(()=>db.notes[1].body),'left');
  await page.click('[data-cloud-open]');await page.click('[data-revoke]');await page.waitForSelector('#sync-grant');
- await peer.evaluate(()=>syncSchedule(0));await peer.waitForFunction(()=>typeof syncLink!=='undefined'&&!syncLink&&workspaceReady);
+ await peer.evaluate(()=>syncSchedule(0));await peer.waitForSelector('[data-create-space]');
  assert.equal(await peer.evaluate(()=>db.notes.some(n=>n.id==='one')),false);
+ await peer.click('[data-account-out]');await peer.click('[data-toggle-auth]');
+ await peer.fill('[name=display]','Мария');await peer.fill('[name=email]','user1@example.test');
+ await peer.fill('[name=password]','fake-browser-fixture');await peer.click('#cloud-login button.primary');
+ await connect(peer,'[data-create-space]');
+ assert.equal(await peer.evaluate(()=>db.people[0].name),'Мария');
+ assert.equal(await peer.locator('[data-storage-act]').count(),0);
+ await peer.click('[data-cloud-open]');await peer.click('[data-sync-choose]');
+ await peer.waitForSelector('[data-space]');
+ assert.equal(await peer.locator('[data-storage-act],#editor').count(),0);
+ await connect(peer,'[data-space]');
+ await peer.click('[data-cloud-open]');await peer.click('[data-sync-out]');
+ await peer.waitForSelector('#cloud-login');
+ assert.equal(await peer.locator('#editor').count(),0);
  assert.deepEqual(errors,[]);await pg.close();console.log('PASS team: local PostgreSQL, two browser contexts, membership, auto push, merge, conflict resolution, revocation');
 
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});
