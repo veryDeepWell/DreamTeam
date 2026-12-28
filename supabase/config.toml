@@ -1,0 +1,3 @@
+[functions.dreamteam-mcp]
+# This endpoint authenticates a revocable DreamTeam read key, not a Supabase JWT.
+verify_jwt = false

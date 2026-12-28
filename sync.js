@@ -247,6 +247,22 @@ function syncConflictPanel(){
   closeDialog();syncRun(choices);
  };
 }
+async function downloadCodexInstaller(){
+ // Package only public, same-origin files. Never include a session or MCP key.
+ const [installer,server]=await Promise.all(['connect-codex.ps1','dreamteam-mcp.cjs'].map(async file=>{
+  const res=await fetch('./scripts/'+file,{credentials:'omit',redirect:'error',cache:'no-cache'});
+  if(!res.ok)throw Error('Файл установки недоступен.');
+  return res.text();
+ }));
+ const marker='# BUNDLE_SERVER';
+ if(!installer.includes(marker)||!server.startsWith("'use strict';")||/^'@/m.test(server))throw Error('Файлы установки несовместимы.');
+ const source=installer.replace(marker,() => "$embeddedServer = @'\r\n"+server+"\r\n'@");
+ // Windows PowerShell 5.1 needs a BOM for the Cyrillic text in the server.
+ const url=URL.createObjectURL(new Blob(['\uFEFF',source],{type:'application/octet-stream'}));
+ const link=document.createElement('a');
+ link.href=url;link.download='DreamTeam-Codex.ps1';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 async function syncPanel(){
  const {owner,user}=syncLink,own=owner===user;
  modal('sync','Облачное пространство',`<div id="sync-panel" class="qa-card">
@@ -257,11 +273,29 @@ async function syncPanel(){
  <p>Изменения отправляются автоматически. При потере связи правки остаются в кеше этого браузера. Выход не удаляет кеш.</p>
  <div class="detail-tools"><button class="btn" data-sync-choose>Сменить пространство</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
  <details><summary>Подключить Codex · MCP</summary>
+ <p>В Codex откройте настройки MCP, добавьте сервер Streamable HTTP с именем dreamteam и укажите адрес.</p>
+ <label>URL сервера<input data-mcp-url readonly value="${e(cloudUrl)}/functions/v1/dreamteam-mcp"></label>
+ <p>Сохраните ключ в личной переменной окружения <code>DREAMTEAM_MCP_TOKEN</code>. В поле переменной Bearer Token укажите её имя и перезапустите Codex. Не добавляйте ключ в URL.</p>
+ <details><summary>Настройка через config.toml</summary><pre>[mcp_servers.dreamteam]
+url = "${e(cloudUrl)}/functions/v1/dreamteam-mcp"
+bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre></details>
+ <details><summary>Альтернатива · локальный сервер Windows</summary>
+ <p>Для Windows нужны Node.js 22+ и Codex CLI. Папка проекта не нужна.</p>
+ <button class="btn" data-download-codex>Скачать установщик для Windows</button>
+ <p>Откройте PowerShell в папке загрузки и выполните <code>.\\DreamTeam-Codex.ps1</code>. Создайте ключ и вставьте его в скрытый запрос установщика. Затем перезапустите Codex.</p>
+ </details>
  <p>Ключ даёт чтение всего пространства на 30 дней, включая файлы и архив. Новый ключ заменяет предыдущий для вашего аккаунта в этом пространстве. Не отправляйте ключ в чат.</p>
  <div class="detail-tools"><button class="btn" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
  <p data-key-status role="status"></p><input hidden readonly aria-label="Ключ MCP" data-key-value></details>
  <div data-sync-members></div></div>`,true);
  const panel=$('#sync-panel');
+ panel.querySelector('[data-download-codex]').onclick=async ev=>{
+  const button=ev.currentTarget;
+  button.disabled=true;
+  try{await downloadCodexInstaller();}
+  catch{notify('Не удалось скачать установщик. Обновите страницу и повторите попытку.');}
+  finally{button.disabled=false;}
+ };
  const keyButtons=panel.querySelectorAll('[data-mcp]');
  for(const b of keyButtons)b.onclick=async()=>{
   const operation=b.dataset.mcp,field=panel.querySelector('[data-key-value]'),status=panel.querySelector('[data-key-status]');
@@ -272,7 +306,7 @@ async function syncPanel(){
    const result=await cloudRpc(user,'mcp-key',{space:owner,operation});
    if(operation==='issue'){
     field.value=result.token;field.hidden=false;field.select();
-    status.textContent='Скопируйте ключ сейчас. Вставьте в запрос scripts/connect-codex.ps1. Действует до '+new Date(result.expires).toLocaleString('ru-RU');
+    status.textContent='Скопируйте ключ сейчас. Он действует до '+new Date(result.expires).toLocaleString('ru-RU');
    }else status.textContent='Ключ отозван.';
   }catch(err){status.textContent=cloudMessage(err);}
   finally{keyButtons.forEach(x=>x.disabled=false);}

@@ -64,6 +64,15 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-mcp=issue]');
  await page.waitForSelector('[data-key-value]:visible');
  assert.match(await page.inputValue('[data-key-value]'),/^dt_ro_[a-f0-9]{64}$/);
+ assert.match(await page.inputValue('[data-mcp-url]'),/\/functions\/v1\/dreamteam-mcp$/);
+ await page.locator('summary').filter({hasText:'локальный сервер Windows'}).click();
+ const [download]=await Promise.all([page.waitForEvent('download'),page.click('[data-download-codex]')]);
+ assert.equal(download.suggestedFilename(),'DreamTeam-Codex.ps1');
+ const installer=fs.readFileSync(await download.path(),'utf8');
+ assert.ok(installer.includes(fs.readFileSync(path.join(root,'scripts/dreamteam-mcp.cjs'),'utf8')));
+ assert.ok(!installer.includes(await page.inputValue('[data-key-value]')));
+ assert.ok(!installer.includes('test-access'));
+ assert.ok((await page.locator('#sync-panel code').allTextContents()).includes('.\\DreamTeam-Codex.ps1'));
  page.once('dialog',d=>d.accept());
  await page.click('[data-mcp=revoke]');
  await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
