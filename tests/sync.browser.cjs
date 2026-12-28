@@ -36,14 +36,19 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   if(!index)await tab.evaluate(async()=>{
    await alter(d=>{d.people.push({id:'misha',name:'Миша',initials:'М',tone:'blue'});d.projects.push({id:'p',title:'Test',description:''});d.folders.push({id:'a',title:'QA',project:'p',modules:['canvas'],sprint:''});for(const id of ['one','two'])d.notes.push({id,folder:'a',title:id,body:'initial',links:[],color:'mint',x:10,y:20});});render();
   });
-  await tab.click('[data-cloud-open]');await tab.fill('#cloud-login [name=email]',user.email);await tab.fill('#cloud-login [name=password]','fake-browser-fixture');await tab.click('#cloud-login button.primary');
+  await tab.click(index?'[data-login-open]':'[data-cloud-open]');await tab.fill('#cloud-login [name=email]',user.email);await tab.fill('#cloud-login [name=password]','fake-browser-fixture');await tab.click('#cloud-login button.primary');
  }
  const connect=async(tab,selector)=>{
   await tab.click(selector);await tab.waitForFunction(()=>typeof syncLink!=='undefined'&&syncLink&&workspaceReady&&!damaged);
   await tab.waitForFunction(()=>syncLabel.startsWith('Синхронизировано'));
  };
  await prepare(page,0);await page.check('#cloud-actions input');await page.click('[data-cloud=push]');
- await connect(page,'[data-sync-own]');await page.click('[data-cloud-open]');
+ await page.waitForSelector('[data-sync-own]');
+ await page.click('[data-cloud=out]');
+ await page.click('.top-actions [data-login-open]');
+ await page.fill('#cloud-login [name=email]','user0@example.test');
+ await page.fill('#cloud-login [name=password]','fake-browser-fixture');
+ await connect(page,'#cloud-login button.primary');await page.click('[data-cloud-open]');
  await page.fill('#sync-grant [name=account]',users[1]);await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-revoke]');
  await page.keyboard.press('Escape');
  await prepare(peer,1);await connect(peer,'[data-sync-spaces] button');

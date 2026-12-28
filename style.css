@@ -2116,6 +2116,7 @@ audio,.pdf {
 [hidden] { display: none !important; }
 #app.start-screen { display:grid; place-items:center; padding:20px; }
 .first-project { width:min(390px,100%); padding:30px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.first-project [data-login-open] { width:100%; margin-bottom:24px; }
 .first-project .brand { padding:0; height:auto; margin-bottom:30px; }
 .first-project h1 { font-size:24px; margin:0 0 17px; }
 .first-project form { display:grid; gap:15px; margin-bottom:12px; }

@@ -119,14 +119,18 @@ function sidebar(){
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
  <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
  ${tool('transfer','exchange','Импорт и экспорт')}<button class="tool" data-storage-act="info" title="Хранилище пространства" aria-label="Хранилище пространства">${icon('folder',16)}</button></div>
- <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>Моя страница</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
+ <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>${syncLink?"Моя страница · Облако":"Локальный профиль"}</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
+}
+function cloudEntry(first=false){
+ if(syncLink)return first?'':'<button class="btn" data-cloud-open>Облако</button>';
+ return '<button type="button" class="btn primary" data-login-open>'+(first?'Войти и открыть проекты':'Войти в облако')+'</button>';
 }
 function projectHeader(){
  const personal=view==='person',home=view==='project',isTool=Object.hasOwn(projectToolLabels,view);
  const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${e(project.title)}</button>`;
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
  const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
- return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
+ return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
 function render(){
@@ -139,7 +143,7 @@ function render(){
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   $('#app').className='start-screen';
-  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><h1>Первый проект</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button><button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
+  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button><button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;

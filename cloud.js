@@ -97,7 +97,7 @@ function cloudMessage(err){
  const known={invalid_credentials:'Проверьте почту и пароль.',email_not_confirmed:'Сначала подтвердите адрес почты.',over_email_send_rate_limit:'Лимит писем. Повторите позже.',weak_password:'Используйте более сложный пароль.'};
  return known[err.code]||err.message||'Нет подключения к облаку.';
 }
-async function cloudPanel(message=''){
+async function cloudPanel(message='',openOwn=false){
  if(syncLink)return syncPanel();
  if(cloudBusy)return notify('Операция с облаком ещё выполняется.');
  modal('cloud','Облако DreamTeam','<p role="status">Проверяем сеанс…</p>');
@@ -107,7 +107,7 @@ async function cloudPanel(message=''){
  catch(error){node.textContent=cloudMessage(error);return;}
  if(!node.isConnected||!dlg.open)return;
  if(!session){
-  modal('cloud','Вход в DreamTeam',`<form id="cloud-login"><p>Личная облачная копия Supabase. Вход не меняет локальные проекты.</p>
+  modal('cloud','Вход в DreamTeam',`<form id="cloud-login"><p>Войдите с почтой, которую использовали при переносе проектов. Локальные данные останутся в браузере.</p>
   <label>Электронная почта<input type="email" name="email" required autocomplete="email"></label>
   <label>Пароль аккаунта<input type="password" name="password" required autocomplete="current-password"></label>
   <div class="detail-tools"><button class="btn primary">Войти</button><button class="btn" value="signup">Зарегистрироваться</button></div><p role="status">${e(message)}</p></form>`);
@@ -120,14 +120,14 @@ async function cloudPanel(message=''){
     const {data,error}=await (signup?cloudClient().signUp(credentials):cloudClient().signInWithPassword(credentials));
     if(error)throw error;
     if(!data.session){form.reset();form.querySelector('[role=status]').textContent='Проверьте почту и подтвердите регистрацию. Затем войдите здесь.';}
-    else if(form.isConnected&&dlg.open){cloudBusy=false;await cloudPanel();}
+    else if(form.isConnected&&dlg.open){cloudBusy=false;await cloudPanel('',openOwn);}
    }catch(error){form.querySelector('[role=status]').textContent=cloudMessage(error);}
    finally{cloudBusy=false;}
   };
   return;
  }
  const rpc=(action,args)=>cloudRpc(session.user.id,action,args);
- modal('cloud','Личная облачная копия',`<div id="cloud-panel"><div class="detail-tools"><strong>${e(session.user.email)}</strong><button class="btn" data-cloud="out">Выйти</button></div>
+ modal('cloud','Облачные пространства',`<div id="cloud-panel"><div class="detail-tools"><strong>${e(session.user.email)}</strong><button class="btn" data-cloud="out">Выйти</button></div>
  <p>Локальные данные остаются в этом браузере после выхода. Отправка заменяет вашу облачную копию всего пространства, включая файлы, архив и корзину. Сейчас открыт локальный режим. При подключении синхронизации он сохранится отдельно.</p>
  <p role="status">Проверяем базу…</p><div id="cloud-actions"></div></div>`);
  const panel=$('#cloud-panel'),status=panel.querySelector('[role=status]'),actions=$('#cloud-actions');
@@ -164,7 +164,16 @@ async function cloudPanel(message=''){
   head=await rpc('head');
   if(!panel.isConnected||!dlg.open)return;
   progress(message+' '+(head.revision?`Версия ${head.revision} · ${new Date(head.updated).toLocaleString('ru-RU')}`:'В облаке пока нет копии.'));
-  if(head.revision)panel.querySelector('[data-sync-own]').hidden=false;
+  if(head.revision){
+   const button=panel.querySelector('[data-sync-own]');
+   button.hidden=false;
+   if(openOwn){
+    progress('Открываем проекты…');
+    await syncConnect({user:account,owner:account,profile:'self'},button);
+    if(button.isConnected)progress(button.textContent);
+    return;
+   }
+  }
   if(head.revision)actions.innerHTML='<button data-cloud="pull" class="btn">Открыть предпросмотр импорта</button>';
   if(damaged)return;
   local=await workspaceStorage.read();
@@ -173,5 +182,5 @@ async function cloudPanel(message=''){
    <button class="btn primary" data-cloud="push">Сохранить в облаке</button>`);
  }catch(error){progress(cloudMessage(error));}
 }
-document.addEventListener('click',ev=>{if(ev.target.closest('[data-cloud-open]'))cloudPanel();});
+document.addEventListener('click',ev=>{if(ev.target.closest('[data-login-open]'))cloudPanel('',true);else if(ev.target.closest('[data-cloud-open]'))cloudPanel();});
 
