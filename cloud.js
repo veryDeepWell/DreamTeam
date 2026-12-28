@@ -106,12 +106,14 @@ function cloudClient(){
 async function cloudRpc(owner,action,args={},team=false){
  const {data:{session},error}=await cloudClient().getSession();
  if(error||!session||session.user.id!==owner)throw Error('Сеанс изменился. Войдите заново.');
- const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(team?'dt_team':'dt_workspace'),{
+ const keyRequest=action==='mcp-key';
+ const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(keyRequest?'dt_mcp_key':team?'dt_team':'dt_workspace'),{
   method:'POST',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-  body:JSON.stringify({action,...args}),signal:AbortSignal.timeout(60000)
+  body:JSON.stringify(keyRequest?args:{action,...args}),signal:AbortSignal.timeout(60000)
  });
  if(!res.ok){
   const detail=await res.json().catch(()=>({}));
+  if(keyRequest&&(detail.code==='PGRST202'||res.status===404))throw Error('Для подключения Codex выполните supabase/mcp.sql в SQL Editor.');
   if(team&&detail.message==='DT_DENIED')throw Error('Доступ к пространству отозван.');
   if(team&&detail.code==='23505')throw Error('ID аккаунта или профиль уже подключён.');
   if(team&&detail.code==='23503')throw Error('Пользователь не найден. Проверьте ID аккаунта.');

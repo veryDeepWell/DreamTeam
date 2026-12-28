@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}'),('${users[1]}');
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const peer=await (await browser.newContext()).newPage();
  async function prepare(tab,index){
   const user={id:users[index],email:`user${index}@example.test`,aud:'authenticated'};
@@ -26,6 +26,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
     try{
      json=await pg.transaction(async tx=>{
       await tx.exec(`set local role authenticated;set local request.jwt.claim.sub='${user.id}'`);
+      if(url.endsWith('dt_mcp_key'))return (await tx.query('select public.dt_mcp_key($1,$2) v',[x.space,x.operation])).rows[0].v;
       const result=team?await tx.query('select public.dt_team($1,$2,$3,$4,$5,$6,$7,$8) v',[x.action,x.space||null,...params.slice(1),x.member||null,x.person||null,x.title||null]):await tx.query('select public.dt_workspace($1,$2,$3,$4) v',params);
       return result.rows[0].v;
      });
@@ -58,6 +59,14 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.fill('#cloud-login [name=email]','user0@example.test');
  await page.fill('#cloud-login [name=password]','fake-browser-fixture');
  await connect(page,'#cloud-login button.primary');await page.click('[data-cloud-open]');
+ await page.locator('summary').filter({hasText:'Подключить Codex'}).click();
+ page.once('dialog',d=>d.accept());
+ await page.click('[data-mcp=issue]');
+ await page.waitForSelector('[data-key-value]:visible');
+ assert.match(await page.inputValue('[data-key-value]'),/^dt_ro_[a-f0-9]{64}$/);
+ page.once('dialog',d=>d.accept());
+ await page.click('[data-mcp=revoke]');
+ await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
  await page.click('[data-manage-team]');
  await page.fill('#sync-grant [name=account]',users[1]);await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-revoke]');
  await page.keyboard.press('Escape');

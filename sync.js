@@ -256,8 +256,27 @@ async function syncPanel(){
  <p>${e(cloudEmail)}</p><details><summary>Присоединиться к команде</summary><label>Код участника<input readonly value="${e(user)}"></label></details>
  <p>Изменения отправляются автоматически. При потере связи правки остаются в кеше этого браузера. Выход не удаляет кеш.</p>
  <div class="detail-tools"><button class="btn" data-sync-choose>Сменить пространство</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
+ <details><summary>Подключить Codex · MCP</summary>
+ <p>Ключ даёт чтение всего пространства на 30 дней, включая файлы и архив. Новый ключ заменяет предыдущий для вашего аккаунта в этом пространстве. Не отправляйте ключ в чат.</p>
+ <div class="detail-tools"><button class="btn" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
+ <p data-key-status role="status"></p><input hidden readonly aria-label="Ключ MCP" data-key-value></details>
  <div data-sync-members></div></div>`,true);
  const panel=$('#sync-panel');
+ const keyButtons=panel.querySelectorAll('[data-mcp]');
+ for(const b of keyButtons)b.onclick=async()=>{
+  const operation=b.dataset.mcp,field=panel.querySelector('[data-key-value]'),status=panel.querySelector('[data-key-status]');
+  if(!confirm(operation==='issue'?'Создать ключ чтения всего пространства и отключить предыдущий?':'Отключить ключ Codex?'))return;
+  keyButtons.forEach(x=>x.disabled=true);
+  field.hidden=true;field.value='';status.textContent='Подождите…';
+  try{
+   const result=await cloudRpc(user,'mcp-key',{space:owner,operation});
+   if(operation==='issue'){
+    field.value=result.token;field.hidden=false;field.select();
+    status.textContent='Скопируйте ключ сейчас. Вставьте в запрос scripts/connect-codex.ps1. Действует до '+new Date(result.expires).toLocaleString('ru-RU');
+   }else status.textContent='Ключ отозван.';
+  }catch(err){status.textContent=cloudMessage(err);}
+  finally{keyButtons.forEach(x=>x.disabled=false);}
+ };
  panel.querySelector('[data-sync-resolve]').onclick=syncConflictPanel;
  panel.querySelector('[data-sync-now]').onclick=()=>syncConflict?syncConflictPanel():syncRun();
  for(const button of panel.querySelectorAll('[data-sync-choose],[data-sync-out]'))button.onclick=async()=>{
