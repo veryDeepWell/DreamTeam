@@ -1,0 +1,45 @@
+
+const {PGlite}=require('@electric-sql/pglite'),assert=require('node:assert/strict'),fs=require('node:fs');
+(async()=>{
+ const db=new PGlite(),users=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'];
+ await db.exec(`create role anon; create role authenticated; create schema auth;create table auth.users(id uuid primary key);
+ insert into auth.users values ('${users[0]}'),('${users[1]}');
+ create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
+ grant usage on schema auth to authenticated;`);
+ const sql=fs.readFileSync('supabase/setup.sql','utf8');
+ await db.exec(sql);await db.exec(sql);
+ const hash='a'.repeat(64),rpc=async(action,rev=0,keys=[],chunks={})=>(await db.query('select public.dt_workspace($1,$2,$3,$4) v',[action,rev,keys,JSON.stringify(chunks)])).rows[0].v;
+ await db.exec('set role anon');await assert.rejects(rpc('head'),/permission denied/);
+ await db.exec(`set role authenticated;set request.jwt.claim.sub='${users[0]}'`);
+ assert.equal((await rpc('head')).revision,0);
+ await rpc('put',0,[],{[hash]:'data'});
+ await assert.rejects(rpc('publish',0,['missing']),/DT_INCOMPLETE/);
+ assert.equal(await rpc('publish',0,[hash]),1);
+ await assert.rejects(rpc('publish',0,[hash]),/DT_CONFLICT/);
+ assert.equal((await rpc('read',0,[hash]))[hash],'data');
+ await db.exec(`set request.jwt.claim.sub='${users[1]}'`);
+ assert.equal((await rpc('head')).revision,0);
+ assert.deepEqual(await rpc('read',0,[hash]),{});
+ await db.exec('reset role');
+ const teamSql=fs.readFileSync('supabase/team.sql','utf8');
+ await db.exec(teamSql);await db.exec(teamSql);
+ const team=async(action,opts={})=>(await db.query('select public.dt_team($1,$2,$3,$4,$5,$6,$7,$8) v',[action,users[0],opts.expected??1,opts.keys||[],JSON.stringify(opts.chunks||{}),users[1],'misha','Team'])).rows[0].v;
+ const login=i=>db.exec("set role authenticated;set request.jwt.claim.sub='"+users[i]+"'");
+ await db.exec('set role anon');await assert.rejects(team('list'),/permission denied/);
+ await login(1);await assert.rejects(team('read',{keys:[hash]}),/DT_DENIED/);
+ await login(0);await team('grant');
+ await login(1);assert.equal((await team('list'))[0].profile,'misha');
+ assert.equal((await team('head')).parts,null);
+ assert.equal((await team('read',{keys:[hash]}))[hash],'data');
+ await assert.rejects(team('grant'),/DT_DENIED/);
+ await assert.rejects(team('put',{chunks:{[hash]:'wrong'}}),/DT_BAD_HASH/);
+ const key=require('node:crypto').createHash('sha256').update('updated').digest('hex');
+ await team('put',{chunks:{[key]:'updated'}});
+ assert.equal(await team('publish',{keys:[key]}),2);
+ await login(0);await assert.rejects(team('publish',{keys:[key]}),/DT_CONFLICT/);
+ assert.equal((await rpc('read',0,[key]))[key],'updated');
+ await team('revoke');await login(1);
+ for(const action of ['head','read','publish','put'])await assert.rejects(team(action),/DT_DENIED/);
+ await db.close();console.log('PASS PostgreSQL: migration, roles, isolation and conflicts');
+})().catch(err=>{console.error(err.message);process.exitCode=1;});
+

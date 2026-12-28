@@ -24,7 +24,7 @@ function createWorkspaceStore({databaseName=WORKSPACE_DATABASE,indexedDB,legacyS
  globalThis.addEventListener?.('storage',storageListener);
  async function transact(mutator,{allowDamaged=false}={}){
   const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite',{durability:'strict'}),store=tx.objectStore('workspace'),request=store.get('current');let next,failure;
-   request.onsuccess=()=>{try{const old=request.result,previousRevision=Number.isSafeInteger(old?.revision)&&old.revision>=0?old.revision:0;if(!allowDamaged){if(!old)throw Error('Пространство ещё не открыто.');if(previousRevision<1)throw Error('Повреждена редакция локальной базы.');valid(old.payload);}const info={revision:previousRevision,review:allowDamaged?undefined:old?.review};const payload=mutator(old?.payload?structuredClone(old.payload):null,info);if(payload?.then)throw Error('Изменение пространства должно быть синхронным внутри транзакции.');valid(payload);next={revision:previousRevision+1,payload,updatedAt:Date.now()};if(info.review)next.review=info.review;store.put(next,'current');}catch(error){failure=error;tx.abort();}};
+   request.onsuccess=()=>{try{const old=request.result,previousRevision=Number.isSafeInteger(old?.revision)&&old.revision>=0?old.revision:0;if(!allowDamaged){if(!old)throw Error('Пространство ещё не открыто.');if(previousRevision<1)throw Error('Повреждена редакция локальной базы.');valid(old.payload);}const info={revision:previousRevision,review:allowDamaged?undefined:old?.review};const payload=mutator(old?.payload?structuredClone(old.payload):null,info);if(payload?.then)throw Error('Изменение пространства должно быть синхронным внутри транзакции.');valid(payload);next={revision:previousRevision+1,payload,updatedAt:Date.now()};if(info.review)next.review=info.review;if(info.syncBase)store.put(info.syncBase,'syncBase');store.put(next,'current');}catch(error){failure=error;tx.abort();}};
    tx.oncomplete=()=>{changed(next);resolve(next);};tx.onabort=()=>reject(failure||tx.error||Error('Запись локальной базы прервана.'));tx.onerror=()=>{};
   });
  }
@@ -44,5 +44,15 @@ function createWorkspaceStore({databaseName=WORKSPACE_DATABASE,indexedDB,legacyS
   };
   return locks?.request?await locks.request(legacyKey,work):work();
  }
- const api={open,initialize,read,transact,replace:payload=>api.transact(()=>payload,{allowDamaged:true}),backup:()=>get('backups','localStorage-v1'),subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},get revision(){return revision;},get legacyConflict(){return legacyConflict;},isPointer,close(){closed=true;connection?.close();connection=null;channel?.close();globalThis.removeEventListener?.('storage',storageListener);listeners.clear();}};return api;
+ // A successful push only advances the baseline. Avoid rewriting the active workspace
+ // or notifying other tabs of an edit that did not happen.
+ async function confirmSync(base){
+  const db=await open();
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace'),get=store.get('syncBase');
+   get.onsuccess=()=>{if(!get.result||get.result.revision<=base.revision)store.put(base,'syncBase');};
+   tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Не удалось сохранить состояние синхронизации.'));
+  });
+ }
+ const api={open,initialize,read,transact,confirmSync,syncBase:()=>get('workspace','syncBase'),replace:payload=>api.transact(()=>payload,{allowDamaged:true}),backup:()=>get('backups','localStorage-v1'),subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},get revision(){return revision;},get legacyConflict(){return legacyConflict;},isPointer,close(){closed=true;connection?.close();connection=null;channel?.close();globalThis.removeEventListener?.('storage',storageListener);listeners.clear();}};return api;
 }

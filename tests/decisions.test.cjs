@@ -7,6 +7,18 @@ const target=d=>c.makeFolderTargetPlan(d,'p');
 const fields={title:'Route?',body:'North',reason:'Reason',options:'West',revisit:'Next test',members:[],links:[]};
 function create(d,prior,source){return c.proposeDecision(d,target(d),'self',fields,source,prior?.id);}
 function accept(d,r){c.transitionDecision(d,target(d),'self',r.id,'proposed','accepted');}
+test('import marks empty decision reasons without changing the source or relaxing validation',()=>{
+ const d=fixture(),decision=create(d);accept(d,decision);
+ const raw=c.packWorkspace(d),original=raw.workspace.projects[0].decisions[0];
+ original.reason='';
+ assert.equal(c.validModel(raw),false);
+ const {model,missingReasons}=c.prepareWorkspaceFile(raw);
+ assert.equal(missingReasons,1);assert.equal(original.reason,'');
+ assert.equal(c.validModel(model),true);
+ assert.equal(model.projects[0].decisions[0].id,decision.id);
+ original.body='';
+ assert.throws(()=>c.prepareWorkspaceFile(raw));
+});
 test('replacement only takes effect on acceptance, concurrent proposals cannot supersede twice',()=>{
  const d=fixture(),a=create(d);accept(d,a);
  const b=create(d,a),other=create(d,a);assert.equal(c.decisionState(a),'accepted');

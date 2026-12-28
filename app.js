@@ -14,7 +14,7 @@ const labelOf=x=>x.title||x.body.slice(0,75);
 const empty=(ico,title,text)=>`<div class="empty">${icon(ico,30)}<strong>${e(title)}</strong><span>${e(text)}</span></div>`;
 let db=seed(), damaged=false, currentUser='self';
 let workspaceRevision=0,workspaceReady=false,workspaceStorageError='';
-const workspaceStorage=createWorkspaceStore({validate:payload=>validModel(payload),migrate:old=>packWorkspace(upgradeWorkspace(old,true))});
+const workspaceStorage=createWorkspaceStore({...syncStoreOptions(syncLink),validate:payload=>validModel(payload),migrate:old=>packWorkspace(upgradeWorkspace(old,true))});
 let project,folder,view,objectId,objectAnchor='',eventOccurrence='',fileVersionId='',documentVersionId='',month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
 let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set(),closedFolders=new Set(),collapsed=false;
 let propertyFilters = {};
@@ -43,6 +43,7 @@ function notify(msg) {
 }
 async function alter(fn,replacement=false,reviewOnly=false){
  try{
+  if(syncLink&&replacement)throw Error('Для полной замены переключитесь в локальный режим. В облаке доступны добавление и обновление.');
   if(damaged&&!replacement)throw Error('Сохранение заблокировано: импортируйте исправную копию пространства.');
   const actor=currentUser;let next;const record=await workspaceStorage.transact((payload,info)=>{
    next=replacement?seed():upgradeWorkspace(payload,true);
@@ -50,6 +51,7 @@ async function alter(fn,replacement=false,reviewOnly=false){
    const prior=replacement?null:reviewSnapshot(next);
    const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
   },{allowDamaged:replacement});
+  if(syncLink)syncDirty();
   if(record.revision>=workspaceRevision){db=next;reviewJournal=record.review;workspaceRevision=record.revision;damaged=false;workspaceStorageError='';readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));}return true;
  }catch(error){notify(error.name==='QuotaExceededError'?'Недостаточно места в локальной базе браузера. Изменение не сохранено; экспортируйте JSON или освободите место на устройстве.':error.message);return false;}
 }
@@ -112,7 +114,7 @@ function sidebar(){
  }).join('');
  return `<aside class="sidebar"><button class="brand" data-act="person-home" title="Моя страница"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></button>
  <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${tool('newproject','plus','Создать проект')}</div>${tree}</div>
- <div class="side-bottom"><div class="utility-row">
+ <div class="side-bottom"><button class="nav-item" data-cloud-open>${icon('exchange',16)}<span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button><div class="utility-row">
  <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
  <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
@@ -137,7 +139,7 @@ function render(){
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   $('#app').className='start-screen';
-  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><h1>Первый проект</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button></section>`;
+  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div><h1>Первый проект</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button><button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;
@@ -371,7 +373,7 @@ document.addEventListener('click',async ev=>{
  case 'open':openObject(id,b.dataset.anchor||'');break;
  case 'edit':if(!isActive(lookup(db,id)?.item)){notify('Сначала верните объект в работу.');break;}if(lookup(db,id).type==='document')documentEditor(id);else editor(lookup(db,id).type,id);break;
  case 'team':showTeam();break;
- case 'profile':currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();if(view==='person')goPage('#/@person/'+id);else render();{const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}break;
+ case 'profile':if(syncLink)return notify('В облачном режиме профиль привязан к аккаунту.');currentUser=id;try{sessionStorage.setItem('dt-profile',id);}catch{}closeDialog();if(view==='person')goPage('#/@person/'+id);else render();{const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}break;
  case 'search':searchModal();break;
  case 'addlink':searchModal(id);break;
  case 'linkto':{const src=b.dataset.source;if(await alter(d=>{const ref=lookup(d,src),item=requireActive(ref?.item);if(!lookup(d,id)||lookup(d,id).item.deletedAt)throw Error('Объект недоступен');if(!item.links.includes(id)){if(ref.type==='document')commitDocument(d,{...item,links:[...item.links,id]},item.revision,{actor:currentUser,restoreLinks:true,reason:'Добавление связи'});else item.links.push(id);}})){render();detail(src);notify('Связь добавлена');}break;}
@@ -401,7 +403,7 @@ document.addEventListener('click',async ev=>{
  }
 });
 document.addEventListener('submit',async ev=>{
- if(ev.target.matches('#report-form,#qa-form,#trial-form,#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
+ if(ev.target.matches('#sync-grant,#sync-conflicts,#report-form,#qa-form,#trial-form,#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
  const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
  const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
  if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)){notify('Введите текст');return;}
@@ -456,8 +458,8 @@ document.addEventListener('change',async ev=>{
  if(f.id==='upload'){await uploadFiles(f.files);f.value='';}
  if(f.id==='import-file'&&f.files.length){
   try{const file=f.files[0];if(file.size>WORKSPACE_IMPORT_MAX_BYTES)throw Error('JSON-копия превышает 100 МиБ. Импортируйте меньшую выборку.');
-  const imported=upgradeWorkspace(JSON.parse(await file.text()));if(!validModel(imported))throw Error('Формат копии DreamTeam не распознан.');
-  pendingImport=imported;showWorkspaceImport(imported,file.name);
+  const {model,missingReasons}=prepareWorkspaceFile(JSON.parse(await file.text()));
+  pendingImport=model;showWorkspaceImport(model,file.name+(missingReasons?' · Решений без обоснования: '+missingReasons+'. Добавлена пометка об отсутствии данных.':''));
   }catch(err){notify(err instanceof SyntaxError?'Файл не является корректной копией JSON.':err.message);}f.value='';
  }
 });
@@ -530,10 +532,11 @@ function reminders(){calendarReminders();}
 async function startApplication(){
  $('#app').innerHTML='<div class="storage-startup" role="status">Открываем пространство…</div>';
  let migrated=false;
- try{const record=await workspaceStorage.initialize(packWorkspace(seed()));db=upgradeWorkspace(record.payload,true);reviewJournal=record.review;workspaceRevision=record.revision;migrated=record.migrated;}catch(error){damaged=true;workspaceStorageError=error.message;workspaceRevision=workspaceStorage.revision;}
- try{currentUser=person(sessionStorage.getItem('dt-profile')).id;}catch{}
+ try{const record=syncLink?await syncStartup():await workspaceStorage.initialize(packWorkspace(seed()));db=upgradeWorkspace(record.payload,true);reviewJournal=record.review;workspaceRevision=record.revision;migrated=record.migrated;}catch(error){damaged=true;workspaceStorageError=error.message;workspaceRevision=workspaceStorage.revision;}
+ try{currentUser=person(syncLink?.profile||sessionStorage.getItem('dt-profile')).id;}catch{}
  initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initContainerOrder();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;
+ if(syncLink&&!damaged)syncStart();
  if(damaged)notify(workspaceStorageError||'Не удалось открыть сохранённые данные. Доступен импорт JSON-копии.');else if(migrated)notify('Пространство перенесено в локальную базу. Прежний JSON сохранён как резервная копия.');
 }
 startApplication();

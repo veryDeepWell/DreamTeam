@@ -1,3 +1,7 @@
+# Supabase authentication
+
+The local browser bundle exports AuthClient from @supabase/auth-js 2.121.0 (MIT) with tslib 2.8.1. Rebuild in a temporary directory with those packages and esbuild 0.28.2 installed. Create an entry file containing `export { AuthClient } from '@supabase/auth-js'` and bundle it with `esbuild entry.js --bundle --format=iife --global-name=DreamTeamAuth --minify --outfile=supabase-auth-2.121.0.min.js`. Include both licenses and update SHA256.json.
+
 # File preview dependencies
 
 These browser distributions are pinned and served from this repository. They are loaded lazily inside `file-worker.js`, never from an external CDN at runtime.

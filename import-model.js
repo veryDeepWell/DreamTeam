@@ -1,4 +1,21 @@
 'use strict';
+
+// Keep validation strict for new decisions. Imported exports may lack a rationale.
+function prepareWorkspaceFile(raw){
+ const model=upgradeWorkspace(raw);
+ let missingReasons=0;
+ if(Array.isArray(model?.projects))for(const p of model.projects){
+  if(!Array.isArray(p?.decisions))continue;
+  for(const decision of p.decisions){
+   if(typeof decision?.reason==='string'&&!decision.reason.trim()){
+    decision.reason='Обоснование не указано в исходном файле.';
+    missingReasons++;
+   }
+  }
+ }
+ if(!validModel(model))throw Error('Формат копии DreamTeam не распознан.');
+ return {model,missingReasons};
+}
 function importStable(value){if(Array.isArray(value))return '['+value.map(importStable).join(',')+']';if(value&&typeof value==='object')return '{'+Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+importStable(value[k])).join(',')+'}';return JSON.stringify(value);}
 function workspaceImportStamp(model){return importStable(packWorkspace(model));}
 function importRows(model){const rows=Object.entries(collections).flatMap(([type,key])=>model[key].map(item=>({key:type+':'+item.id,type,item,folder:item.folder})));for(const f of model.folders){for(const item of folderGraph(f).nodes)rows.push({key:'graphNode:'+f.id+':'+item.id,type:'graphNode',item,folder:f.id});for(const item of folderGraph(f).edges)rows.push({key:'graphEdge:'+f.id+':'+item.id,type:'graphEdge',item,folder:f.id});}return rows;}
