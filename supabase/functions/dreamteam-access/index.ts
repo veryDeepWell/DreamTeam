@@ -1640,10 +1640,22 @@ const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
 const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents','reports'];
 function activeModules(f){return f?.modules || ['kanban'];}
+function personalViewKey(f,kind){
+ return 'dt.view.'+JSON.stringify([syncLink?.owner||db.settings?.navigationScopeId||'local',syncLink?.user||currentUser,f.project,f.id,kind]);
+}
+function hiddenSections(f){
+ try{return new Set(JSON.parse(localStorage.getItem(personalViewKey(f,'sections'))||'[]'));}catch{return new Set();}
+}
+function visibleModules(f){
+ const enabled=activeModules(f),hidden=hiddenSections(f);
+ const shown=enabled.filter(key=>!hidden.has(key));
+ return shown.length?shown:enabled.slice(0,1);
+}
 const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
 const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
- return (f?.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
+ const hidden=f?.id?hiddenSections(f):new Set();
+ return (f?.projectTools||[]).filter(key=>!hidden.has(key)).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
 }
 function openProjectTool(key){
  if(!Object.hasOwn(projectToolLabels,key))return;
@@ -1654,7 +1666,12 @@ function openProjectTool(key){
 function moduleSettings(){
  const enabled=activeModules(folder);
  const tools=folder.projectTools||[];
- modal('modules','Разделы папки',`<form id="modules-form">
+ const shown=new Set(visibleModules(folder)),hidden=hiddenSections(folder);
+ modal('modules','Разделы папки',`<details class="personal-sections"><summary>Мои вкладки на этом устройстве</summary>
+ <p>Скрытые вкладки останутся доступны по прямым ссылкам.</p>
+ <div class="module-grid">${[...enabled,...tools].map(key=>`<label class="check"><input type="checkbox" data-tab-view="${key}" ${(enabled.includes(key)?shown.has(key):!hidden.has(key))?'checked':''}>${moduleNames[key]||projectToolLabels[key]}</label>`).join('')}</div>
+ <button class="btn" type="button" data-save-view>Применить для меня</button></details>
+ <form id="modules-form"><h3>Разделы для всей команды</h3>
  <div class="module-grid">${moduleKeys.map(key=>`<label class="check"><input type="checkbox" name="module_${key}" ${enabled.includes(key)?'checked':''}>${moduleNames[key]}</label>`).join('')}</div>
  <small class="muted">Скрытый раздел можно вернуть вместе со всеми записями.</small>
  <section class="project-tool-settings"><h3>Инструменты проекта</h3>
@@ -1662,6 +1679,15 @@ function moduleSettings(){
  ${Object.entries(projectToolLabels).map(([key,label])=>`<div><label class="check"><input type="checkbox" name="tool_${key}" ${tools.includes(key)?'checked':''}>${label}</label><button type="button" class="btn" data-act="project-tool" data-tool="${key}" aria-label="Открыть — ${label}">Открыть</button></div>`).join('')}</section>
  ${saveBar()}</form>`);
  const form=$('#modules-form');
+ dlg.querySelector('[data-save-view]').onclick=()=>{
+  const off=Array.from(dlg.querySelectorAll('[data-tab-view]:not(:checked)'),el=>el.dataset.tabView);
+  if(enabled.every(key=>off.includes(key)))return notify('Оставьте хотя бы один раздел папки.');
+  try{localStorage.setItem(personalViewKey(folder,'sections'),JSON.stringify(off));}
+  catch{return notify('Не удалось сохранить вид в браузере.');}
+  closeDialog();
+  if(off.includes(view==='mine'?'kanban':view))route(visibleModules(folder)[0],folder.id);
+  else render();
+ };
  form.moduleTarget=makeFolderTargetPlan(db,project.id,folder.id);
  form.initialModules=JSON.stringify([enabled,tools]);
  form.onchange=()=>{
@@ -1735,7 +1761,7 @@ function coverSource(id){
 }
 function fieldSummary(type,t,overview=true){
  const parts=[];
- for(const d of enabledFields(folder,type)){
+ for(const d of overview?personalFields(type):enabledFields(folder,type)){
   if(overview&&!d.visible)continue;
   if(d.id==='cover'){const src=coverSource(t.cover);if(src)parts.push(`<img class="card-cover" alt="" src="${src}">`);continue;}
   const value=fieldValue(d,t);
@@ -1757,12 +1783,39 @@ function customInputs(type,item){
  }).join('');
 }
 function fieldsButton(){return btn('fields','list','Поля');}
+function fieldViewKey(type){
+ return personalViewKey(folder,type);
+}
+function personalFields(type){
+ const defs=enabledFields(folder,type);
+ let pref={};
+ try{pref=JSON.parse(localStorage.getItem(fieldViewKey(type)))||{};}catch{}
+ const order=new Map(Array.isArray(pref.order)?pref.order.map((id,i)=>[id,i]):[]);
+ return defs.map(d=>({...d,visible:typeof pref.visible?.[d.id]==='boolean'?pref.visible[d.id]:d.visible}))
+  .sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
+}
+function changeFieldView(action,id){
+ const type=viewType[view],defs=personalFields(type),i=defs.findIndex(d=>d.id===id);
+ if(i<0&&action!=='field-reset')return;
+ try{
+  if(action==='field-reset')localStorage.removeItem(fieldViewKey(type));
+  else{
+   if(action==='field-visible')defs[i].visible=!defs[i].visible;
+   else{
+    const j=i+(action==='field-up'?-1:1);
+    if(defs[j])[defs[i],defs[j]]=[defs[j],defs[i]];
+   }
+   localStorage.setItem(fieldViewKey(type),JSON.stringify({order:defs.map(d=>d.id),visible:Object.fromEntries(defs.map(d=>[d.id,d.visible]))}));
+  }
+ }catch{notify('Не удалось сохранить вид в браузере.');}
+ render();manageFields();
+}
 function manageFields(){
- const type=viewType[view],defs=definitions(folder,type),used=defs.filter(d=>d.active);
- const row=d=>`<div class="field-row"><b>${e(d.name)}<small>${d.kind==='builtin'?'Стандартное':fieldTypes[d.kind]}</small></b><label class="check"><input type="checkbox" data-act="field-visible" data-id="${d.id}" ${d.visible?'checked':''}>В обзоре</label>${tool('field-up','back','Выше',did(d.id))}${tool('field-down','arrow','Ниже',did(d.id))}${d.kind!=='builtin'?tool('field-edit','edit','Изменить поле',did(d.id)):''}${tool('field-off','close','Убрать поле',did(d.id))}</div>`;
+ const type=viewType[view],defs=definitions(folder,type),used=personalFields(type);
+ const row=d=>`<div class="field-row"><b>${e(d.name)}<small>${d.kind==='builtin'?'Стандартное':fieldTypes[d.kind]}</small></b><label class="check"><input type="checkbox" data-act="field-visible" data-id="${d.id}" ${d.visible?'checked':''}>В обзоре</label>${tool('field-up','back','Выше',did(d.id))}${tool('field-down','arrow','Ниже',did(d.id))}${d.kind!=='builtin'?tool('field-edit','edit','Изменить поле',did(d.id)):''}${tool('field-off','close','Убрать у всей команды',did(d.id))}</div>`;
  const available=Object.entries(builtinFields[type]).filter(([id])=>!defs.some(d=>d.id===id&&d.active));
  for(const d of defs.filter(d=>!d.active&&d.kind!=='builtin'))available.push([d.id,d.name]);
- modal('fields','Поля · '+moduleNames[view],`<p class="muted">Настройки действуют для раздела в папке «${e(folder.title)}». Отметьте «В обзоре», чтобы видеть значение до открытия объекта.</p><div class="field-list">${used.map(row).join('')||'<p class="muted">Дополнительных полей пока нет.</p>'}</div>${available.length?`<form id="builtin-form" class="inline-form"><select name="key" aria-label="Доступное поле">${available.map(([key,name])=>option(key,name,'')).join('')}</select><button class="btn">Добавить</button></form>`:''}<div class="form-actions">${btn('new-field','plus','Своё поле','primary')}</div>`,true);
+ modal('fields','Поля · '+moduleNames[view],`<p class="muted">Видимость в обзоре и порядок полей сохраняются только для вас на этом устройстве. Добавление, изменение и удаление полей действует для всей команды.</p>${btn('field-reset','','Сбросить мой вид')}<div class="field-list">${used.map(row).join('')||'<p class="muted">Дополнительных полей пока нет.</p>'}</div>${available.length?`<form id="builtin-form" class="inline-form"><select name="key" aria-label="Доступное поле">${available.map(([key,name])=>option(key,name,'')).join('')}</select><button class="btn">Добавить</button></form>`:''}<div class="form-actions">${btn('new-field','plus','Своё поле','primary')}</div>`,true);
 }
 function fieldForm(id){
  const d=definitions(folder,viewType[view]).find(v=>v.id===id);
@@ -1778,17 +1831,13 @@ async function changeFields(fn){
 }
 async function fieldAction(action,id){
  if(action==='fields')return manageFields();
+ if(['field-visible','field-up','field-down','field-reset'].includes(action))return changeFieldView(action,id);
  if(action==='new-field'||action==='field-edit')return fieldForm(id);
+ if(action!=='field-off'||!confirm('Убрать поле у всей команды? Сохранённые значения останутся. Чтобы скрыть его только у себя, снимите отметку «В обзоре».'))return;
  await changeFields(defs=>{
   const i=defs.findIndex(d=>d.id===id);if(i<0)return;
   const d=defs[i];
-  if(action==='field-visible')d.visible=!d.visible;
-  if(action==='field-off')d.active=false;
-  if(action==='field-up'||action==='field-down'){
-   const step=action==='field-up'?-1:1;let j=i+step;
-   while(defs[j]&&!defs[j].active)j+=step;
-   if(defs[j])[defs[i],defs[j]]=[defs[j],defs[i]];
-  }
+  d.active=false;
  });
 }
 async function saveFieldForm(form,values){
@@ -2286,6 +2335,109 @@ const DTAccess=(()=>{
  return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,check,checkMoves,merge,equal,rank,admin,delegated};
 })();
 
+// A project key is a separate principal. Always intersect its role with the issuer's current view.
+async function codexAction(actor,input,ctx,all,call,credential){
+ const {space,action,project,role,ticket}=input,epoch=ctx.version;
+ const broker=(op,opts={})=>call('codex',{op,opts:{project,role,epoch,...opts}});
+ const requireAccess=condition=>{if(!condition)throw Error('DT_DENIED');};
+ const allowed=p=>p&&DTAccess.can(p,actor,'project.read')&&DTAccess.can(p,actor,'project.mcp');
+ const asRole=(p,id)=>({...p,people:[{id:'codex',roles:[id]}]});
+ function roles(p){
+  return p.roles.filter(r=>!r.admin&&r.id!=='everyone'&&DTAccess.can(asRole(p,r.id),'codex','project.read'));
+ }
+ if(action==='codex-list'){
+  const status=await broker('list');
+  return {...status,projects:all.filter(allowed).map(p=>({id:p.id,roles:roles(p).map(({id,name})=>({id,name}))}))};
+ }
+ if(action==='codex-revoke')return broker('revoke');
+ if(action==='codex-reject')return broker('reject',{ticket});
+ const p=all.find(p=>p.id===project);
+ requireAccess(epoch&&allowed(p)&&roles(p).some(r=>r.id===role));
+ const bot=asRole(p,role);
+ if(action==='codex-issue')return broker('issue',{suggest:input.suggest===true});
+ const rpc=(action,args={})=>call(action,{epoch,...args});
+ const head=await rpc('head');
+ const {db}=await accessLoad(rpc,head.revision);
+ const mine=DTAccess.projectView(db,[p],actor);
+ const view=DTAccess.projectView(mine,[bot],'codex');
+ const visible=view.projects.find(x=>x.id===project&&isActive(x));
+ requireAccess(visible);
+ const folders=view.folders.filter(f=>isActive(f)&&f.project===project).map(({id,title,project})=>({id,title,project}));
+ const inFolder=x=>isActive(x)&&folders.some(f=>f.id===x.folder);
+ const tasks=view.tasks.filter(inFolder),documents=view.documents.filter(inFolder);
+ const ids=new Set([...tasks,...documents].map(x=>x.id));
+ const links=x=>(x.links||[]).filter(id=>ids.has(id));
+ const suggest=credential?.suggest===true;
+ if(action==='codex-read'){
+  requireAccess(credential&&credential.version===epoch);
+  const {id,title,description,questions,decisions}=visible;
+  const items=xs=>xs?.filter(isActive).map(x=>({...x,links:links(x)}));
+  return {suggest,revision:head.revision,updated:head.updated,model:{
+   projects:[{id,title,description,questions:items(questions),decisions:items(decisions)}],folders,
+   tasks:tasks.map(({id,title,folder,stage,no,body,checks,comments,owner,due,links:refs})=>({id,title,folder,stage,no,body,checks,comments,owner,due,links:links({links:refs})})),
+   documents:documents.map(({id,title,folder,owner,blocks,updatedAt,links:refs})=>({id,title,folder,owner,blocks,updatedAt,links:links({links:refs})}))
+  }};
+ }
+ const check=(key,path=[])=>requireAccess(DTAccess.can(p,actor,key,path)&&DTAccess.can(bot,'codex',key,path));
+ function prepare(change){
+  const {kind,id,text,block}=change;
+  requireAccess(typeof text==='string'&&text.trim()&&text.length<=8000&&typeof id==='string');
+  let target,before,apply;
+  if(kind==='answer'){
+   target=visible.questions?.find(x=>x.id===id&&isActive(x));
+   requireAccess(target);check('questions.edit');
+   before=target.body;
+   apply=()=>changeQuestion(db,project,ctx.profile,'reply',{id,text});
+  }else if(kind==='task_body'||kind==='task_title'){
+   target=tasks.find(x=>x.id===id);
+   requireAccess(target);
+   const path=DTAccess.scope(db,target.folder,'task',id);
+   check('task.edit',path);
+   const field=kind==='task_body'?'body':'title';
+   before=target[field]||'';
+   apply=()=>{db.tasks.find(x=>x.id===id)[field]=text;};
+  }else if(kind==='document_block'){
+   target=documents.find(x=>x.id===id);
+   const source=db.documents.find(x=>x.id===id);
+   requireAccess(target&&Number.isInteger(block)&&block>=0&&target.blocks[block]&&DTAccess.equal(target.blocks,source.blocks));
+   const path=DTAccess.scope(db,target.folder,'document',id);
+   check('document.edit',path);
+   check('document.edit',[...path,'block:'+id+':'+target.blocks[block].id]);
+   before=target.blocks[block].text;
+   apply=()=>{
+    const draft=structuredClone(source);draft.blocks[block].text=text;
+    const updated=commitDocument(db,draft,source.revision,{actor:ctx.profile,reason:'Предложение Codex'});
+    if(source.history?.some(v=>DTAccess.equal(v.blocks,updated.blocks)))check('document.restore',path);
+   };
+  }else throw Error('DT_INVALID');
+  requireAccess(kind==='answer'||before!==text);
+  const stamp=accessDigest(JSON.stringify(target));
+  return {apply,record:{id,kind,text,title:target.title,before,stamp,...(kind==='document_block'?{block}:{})}};
+ }
+ if(action==='codex-propose'){
+  requireAccess(suggest&&credential.version===epoch&&input.change?.project===project);
+  if(input.change.revision!==head.revision)throw Error('DT_CONFLICT');
+  const {record,apply}=prepare(input.change);
+  apply();if(!validModel(db))throw Error('DT_INVALID');
+  return broker('propose',{token:credential.token,revision:head.revision,change:record});
+ }
+ const queue=await broker('queue');
+ if(action==='codex-queue')return queue.map(q=>{
+  try{
+   if(q.change&&DTAccess.equal(prepare(q.change).record,q.change))return q;
+  }catch{}
+  return {id:q.id,created:q.created,stale:true};
+ });
+ requireAccess(action==='codex-approve');
+ const change=queue.find(q=>q.id===ticket)?.change;
+ if(!change)throw Error('DT_CONFLICT');
+ const {record,apply}=prepare(change);
+ if(!DTAccess.equal(record,change))throw Error('DT_CONFLICT');
+ apply();if(!validModel(db))throw Error('DT_INVALID');
+ return accessPublish(db,head,(op,args)=>op==='publish'?
+  broker('approve',{ticket,change,keys:args.keys,revision:head.revision}):rpc(op,args));
+}
+
 import {Buffer as accessBuffer} from 'node:buffer';
 import {gzipSync as zipPart,gunzipSync as unzipPart} from 'node:zlib';
 import {createHash as accessHash} from 'node:crypto';
@@ -2325,12 +2477,24 @@ async function accessPublish(db,head,rpc){
  if(Object.keys(pending).length)await rpc('put',{expected:head.revision,chunks:pending});
  return rpc('publish',{expected:head.revision,keys});
 }
-async function accessAction(actor,input,call,fresh=false){
+async function accessAction(actor,input,call,fresh=false,credential=null){
  const {space,action,version,revision}=input;
  const ctx=await call('context');
  const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
  const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
  const accounts={...ctx.accounts,[space]:'self'};
+ if(action?.startsWith('codex-')){
+  if(credential&&!['codex-read','codex-propose'].includes(action))throw Error('DT_DENIED');
+  if(actor===space&&ctx.version&&['codex-list','codex-issue'].includes(action)){
+   const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
+   const head=await rpc('head');
+   const {db}=await accessLoad(rpc,head.revision);
+   for(const p of db.projects.filter(isActive))if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space});
+  }else if(actor===space&&ctx.version&&!all.some(r=>r.id===input.project)){
+   all.push({...DTAccess.defaults(input.project),ownerId:space});
+  }
+  return codexAction(actor,input,ctx,all,call,credential);
+ }
  let loaded;
  if(actor===space&&ctx.guarded&&['settings','mine','view','write','mcp','save'].includes(action)){
   const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
@@ -2435,8 +2599,16 @@ async function accessRequest(req){
  if(!authorization?.startsWith('Bearer '))return reply({},401);
  try{
   const headers={apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'};
-  let input,actor,fresh=false;
-  if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
+  let input,actor,fresh=false,credential=null;
+  if(/^Bearer dt_pr_[a-f0-9]{64}$/.test(authorization)){
+   const token=authorization.slice(7);
+   const r=await fetch(url+'/rest/v1/rpc/dt_codex',{method:'POST',headers,body:JSON.stringify({actor:null,space:null,op:'lookup',opts:{token}}),redirect:'error'});
+   if(!r.ok)return reply({},401);
+   credential={...await r.json(),token};
+   actor=credential.actor;
+   const {change}=await req.json();
+   input={action:change?'codex-propose':'codex-read',space:credential.space,project:credential.project,role:credential.role,change};
+  }else if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
    const r=await fetch(url+'/rest/v1/rpc/dt_access_token',{method:'POST',headers,body:JSON.stringify({token:authorization.slice(7)}),redirect:'error'});
    if(!r.ok)return reply({},401);
    const grant=await r.json();actor=grant.actor;
@@ -2455,14 +2627,14 @@ async function accessRequest(req){
   const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
-   const res=await fetch(url+'/rest/v1/rpc/dt_access_gateway',{method:'POST',redirect:'error',
+   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':'dt_access_gateway'),{method:'POST',redirect:'error',
     headers:{apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'},
-    body:JSON.stringify({actor,space,action,...args})});
+    body:JSON.stringify(action==='codex'?{actor,space,...args}:{actor,space,action,...args})});
    const data=await res.json();
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;
   };
-  return reply(await accessAction(actor,input,call,fresh));
+  return reply(await accessAction(actor,input,call,fresh,credential));
  }catch(err){
   const code=['DT_CONFLICT','DT_SIZE','DT_INVALID'].includes(err.message)?err.message:'DT_DENIED';
   return reply({code},code==='DT_CONFLICT'?409:403);

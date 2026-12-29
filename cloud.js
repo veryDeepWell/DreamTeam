@@ -79,12 +79,13 @@ async function accountStart(choose=false){
   const spaces=teams.map(t=>({title:t.title,link:{user,owner:t.owner,profile:t.profile}}));
   const own={user,owner:user,profile:'self'};
   if(head.revision)spaces.unshift({title:'Мои проекты',link:own});
-  const note=accountScreen('Проекты и приглашения',`<p class="muted">${e(email)}</p>
+  const note=accountScreen(spaces.length?'Проекты и приглашения':'Мои проекты',`<p class="muted">${e(email)}</p>
+   ${!spaces.length&&!invites.length?'<p class="auth-hint">Пока проектов нет. Создайте свой или дождитесь приглашения в команду.</p>':''}
    ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>После принятия команда увидит ваше имя.</p>
    <button class="btn primary" data-accept="${i}">Принять</button> <button class="btn" data-decline="${i}">Отклонить</button></section>`).join('')}
    ${spaces.map((s,i)=>`<button class="btn primary" data-space="${i}">${e(s.title)}</button>`).join('')}
    ${head.revision?'':'<button class="btn primary" data-create-space>Создать первый проект</button>'}
-   <button class="btn" data-refresh-spaces>Обновить список</button>
+   <button class="btn" data-refresh-spaces>Проверить приглашения</button>
    <p class="muted">${e(inviteError||'Приглашения на вашу подтверждённую почту появятся здесь.')}</p>
    <button class="btn" data-account-out>Выйти</button>`);
   $('[data-refresh-spaces]').onclick=()=>accountStart(true);
@@ -170,8 +171,7 @@ async function cloudHash(value){
  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
 }
 async function cloudEncode(bytes){
- const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
- const data=new Uint8Array(await new Response(stream).arrayBuffer());
+ const data=pako.gzip(bytes);
  let binary='';
  for(let i=0;i<data.length;i+=8192)binary+=String.fromCharCode(...data.subarray(i,i+8192));
  return btoa(binary);
@@ -216,19 +216,14 @@ async function cloudRead(head,rpc,progress,cache=new Map()){
    const chunk=cache.get(key)||chunks[key];
    if(!chunk||await cloudHash(chunk)!==key)throw Error('Облачная копия изменилась или повреждена. Повторите загрузку.');
    const bytes=Uint8Array.from(atob(chunk),c=>c.charCodeAt(0));
-   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+   const gzip=new pako.Inflate({windowBits:31,chunkSize:65536});
    let length=0;
-   const reader=stream.getReader();
-   try{
-    while(true){
-     const {value:data,done}=await reader.read();
-     if(done)break;
-     length+=data.length;size+=data.length;
-     if(length>393216||size>256*1024*1024)throw Error('Облачная копия превышает лимит загрузки.');
-     raw+=decoder.decode(data,{stream:true});
-    }
-   }catch(err){await reader.cancel().catch(()=>{});throw err;}
-   finally{reader.releaseLock();}
+   gzip.onData=data=>{
+    length+=data.length;size+=data.length;
+    if(length>393216||size>256*1024*1024)throw Error('Облачная копия превышает лимит загрузки.');
+    raw+=decoder.decode(data,{stream:true});
+   };
+   if(!gzip.push(bytes,true)||gzip.err||!gzip.ended)throw Error('Не удалось распаковать часть проекта. Повторите загрузку.');
   }
  }
  const model=JSON.parse(raw+decoder.decode());

@@ -11,6 +11,23 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  const select=async ids=>{if(!await page.locator('[data-board-select]').count())await act('selection').click();await act('clear-selection').click();for(const id of ids)await page.locator('[data-board-select="'+id+'"]').check();};
  const batch=operation=>page.locator('[data-board-act="batch"][data-operation="'+operation+'"]').click();
  await page.goto(base);await page.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await page.evaluate(async d=>{await workspaceStorage.replace(packWorkspace(upgradeWorkspace(d,true)));},fixture);await page.goto(base+'/#/p/f/kanban');await page.reload();await page.waitForSelector('.lane');
+ // Personal visibility and order must never touch a synced folder.
+ const originalFields=await page.evaluate(()=>JSON.stringify(folder.fields));
+ await page.click('[data-act=fields]');
+ await page.click('[data-act=field-visible][data-id=owner]');
+ await page.click('[data-act=field-up][data-id=due]');
+ assert.equal(await page.evaluate(()=>JSON.stringify(folder.fields)),originalFields);
+ await page.reload();await page.waitForSelector('.lane');
+ assert.deepEqual(await page.evaluate(()=>personalFields('task').map(x=>[x.id,x.visible])),[['due',true],['owner',false],['prop_score',true]]);
+ assert.equal(await page.evaluate(()=>{const old=currentUser;try{currentUser='another';return personalFields('task')[0].visible;}finally{currentUser=old;}}),true);
+ await page.click('[data-act=fields]');await page.click('[data-act=field-reset]');await page.keyboard.press('Escape');
+ assert.equal(await page.evaluate(()=>personalFields('task')[0].id),'owner');
+ await page.click('.module-settings');await page.click('.personal-sections summary');
+ await page.uncheck('[data-tab-view=calendar]');await page.click('[data-save-view]');
+ assert.equal(await page.locator('.tabs [data-view=calendar]').count(),0);
+ assert.equal(await page.evaluate(()=>activeModules(folder).includes('calendar')),true);
+ await page.click('.module-settings');await page.click('.personal-sections summary');
+ await page.check('[data-tab-view=calendar]');await page.click('[data-save-view]');
  // Stage settings are staged, ordered and persisted, with separate completion semantics.
  await act('columns').click();await row('active').locator('[data-column-name]').fill('Готово к релизу');await row('active').locator('[data-column-complete]').check();await row('active').locator('[data-column-tone]').selectOption('green');await row('active').locator('[data-column-icon]').selectOption('done');await row('active').locator('[data-board-act="column-up"]').click();assert.equal((await state()).folders[0].stages[1].name,'В работе');
  await row(custom.id).locator('[data-board-act="column-remove"]').click();assert.equal(await page.locator('[data-column-migration]').count(),1);await page.locator('[data-column-migration]').selectOption('review');await page.locator('#board-columns-form button[type="submit"]').click();await page.waitForFunction(()=>dialogKind==='');let d=await state();assert.equal(d.folders[0].stages[0].id,'active');assert.equal(d.tasks.find(t=>t.id==='t4').stage,'review');assert.ok(d.tasks.find(t=>t.id==='t5').deletedAt);await page.reload();assert.equal(await page.locator('.lane').first().getAttribute('data-lane'),'active');assert.equal(await page.locator('.task.completed').count(),2);

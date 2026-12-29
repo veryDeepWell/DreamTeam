@@ -127,14 +127,14 @@ function projectSetupFields(){
  (db.people.filter(p=>activeProfile(p.id)).length>1?'<fieldset class="project-members"><legend>Участники проекта</legend>'+db.people.filter(p=>activeProfile(p.id)).map(p=>'<label class="check"><input type="checkbox" name="participant" value="'+e(p.id)+'" '+(p.id===currentUser?'checked disabled':'')+'>'+e(p.name)+'</label>').join('')+'<small>Состав проекта не ограничивает доступ команды.</small></fieldset>':'');
 }
 function cloudEntry(first=false){
- if(syncLink)return first?'':'<button class="btn" data-cloud-open>Настройки</button>';
+ if(syncLink)return first?'':'<button class="btn inbox-open" data-inbox title="Приглашения" aria-label="Приглашения">'+icon('bell',16)+'<span data-inbox-count>'+(inboxCount||'')+'</span></button><button class="btn" data-cloud-open>Настройки</button>';
  return '<button type="button" class="btn primary" data-login-open>'+(first?'Войти и открыть проекты':'Войти в облако')+'</button>';
 }
 function projectHeader(){
  const personal=view==='person',home=view==='project',isTool=Object.hasOwn(projectToolLabels,view);
  const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${e(project.title)}</button>`;
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
- const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${activeModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
+ const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
@@ -148,11 +148,11 @@ function render(){
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   if(syncLink?.access&&syncLink.user!==syncLink.owner){
-   accountScreen('Нет доступных проектов','<p>Попросите владельца назначить вам роль для нужного проекта.</p><button class="btn primary" data-cloud-open>Настройки</button>');
+   accountScreen('Нет доступных проектов','<p>Попросите владельца назначить вам роль для нужного проекта.</p><button class="btn primary" data-inbox>Приглашения</button><button class="btn" data-cloud-open>Настройки</button>');
    return;
   }
   $('#app').className='start-screen';
-  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label>${syncLink?projectSetupFields():''}<button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
+  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Мои проекты":"Новый локальный проект"}</h1>${syncLink?'<p class="auth-hint">У вас пока нет проектов.</p><button class="btn" data-inbox>Приглашения</button><details class="first-create"><summary class="btn primary">Создать проект</summary>':''}<form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label>${syncLink?projectSetupFields():''}<button type="submit" class="btn primary">Создать проект</button></form>${syncLink?'</details>':''}${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;
@@ -387,7 +387,7 @@ document.addEventListener('click',async ev=>{
  switch(a){
  case 'modules':moduleSettings();break;
  case 'project-tool':openProjectTool(b.dataset.tool);break;
- case 'fields':case 'new-field':case 'field-edit':case 'field-visible':case 'field-up':case 'field-down':case 'field-off':await fieldAction(a,id);break;
+ case 'fields':case 'new-field':case 'field-edit':case 'field-reset':case 'field-visible':case 'field-up':case 'field-down':case 'field-off':await fieldAction(a,id);break;
  case 'dismiss':dismiss();break;
  case 'sidebar':if(matchMedia('(max-width: 820px)').matches)mobileNav=!mobileNav;else collapsed=!collapsed;render();break;
  case 'nav':filterOwner='';filterTag='';propertyFilters={};route(b.dataset.view);break;
@@ -396,7 +396,7 @@ document.addEventListener('click',async ev=>{
  case 'person-home':goPage('#/@person/'+(id||currentUser));break;
  case 'project-settings':projectSettings();break;
  case 'container-project-order':containerOrderShow('project',project.id);break;
- case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else{closedFolders.delete(id);route(activeModules(db.folders.find(f=>f.id===id))[0],id);}break;
+ case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else{closedFolders.delete(id);route(visibleModules(db.folders.find(f=>f.id===id))[0],id);}break;
  case 'newproject':if(syncLink?.access&&syncLink.user!==syncLink.owner)return notify('Проекты создаёт владелец пространства.');editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;

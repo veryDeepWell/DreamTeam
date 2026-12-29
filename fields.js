@@ -9,10 +9,22 @@ const viewType = {kanban:'task',mine:'task',canvas:'note',calendar:'event',chat:
 const propertyKey = id => /^prop_[a-zA-Z0-9_-]+$/.test(id);
 const moduleKeys = ['kanban','canvas','calendar','chat','files','graph','documents','reports'];
 function activeModules(f){return f?.modules || ['kanban'];}
+function personalViewKey(f,kind){
+ return 'dt.view.'+JSON.stringify([syncLink?.owner||db.settings?.navigationScopeId||'local',syncLink?.user||currentUser,f.project,f.id,kind]);
+}
+function hiddenSections(f){
+ try{return new Set(JSON.parse(localStorage.getItem(personalViewKey(f,'sections'))||'[]'));}catch{return new Set();}
+}
+function visibleModules(f){
+ const enabled=activeModules(f),hidden=hiddenSections(f);
+ const shown=enabled.filter(key=>!hidden.has(key));
+ return shown.length?shown:enabled.slice(0,1);
+}
 const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
 const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
- return (f?.projectTools||[]).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
+ const hidden=f?.id?hiddenSections(f):new Set();
+ return (f?.projectTools||[]).filter(key=>!hidden.has(key)).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
 }
 function openProjectTool(key){
  if(!Object.hasOwn(projectToolLabels,key))return;
@@ -23,7 +35,12 @@ function openProjectTool(key){
 function moduleSettings(){
  const enabled=activeModules(folder);
  const tools=folder.projectTools||[];
- modal('modules','Разделы папки',`<form id="modules-form">
+ const shown=new Set(visibleModules(folder)),hidden=hiddenSections(folder);
+ modal('modules','Разделы папки',`<details class="personal-sections"><summary>Мои вкладки на этом устройстве</summary>
+ <p>Скрытые вкладки останутся доступны по прямым ссылкам.</p>
+ <div class="module-grid">${[...enabled,...tools].map(key=>`<label class="check"><input type="checkbox" data-tab-view="${key}" ${(enabled.includes(key)?shown.has(key):!hidden.has(key))?'checked':''}>${moduleNames[key]||projectToolLabels[key]}</label>`).join('')}</div>
+ <button class="btn" type="button" data-save-view>Применить для меня</button></details>
+ <form id="modules-form"><h3>Разделы для всей команды</h3>
  <div class="module-grid">${moduleKeys.map(key=>`<label class="check"><input type="checkbox" name="module_${key}" ${enabled.includes(key)?'checked':''}>${moduleNames[key]}</label>`).join('')}</div>
  <small class="muted">Скрытый раздел можно вернуть вместе со всеми записями.</small>
  <section class="project-tool-settings"><h3>Инструменты проекта</h3>
@@ -31,6 +48,15 @@ function moduleSettings(){
  ${Object.entries(projectToolLabels).map(([key,label])=>`<div><label class="check"><input type="checkbox" name="tool_${key}" ${tools.includes(key)?'checked':''}>${label}</label><button type="button" class="btn" data-act="project-tool" data-tool="${key}" aria-label="Открыть — ${label}">Открыть</button></div>`).join('')}</section>
  ${saveBar()}</form>`);
  const form=$('#modules-form');
+ dlg.querySelector('[data-save-view]').onclick=()=>{
+  const off=Array.from(dlg.querySelectorAll('[data-tab-view]:not(:checked)'),el=>el.dataset.tabView);
+  if(enabled.every(key=>off.includes(key)))return notify('Оставьте хотя бы один раздел папки.');
+  try{localStorage.setItem(personalViewKey(folder,'sections'),JSON.stringify(off));}
+  catch{return notify('Не удалось сохранить вид в браузере.');}
+  closeDialog();
+  if(off.includes(view==='mine'?'kanban':view))route(visibleModules(folder)[0],folder.id);
+  else render();
+ };
  form.moduleTarget=makeFolderTargetPlan(db,project.id,folder.id);
  form.initialModules=JSON.stringify([enabled,tools]);
  form.onchange=()=>{
@@ -104,7 +130,7 @@ function coverSource(id){
 }
 function fieldSummary(type,t,overview=true){
  const parts=[];
- for(const d of enabledFields(folder,type)){
+ for(const d of overview?personalFields(type):enabledFields(folder,type)){
   if(overview&&!d.visible)continue;
   if(d.id==='cover'){const src=coverSource(t.cover);if(src)parts.push(`<img class="card-cover" alt="" src="${src}">`);continue;}
   const value=fieldValue(d,t);
@@ -126,12 +152,39 @@ function customInputs(type,item){
  }).join('');
 }
 function fieldsButton(){return btn('fields','list','Поля');}
+function fieldViewKey(type){
+ return personalViewKey(folder,type);
+}
+function personalFields(type){
+ const defs=enabledFields(folder,type);
+ let pref={};
+ try{pref=JSON.parse(localStorage.getItem(fieldViewKey(type)))||{};}catch{}
+ const order=new Map(Array.isArray(pref.order)?pref.order.map((id,i)=>[id,i]):[]);
+ return defs.map(d=>({...d,visible:typeof pref.visible?.[d.id]==='boolean'?pref.visible[d.id]:d.visible}))
+  .sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
+}
+function changeFieldView(action,id){
+ const type=viewType[view],defs=personalFields(type),i=defs.findIndex(d=>d.id===id);
+ if(i<0&&action!=='field-reset')return;
+ try{
+  if(action==='field-reset')localStorage.removeItem(fieldViewKey(type));
+  else{
+   if(action==='field-visible')defs[i].visible=!defs[i].visible;
+   else{
+    const j=i+(action==='field-up'?-1:1);
+    if(defs[j])[defs[i],defs[j]]=[defs[j],defs[i]];
+   }
+   localStorage.setItem(fieldViewKey(type),JSON.stringify({order:defs.map(d=>d.id),visible:Object.fromEntries(defs.map(d=>[d.id,d.visible]))}));
+  }
+ }catch{notify('Не удалось сохранить вид в браузере.');}
+ render();manageFields();
+}
 function manageFields(){
- const type=viewType[view],defs=definitions(folder,type),used=defs.filter(d=>d.active);
- const row=d=>`<div class="field-row"><b>${e(d.name)}<small>${d.kind==='builtin'?'Стандартное':fieldTypes[d.kind]}</small></b><label class="check"><input type="checkbox" data-act="field-visible" data-id="${d.id}" ${d.visible?'checked':''}>В обзоре</label>${tool('field-up','back','Выше',did(d.id))}${tool('field-down','arrow','Ниже',did(d.id))}${d.kind!=='builtin'?tool('field-edit','edit','Изменить поле',did(d.id)):''}${tool('field-off','close','Убрать поле',did(d.id))}</div>`;
+ const type=viewType[view],defs=definitions(folder,type),used=personalFields(type);
+ const row=d=>`<div class="field-row"><b>${e(d.name)}<small>${d.kind==='builtin'?'Стандартное':fieldTypes[d.kind]}</small></b><label class="check"><input type="checkbox" data-act="field-visible" data-id="${d.id}" ${d.visible?'checked':''}>В обзоре</label>${tool('field-up','back','Выше',did(d.id))}${tool('field-down','arrow','Ниже',did(d.id))}${d.kind!=='builtin'?tool('field-edit','edit','Изменить поле',did(d.id)):''}${tool('field-off','close','Убрать у всей команды',did(d.id))}</div>`;
  const available=Object.entries(builtinFields[type]).filter(([id])=>!defs.some(d=>d.id===id&&d.active));
  for(const d of defs.filter(d=>!d.active&&d.kind!=='builtin'))available.push([d.id,d.name]);
- modal('fields','Поля · '+moduleNames[view],`<p class="muted">Настройки действуют для раздела в папке «${e(folder.title)}». Отметьте «В обзоре», чтобы видеть значение до открытия объекта.</p><div class="field-list">${used.map(row).join('')||'<p class="muted">Дополнительных полей пока нет.</p>'}</div>${available.length?`<form id="builtin-form" class="inline-form"><select name="key" aria-label="Доступное поле">${available.map(([key,name])=>option(key,name,'')).join('')}</select><button class="btn">Добавить</button></form>`:''}<div class="form-actions">${btn('new-field','plus','Своё поле','primary')}</div>`,true);
+ modal('fields','Поля · '+moduleNames[view],`<p class="muted">Видимость в обзоре и порядок полей сохраняются только для вас на этом устройстве. Добавление, изменение и удаление полей действует для всей команды.</p>${btn('field-reset','','Сбросить мой вид')}<div class="field-list">${used.map(row).join('')||'<p class="muted">Дополнительных полей пока нет.</p>'}</div>${available.length?`<form id="builtin-form" class="inline-form"><select name="key" aria-label="Доступное поле">${available.map(([key,name])=>option(key,name,'')).join('')}</select><button class="btn">Добавить</button></form>`:''}<div class="form-actions">${btn('new-field','plus','Своё поле','primary')}</div>`,true);
 }
 function fieldForm(id){
  const d=definitions(folder,viewType[view]).find(v=>v.id===id);
@@ -147,17 +200,13 @@ async function changeFields(fn){
 }
 async function fieldAction(action,id){
  if(action==='fields')return manageFields();
+ if(['field-visible','field-up','field-down','field-reset'].includes(action))return changeFieldView(action,id);
  if(action==='new-field'||action==='field-edit')return fieldForm(id);
+ if(action!=='field-off'||!confirm('Убрать поле у всей команды? Сохранённые значения останутся. Чтобы скрыть его только у себя, снимите отметку «В обзоре».'))return;
  await changeFields(defs=>{
   const i=defs.findIndex(d=>d.id===id);if(i<0)return;
   const d=defs[i];
-  if(action==='field-visible')d.visible=!d.visible;
-  if(action==='field-off')d.active=false;
-  if(action==='field-up'||action==='field-down'){
-   const step=action==='field-up'?-1:1;let j=i+step;
-   while(defs[j]&&!defs[j].active)j+=step;
-   if(defs[j])[defs[i],defs[j]]=[defs[j],defs[i]];
-  }
+  d.active=false;
  });
 }
 async function saveFieldForm(form,values){

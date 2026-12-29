@@ -1,9 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path'),os=require('node:os');
-const {chromium}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core'),root=path.resolve(__dirname,'..');
+const {chromium,webkit}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core'),root=path.resolve(__dirname,'..');
 const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http://localhost').pathname,file=path.resolve(root,'.'+decodeURIComponent(pathname==='/'?'/index.html':pathname));if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}fs.readFile(file,(error,data)=>{if(error){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'})[path.extname(file)]||'application/octet-stream');res.end(data);});});
 (async()=>{let browser,context,page;try{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']});context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port,ready=tab=>tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']});context=await browser.newContext({...(process.env.DT_WEBKIT?{viewport:{width:375,height:667},isMobile:true,hasTouch:true}:{viewport:{width:1440,height:1000}}),acceptDownloads:true});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port,ready=tab=>tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);
  await page.goto(base);await ready(page);await page.evaluate(async()=>{const d=seed();for(const id of ['p','q','r'])d.projects.push({id,title:'Проект '+id,description:''});for(const [id,parentId,title] of [['a','','Альфа'],['x','a','Первая подпапка'],['b','','Бета'],['y','a','Вторая подпапка'],['z','','Зета']])d.folders.push({id,project:'p',...(parentId?{parentId}:{}),title,sprint:'',modules:['canvas'],canvasViewport:{x:12,y:34,zoom:1.2}});for(const f of d.folders)d.notes.push({id:'note-'+f.id,folder:f.id,title:f.title,body:'Content',links:['note-a'],color:'mint',x:20,y:20});await workspaceStorage.replace(packWorkspace(d));});
  await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
 
@@ -25,15 +25,16 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   await route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*'}});
  });
  page.on('pageerror',err=>console.error(err.message));
- await page.click('[data-cloud-open]');await page.fill('#cloud-login [name=email]',user.email);await page.fill('#cloud-login [name=password]','fake-browser-fixture');await page.click('#cloud-login button.primary');
+ await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.fill('#cloud-login [name=email]',user.email);await page.fill('#cloud-login [name=password]','fake-browser-fixture');await page.click('#cloud-login button.primary');
  const push=async()=>{await page.check('#cloud-actions input');await page.click('[data-cloud=push]');};
  await push();await page.waitForSelector('[data-cloud=pull]');assert.equal(revision,1);
  const first=puts;await push();await page.getByText('Изменений нет.',{exact:false}).waitFor();assert.equal(puts,first);
  await page.click('[data-cloud=pull]');await page.waitForSelector('#workspace-import-summary');await page.keyboard.press('Escape');
- await page.click('[data-cloud-open]');await page.click('[data-cloud=out]');await page.waitForSelector('#cloud-panel',{state:'hidden'});
- await page.click('[data-cloud-open]');await page.waitForSelector('#cloud-login');
+ await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.click('[data-cloud=out]');await page.waitForSelector('#cloud-panel',{state:'hidden'});
+ await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.waitForSelector('#cloud-login');
  assert.ok(await page.evaluate(async()=>{
   delete ReadableStream.prototype[Symbol.asyncIterator];
+  delete window.CompressionStream;delete window.DecompressionStream;delete Blob.prototype.stream;
   const model=structuredClone(db);model.notes[0].body='Ж☀'.repeat(5400000);
   const payload=packWorkspace(model),head={revision:0,parts:[]},values={};
   const rpc=async(action,args)=>{

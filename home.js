@@ -93,7 +93,7 @@ function projectHome(){
  const recent=changes.slice(0,6).map(r=>`<button class="home-change" data-home-event="${r.event.id}">${avatar(r.event.actor,true)}<span><b>${e(labelOf(r.item))}</b><small>${e(person(r.event.actor).name)} · ${e(r.event.changes.join(' · '))}</small></span><time>${e(dayName(r.event.at))}</time></button>`).join('');
  const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');
- const paths=folders.map(f=>`<section class="home-path"><b>${icon('folder',15)} ${e(folderPathLabel(db,f.id))}</b><div>${activeModules(f).map(k=>`<button class="btn" data-home-folder="${f.id}" data-view="${k}">${icon(viewIcons[k],14)}${moduleNames[k]}</button>`).join('')}</div></section>`).join('');
+ const paths=folders.map(f=>`<section class="home-path"><b>${icon('folder',15)} ${e(folderPathLabel(db,f.id))}</b><div>${visibleModules(f).map(k=>`<button class="btn" data-home-folder="${f.id}" data-view="${k}">${icon(viewIcons[k],14)}${moduleNames[k]}</button>`).join('')}</div></section>`).join('');
  return `<div class="home-page"><div class="page-title"><span class="home-icon">${icon('box',25)}</span><div><small>Проект</small><h1>${e(p.title)}</h1></div>${tool('project-settings','edit','Описание и команда')}${syncLink?btn('access-settings','','Права'):''}</div>
  <p class="home-description">${e(p.description||'Добавьте краткое описание проекта.')}</p>
  <div class="home-stats">${totals}</div>

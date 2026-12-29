@@ -26,7 +26,7 @@ async function serveMcp(req){
  if(req.method!=='POST')return fail(405);
  // This is a server-to-server endpoint. Do not serve cross-origin browser clients.
  if(req.headers.has('origin'))return fail(403);
- const token=/^Bearer (dt_ro_[a-f0-9]{64})$/i.exec(req.headers.get('authorization')||'')?.[1];
+ const token=/^Bearer (dt_(?:ro|pr)_[a-f0-9]{64})$/i.exec(req.headers.get('authorization')||'')?.[1];
  if(!token)return fail(401);
  if(req.headers.get('content-type')?.split(';')[0].trim()!=='application/json')return fail(415);
  let message;
@@ -43,6 +43,31 @@ async function serveMcp(req){
  try{
   const url=Deno.env.get('SUPABASE_URL')+'/rest/v1/rpc/dt_mcp_read';
   const apikey=Deno.env.get('SUPABASE_ANON_KEY');
+  if(token.startsWith('dt_pr_')){
+   const propose=message.method==='tools/call'&&message.params?.name==='propose_change';
+   if(propose&&(message.id===undefined||!message.params.arguments))return fail(400);
+   const res=await fetch(Deno.env.get('SUPABASE_URL')+'/functions/v1/dreamteam-access',{
+    method:'POST',redirect:'error',headers:{apikey,authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(propose?{change:message.params.arguments}:{}),signal:AbortSignal.timeout(60000)});
+   if(res.status===401)return fail(401);
+   if(message.id===undefined)return new Response(null,{status:202,headers});
+   const reply=result=>Response.json({jsonrpc:'2.0',id:message.id,result},{headers});
+   if(!res.ok){
+    if(message.method!=='tools/call')return fail(403);
+    return reply({isError:true,content:[{type:'text',text:res.status===409?'Данные изменились. Прочитайте объект заново.':'Проверьте доступ, объект и параметры предложения.'}]});
+   }
+   const data=await res.json();
+   if(propose)return reply({content:[{type:'text',text:JSON.stringify(data)}]});
+   if(message.method==='tools/list'&&data.suggest){
+    const change=tool('propose_change','Предложить одну правку на проверку человеку. Не применяет изменения. Передайте revision из чтения. Для document_block укажите индекс блока от нуля.',{
+     project:str,id:str,revision:{type:'integer',minimum:1},kind:{type:'string',enum:['task_title','task_body','document_block','answer']},
+     block:{type:'integer',minimum:0},text:{type:'string',minLength:1,maxLength:8000}
+    },['project','id','revision','kind','text']);
+    change.annotations.readOnlyHint=false;change.annotations.idempotentHint=false;
+    return reply({tools:[...tools,change]});
+   }
+   return Response.json(await handle(message,async()=>({...data,projects:indexProjects(data.model)})),{headers});
+  }
   const call=async args=>{
    const r=await fetch(url,{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},
     body:JSON.stringify({token,...args}),signal:AbortSignal.timeout(15000)});

@@ -37,12 +37,24 @@ async function accessPublish(db,head,rpc){
  if(Object.keys(pending).length)await rpc('put',{expected:head.revision,chunks:pending});
  return rpc('publish',{expected:head.revision,keys});
 }
-async function accessAction(actor,input,call,fresh=false){
+async function accessAction(actor,input,call,fresh=false,credential=null){
  const {space,action,version,revision}=input;
  const ctx=await call('context');
  const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
  const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
  const accounts={...ctx.accounts,[space]:'self'};
+ if(action?.startsWith('codex-')){
+  if(credential&&!['codex-read','codex-propose'].includes(action))throw Error('DT_DENIED');
+  if(actor===space&&ctx.version&&['codex-list','codex-issue'].includes(action)){
+   const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
+   const head=await rpc('head');
+   const {db}=await accessLoad(rpc,head.revision);
+   for(const p of db.projects.filter(isActive))if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space});
+  }else if(actor===space&&ctx.version&&!all.some(r=>r.id===input.project)){
+   all.push({...DTAccess.defaults(input.project),ownerId:space});
+  }
+  return codexAction(actor,input,ctx,all,call,credential);
+ }
  let loaded;
  if(actor===space&&ctx.guarded&&['settings','mine','view','write','mcp','save'].includes(action)){
   const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
@@ -147,8 +159,16 @@ async function accessRequest(req){
  if(!authorization?.startsWith('Bearer '))return reply({},401);
  try{
   const headers={apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'};
-  let input,actor,fresh=false;
-  if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
+  let input,actor,fresh=false,credential=null;
+  if(/^Bearer dt_pr_[a-f0-9]{64}$/.test(authorization)){
+   const token=authorization.slice(7);
+   const r=await fetch(url+'/rest/v1/rpc/dt_codex',{method:'POST',headers,body:JSON.stringify({actor:null,space:null,op:'lookup',opts:{token}}),redirect:'error'});
+   if(!r.ok)return reply({},401);
+   credential={...await r.json(),token};
+   actor=credential.actor;
+   const {change}=await req.json();
+   input={action:change?'codex-propose':'codex-read',space:credential.space,project:credential.project,role:credential.role,change};
+  }else if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
    const r=await fetch(url+'/rest/v1/rpc/dt_access_token',{method:'POST',headers,body:JSON.stringify({token:authorization.slice(7)}),redirect:'error'});
    if(!r.ok)return reply({},401);
    const grant=await r.json();actor=grant.actor;
@@ -167,14 +187,14 @@ async function accessRequest(req){
   const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
-   const res=await fetch(url+'/rest/v1/rpc/dt_access_gateway',{method:'POST',redirect:'error',
+   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':'dt_access_gateway'),{method:'POST',redirect:'error',
     headers:{apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'},
-    body:JSON.stringify({actor,space,action,...args})});
+    body:JSON.stringify(action==='codex'?{actor,space,...args}:{actor,space,action,...args})});
    const data=await res.json();
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;
   };
-  return reply(await accessAction(actor,input,call,fresh));
+  return reply(await accessAction(actor,input,call,fresh,credential));
  }catch(err){
   const code=['DT_CONFLICT','DT_SIZE','DT_INVALID'].includes(err.message)?err.message:'DT_DENIED';
   return reply({code},code==='DT_CONFLICT'?409:403);

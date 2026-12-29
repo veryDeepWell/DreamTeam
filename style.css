@@ -2866,3 +2866,20 @@ dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100%
  #sync-panel .account-project {white-space:normal}
  #sync-panel .account-project b {min-width:0;overflow-wrap:anywhere}
 }
+
+.inbox-open{position:relative;padding-inline:10px}
+.inbox-open [data-inbox-count]:not(:empty){position:absolute;top:-5px;right:-5px;background:var(--lime);color:#182214;border-radius:20px;min-width:18px;padding:2px 4px;font-size:11px}
+.first-create .btn{width:100%;margin-bottom:10px;cursor:pointer}
+.first-create[open] summary{display:none}
+#invite-inbox .invite-card,.codex-diff{padding:16px;border:1px solid var(--line);border-radius:10px;margin-bottom:12px;background:var(--side);overflow-wrap:anywhere}
+#invite-inbox .auth-hint{margin-top:4px}
+#sync-panel [data-codex-options]{display:grid;gap:12px;margin:12px 0}
+#sync-panel [data-codex-options] p{margin:0}
+#sync-panel .codex-diff small{display:block;color:var(--muted);margin:12px 0 4px}
+#sync-panel .codex-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;line-height:1.55;margin:0 0 12px;border-left:3px solid var(--line)}
+#sync-panel .codex-diff pre:last-of-type{border-color:var(--lime)}
+#sync-panel [data-codex-queue]:not(:empty){margin-bottom:18px}
+@media(max-width:600px){.topbar .inbox-open{padding:6px;min-width:36px}.top-actions{gap:4px}.field-row{flex-wrap:wrap}}
+.personal-sections{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px}
+.personal-sections summary{color:var(--lime);cursor:pointer}
+.personal-sections p{margin:12px 0;color:var(--muted)}

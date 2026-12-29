@@ -139,7 +139,7 @@ async function syncConnect(link,button){
    },{allowDamaged:true});
   }
   if(button.isConnected&&(dlg.open||cloudOnly))syncSwitch(link);
- }catch(err){button.textContent='Повторить подключение';if(cloudOnly)$('#app [role=status]').textContent=cloudMessage(err);else notify(cloudMessage(err));}
+ }catch(err){button.textContent='Повторить подключение';const status=$('#app [role=status]');if(cloudOnly&&status)status.textContent=cloudMessage(err);else notify(cloudMessage(err));}
  finally{store?.close();button.disabled=false;cloudBusy=false;}
 }
 function syncDirty(){
@@ -152,6 +152,8 @@ function syncSchedule(ms){
  clearTimeout(syncTimer);if(!syncStopped)syncTimer=setTimeout(syncRun,ms);
 }
 function syncStart(){
+ document.addEventListener('click',ev=>{if(ev.target.closest('[data-inbox]'))showInbox();});
+ refreshInboxCount();window.addEventListener('focus',refreshInboxCount);
  window.addEventListener('online',()=>syncSchedule(0));
  window.addEventListener('focus',()=>syncSchedule(100));
  workspaceStorage.subscribe(()=>syncSchedule(400));
@@ -394,11 +396,13 @@ async function syncPanel(tab='profile'){
  <p data-sync-error>${e(syncRun.error||'')}</p><button class="btn primary" data-sync-resolve ${syncConflict?'':'hidden'}>Выбрать версии</button>
  <div class="account-line"><button class="btn" data-sync-choose>Проекты и приглашения</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
  </section>
- <section data-settings="team"><div data-sync-members>Загружаем команду…</div><button class="btn" data-sync-choose>Мои приглашения</button></section>
+ <section data-settings="team"><div data-sync-members>Загружаем команду…</div><button class="btn" data-inbox>Мои приглашения</button></section>
  <section data-settings="projects">${accountProjects()}</section>
  <section data-settings="access"></section>
  <section data-settings="codex">
- <h3>Подключить Codex</h3>
+ <h3>Доступ Codex</h3><div data-codex-projects></div>
+ <p data-key-status role="status"></p><div class="account-line" data-secret hidden><input readonly type="password" aria-label="Ключ MCP" data-key-value><button class="btn" data-copy-secret>Копировать ключ</button><button class="btn" data-test-key>Проверить ключ</button></div>
+ <h3>Подключение</h3>
  <p>1. В Windows с установленным Codex CLI скопируйте команду и выполните её в PowerShell. Она добавит сервер dreamteam в Codex и запросит ключ.</p>
  <button class="btn" data-copy-command>Копировать команду PowerShell</button>
  <details><summary>Посмотреть команду</summary><pre data-command>&amp; {
@@ -406,7 +410,7 @@ async function syncPanel(tab='profile'){
   if (!$cli) { throw 'Codex CLI not found' }
   $secret = Read-Host 'DreamTeam MCP key' -AsSecureString
   $key = [Net.NetworkCredential]::new('', $secret).Password
-  if ($key -cnotmatch '^dt_ro_[a-f0-9]{64}$') { throw 'Invalid key. Paste the key, not the URL.' }
+  if ($key -cnotmatch '^dt_(ro|pr)_[a-f0-9]{64}$') { throw 'Invalid key. Paste the key, not the URL.' }
   &amp; $cli.Source mcp add dreamteam --url '${e(cloudUrl)}/functions/v1/dreamteam-mcp' --bearer-token-env-var DREAMTEAM_MCP_TOKEN
   if ($LASTEXITCODE -eq 0) {
     [Environment]::SetEnvironmentVariable('DREAMTEAM_MCP_TOKEN',$key,'User')
@@ -418,9 +422,6 @@ async function syncPanel(tab='profile'){
  <p>Добавьте сервер Streamable HTTP в настройках MCP. Назовите его dreamteam.</p>
  <div class="account-line"><input data-mcp-url aria-label="URL сервера" readonly value="${e(cloudUrl)}/functions/v1/dreamteam-mcp"><button class="btn" data-copy-url>Копировать URL</button></div>
  <p>Сохраните ключ в переменной среды пользователя <code>DREAMTEAM_MCP_TOKEN</code>. В поле Bearer Token Environment Variable укажите имя переменной. Перезапустите Codex.</p></details>
- <p class="muted">Ключ действует 30 дней. В режиме ролей участнику доступны только проекты с разрешением Codex. Без ограничений ключ даёт чтение всей копии. Новый ключ заменяет предыдущий. Не отправляйте его в чат.</p>
- <div class="detail-tools"><button class="btn primary" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
- <p data-key-status role="status"></p><div class="account-line" data-secret hidden><input readonly type="password" aria-label="Ключ MCP" data-key-value><button class="btn" data-copy-secret>Копировать ключ</button><button class="btn" data-test-key>Проверить ключ</button></div>
  <details><summary>Настройка через config.toml</summary><pre data-toml>[mcp_servers.dreamteam]
 url = "${e(cloudUrl)}/functions/v1/dreamteam-mcp"
 bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-config>Копировать настройки</button></details>
@@ -435,6 +436,7 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
  function choose(key){
   for(const section of panel.querySelectorAll('[data-settings]'))section.hidden=section.dataset.settings!==key;
   for(const b of panel.querySelectorAll('[data-account-tab]'))b.setAttribute('aria-pressed',String(b.dataset.accountTab===key));
+  if(key==='codex'&&!get('[data-codex-projects]').dataset.loaded){get('[data-codex-projects]').dataset.loaded='1';codexPanel(panel);}
   if(key==='access'){
    const slot=get('[data-settings=access]');
    if(!slot.dataset.loaded){slot.dataset.loaded='1';accessEditor(slot);}
@@ -480,9 +482,9 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
   const button=ev.currentTarget,status=get('[data-key-status]'),token=get('[data-key-value]').value;
   button.disabled=true;
   try{
-   const r=syncLink.access?await fetch(cloudUrl+'/functions/v1/dreamteam-access',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}):await fetch(cloudUrl+'/rest/v1/rpc/dt_mcp_read',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,'Content-Type':'application/json'},body:JSON.stringify({token}),signal:AbortSignal.timeout(12000)});
+   const r=await fetch(cloudUrl+'/functions/v1/dreamteam-access',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});
    const head=await r.json();
-   if(token===get('[data-key-value]').value)status.textContent=r.ok&&head.revision?'Ключ действует · версия пространства '+head.revision:'Ключ не прошёл проверку.';
+   if(token===get('[data-key-value]').value)status.textContent=r.ok&&head.revision?'Ключ действует':'Ключ не прошёл проверку.';
   }catch{status.textContent='Не удалось проверить ключ. Проверьте соединение.';}
   finally{button.disabled=false;}
  };
@@ -492,21 +494,6 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
   try{await downloadCodexInstaller();}
   catch{notify('Не удалось скачать установщик. Обновите страницу и повторите попытку.');}
   finally{button.disabled=false;}
- };
- const keyButtons=panel.querySelectorAll('[data-mcp]');
- for(const b of keyButtons)b.onclick=async()=>{
-  const operation=b.dataset.mcp,field=panel.querySelector('[data-key-value]'),status=panel.querySelector('[data-key-status]');
-  if(!confirm(operation==='issue'?'Создать ключ чтения всего пространства и отключить предыдущий?':'Отключить ключ Codex?'))return;
-  keyButtons.forEach(x=>x.disabled=true);
-  get('[data-secret]').hidden=true;field.value='';status.textContent='Подождите…';
-  try{
-   const result=await cloudRpc(user,'mcp-key',{space:owner,operation});
-   if(operation==='issue'){
-    field.value=result.token;get('[data-secret]').hidden=false;
-    status.textContent='Скопируйте ключ сейчас. Он действует до '+new Date(result.expires).toLocaleString('ru-RU');
-   }else status.textContent='Ключ отозван.';
-  }catch(err){status.textContent=cloudMessage(err);}
-  finally{keyButtons.forEach(x=>x.disabled=false);}
  };
  panel.querySelector('[data-sync-resolve]').onclick=syncConflictPanel;
  panel.querySelector('[data-sync-now]').onclick=()=>syncConflict?syncConflictPanel():syncRun();
@@ -518,4 +505,132 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
   }else sessionStorage.setItem('dt-choose-space','1');
   syncSwitch(null);
  };
+}
+
+let inboxCount=0,inboxLoad=0;
+async function refreshInboxCount(){
+ if(!syncLink)return;
+ const generation=++inboxLoad;
+ try{
+  const list=await inviteRpc(syncLink.user,'inbox');
+  if(generation!==inboxLoad)return;
+  inboxCount=list.length;
+  for(const node of document.querySelectorAll('[data-inbox-count]'))node.textContent=inboxCount||'';
+ }catch{} // Explicit refresh in the inbox displays connection errors.
+}
+async function showInbox(){
+ const {user}=syncLink;
+ modal('inbox','Приглашения','<div id="invite-inbox" aria-live="polite">Загрузка…</div>');
+ const box=$('#invite-inbox');
+ try{
+  const invites=await inviteRpc(user,'inbox');
+  if(!box.isConnected)return;
+  box.innerHTML=invites.map((v,i)=>`<section class="invite-card"><h3>${e(v.title)}</h3><p>От ${e(v.from)}</p>
+   <button class="btn primary" data-join="${i}">Принять и открыть</button> <button class="btn" data-skip="${i}">Отклонить</button></section>`).join('')||
+   '<p class="auth-hint">Новых приглашений нет. Попросите владельца команды пригласить вас по адресу '+e(cloudEmail)+'.</p>';
+  box.insertAdjacentHTML('beforeend','<button class="btn" data-inbox>Обновить</button>');
+  for(const button of box.querySelectorAll('[data-join],[data-skip]'))button.onclick=async()=>{
+   const accept=button.hasAttribute('data-join'),ticket=invites[button.dataset.join??button.dataset.skip].id;
+   if(accept&&(syncConflict||syncPending||syncRunning||workspaceRevision!==syncClean))return notify('Сначала завершите синхронизацию текущего проекта.');
+   const buttons=box.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
+   try{
+    const reply=await inviteRpc(user,accept?'accept':'decline',{ticket});
+    refreshInboxCount();
+    if(!accept)return showInbox();
+    const link={user,owner:reply.owner,profile:reply.profile};
+    button.onclick=()=>syncConnect(link,button);
+    button.textContent='Открыть команду';
+    await syncConnect(link,button);
+   }catch(error){notify(cloudMessage(error));}
+   finally{buttons.forEach(b=>b.disabled=false);}
+  };
+ }catch(error){box.textContent=cloudMessage(error);}
+}
+
+
+async function codexPanel(panel){
+ const find=s=>panel.querySelector(s),box=find('[data-codex-projects]'),status=find('[data-key-status]');
+ const field=find('[data-key-value]'),secret=find('[data-secret]');
+ const api=(op,args={})=>accessCall(syncLink,'codex-'+op,args);
+ box.textContent='Загружаем подключения…';
+ try{
+  const {projects,connections,legacy}=await api('list');
+  if(!box.isConnected)return;
+  const choices=db.projects.filter(p=>isActive(p)&&projects.some(x=>x.id===p.id));
+  const unavailable=connections.filter(g=>!choices.some(p=>p.id===g.project));
+  box.innerHTML=(legacy?'<p class="muted">Старый ключ продолжает читать все доступные ему проекты. Отзовите его отдельно после перехода.</p><button class="btn" data-legacy-revoke>Отозвать старый ключ</button>':'')+
+   (choices.length?select('codexProject','Проект',choices.map(x=>[x.id,x.title]),project?.id||choices[0].id):'<p>Сначала включите роли в разделе «Права» и разрешите чтение проекта через Codex.</p>')+
+   unavailable.map((g,i)=>`<button class="btn" data-remove-connection="${i}">Отозвать ключ · ${e(db.projects.find(p=>p.id===g.project)?.title||'Недоступный проект '+(i+1))}</button>`).join('')+
+   '<div data-codex-options></div><div data-codex-queue></div>';
+  for(const button of box.querySelectorAll('[data-remove-connection]'))button.onclick=async()=>{
+   if(!confirm('Отозвать ключ и удалить его предложения?'))return;
+   try{await api('revoke',{project:unavailable[button.dataset.removeConnection].project});button.remove();}
+   catch(err){status.textContent=cloudMessage(err);}
+  };
+  if(legacy)find('[data-legacy-revoke]').onclick=async()=>{
+   if(!confirm('Старый ключ перестанет работать во всех клиентах. Продолжить?'))return;
+   try{await cloudRpc(syncLink.user,'mcp-key',{space:syncLink.owner,operation:'revoke'});await codexPanel(panel);}
+   catch(err){status.textContent=cloudMessage(err);}
+  };
+  if(!choices.length)return;
+  const picker=find('[name=codexProject]'),options=find('[data-codex-options]'),queue=find('[data-codex-queue]');
+  let generation=0;
+  async function draw(){
+   const current=++generation,pid=picker.value;
+   const grant=connections.find(x=>x.project===pid),roles=projects.find(x=>x.id===pid).roles;
+   const label=roles.find(r=>r.id===grant?.role)?.name;
+   const active=grant&&new Date(grant.expires)>new Date();
+   queue.innerHTML='';
+   options.innerHTML=`${grant?`<p>${active?'Подключён':'Истёк'} · ${e(label||'Роль недоступна')} · ${grant.suggest?'С предложениями':'Чтение'} · до ${new Date(grant.expires).toLocaleDateString('ru-RU')}</p>`:''}
+    ${roles.length?select('codexRole','Роль Codex',roles.map(r=>[r.id,r.name]),label?grant.role:roles[0].id):'<p>Нужна роль с чтением проекта без прав администратора.</p>'}
+    <p class="muted">Codex увидит только то, что разрешено и вам, и выбранной роли. Изменения требуют вашего подтверждения.</p>
+    <label class="check"><input type="checkbox" data-suggest ${grant?.suggest?'checked':''}>Предлагать правки в пределах роли</label>
+    <div class="detail-tools">${roles.length?`<button class="btn primary" data-mcp="issue">${grant?'Заменить ключ':'Создать ключ'}</button>`:''}
+    ${grant?'<button class="btn" data-mcp="revoke">Отозвать ключ</button>':''}</div>`;
+   for(const b of options.querySelectorAll('[data-mcp]'))b.onclick=async()=>{
+    const issue=b.dataset.mcp==='issue',role=find('[name=codexRole]')?.value,suggest=find('[data-suggest]').checked;
+    if(!confirm((issue?'Создать ключ на 30 дней для проекта «':'Отключить Codex для проекта «')+picker.selectedOptions[0].textContent+'»?'+(grant?' Старый ключ проекта и его предложения будут удалены.':'')))return;
+    b.disabled=true;picker.disabled=true;secret.hidden=true;field.value='';
+    try{
+     const result=await api(b.dataset.mcp,{project:pid,role,suggest});
+     if(grant)connections.splice(connections.indexOf(grant),1);
+     if(issue){
+      connections.push({project:pid,role,suggest,expires:result.expires});
+      field.value=result.token;secret.hidden=false;
+      status.textContent='Скопируйте ключ сейчас. Повторно показать его нельзя.';
+     }else status.textContent='Ключ отозван.';
+     await draw();
+    }catch(err){status.textContent=cloudMessage(err);}
+    finally{b.disabled=false;picker.disabled=false;}
+   };
+   if(!active||!grant.suggest)return;
+   const args={project:pid,role:grant.role};
+   queue.innerHTML='<p>Проверяем предложения…</p>';
+   try{
+    const rows=await api('queue',args);
+    if(generation!==current)return;
+    const kinds={answer:'Ответ на вопрос',task_title:'Заголовок задачи',task_body:'Описание задачи',document_block:'Текст блока документа'};
+    queue.innerHTML=`<div class="account-line"><b>Предложения · ${rows.length}</b><button class="btn" data-refresh-queue>Обновить</button></div>`+rows.map(({stale,change:c},i)=>`<article class="codex-diff">
+     ${stale?'Объект или права изменились. Запросите новое предложение.':`<b>${kinds[c.kind]} · ${e(c.title)}${c.kind==='document_block'?' · блок '+(c.block+1):''}</b>
+      <small>${c.kind==='answer'?'Вопрос':'Было'}</small><pre>${e(c.before||'—')}</pre>
+      <small>${c.kind==='answer'?'Ответ от вашего имени':'Станет'}</small><pre>${e(c.text)}</pre>
+      <button class="btn primary" data-approve="${i}">Принять</button>`}
+     <button class="btn" data-reject-change="${i}">Отклонить</button></article>`).join('');
+    find('[data-refresh-queue]').onclick=draw;
+    for(const b of queue.querySelectorAll('[data-approve],[data-reject-change]'))b.onclick=async()=>{
+     const accept=b.hasAttribute('data-approve'),row=rows[b.dataset.approve??b.dataset.rejectChange];
+     if(accept&&(syncRunning||syncConflict||syncPending||workspaceRevision!==syncClean))return notify('Сначала завершите синхронизацию.');
+     if(accept&&!confirm('Применить эту правку в проекте «'+picker.selectedOptions[0].textContent+'»?'))return;
+     b.disabled=true;
+     try{
+      await api(accept?'approve':'reject',{...args,ticket:row.id});
+      if(accept)syncSchedule(0);
+      if(generation===current)await draw();
+     }catch(err){notify(cloudMessage(err));b.disabled=false;}
+    };
+   }catch(err){if(generation===current)queue.textContent=cloudMessage(err);}
+  }
+  picker.onchange=()=>{secret.hidden=true;field.value='';status.textContent='';draw();};
+  await draw();
+ }catch(err){box.textContent='Не удалось загрузить доступ Codex. Проверьте установку codex.sql и обеих Edge Functions.';}
 }

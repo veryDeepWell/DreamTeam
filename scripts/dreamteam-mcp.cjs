@@ -170,7 +170,14 @@ async function handle(req,read=load){
 async function main(){
  for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){
   let out;
-  try{out=await handle(JSON.parse(line));}
+  try{
+   const request=JSON.parse(line);
+   if(/^dt_pr_[a-f0-9]{64}$/.test(token)){
+    const response=await fetch('https://gogejfxslylqtwqrzzqs.supabase.co/functions/v1/dreamteam-mcp',{
+     method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:line,signal:AbortSignal.timeout(90000)});
+    if(request.id!==undefined)out=response.ok?await response.json():{jsonrpc:'2.0',id:request.id,error:{code:-32001,message:'Проверьте доступ к проекту.'}};
+   }else out=await handle(request);
+  }
   catch{out={jsonrpc:'2.0',id:null,error:{code:-32700,message:'Invalid request'}};}
   if(out)process.stdout.write(JSON.stringify(out)+'\n');
  }

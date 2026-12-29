@@ -1,3 +1,7 @@
+# Cloud compression
+
+Local browser bundle pako 2.1.0 from npm, dist/pako.min.js and LICENSE. The sync codec uses bounded gzip inflation without browser stream iterators.
+
 # Supabase authentication
 
 The local browser bundle exports AuthClient from @supabase/auth-js 2.121.0 (MIT) with tslib 2.8.1. Rebuild in a temporary directory with those packages and esbuild 0.28.2 installed. Create an entry file containing `export { AuthClient } from '@supabase/auth-js'` and bundle it with `esbuild entry.js --bundle --format=iife --global-name=DreamTeamAuth --minify --outfile=supabase-auth-2.121.0.min.js`. Include both licenses and update SHA256.json.

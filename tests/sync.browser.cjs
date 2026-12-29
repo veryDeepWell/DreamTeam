@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path'),os=require('node:os');
-const {chromium}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core'),root=path.resolve(__dirname,'..');
+const {chromium,webkit}=require(process.env.DREAMTEAM_PLAYWRIGHT_MODULE||'playwright-core'),root=path.resolve(__dirname,'..');
 const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http://localhost').pathname,file=path.resolve(root,'.'+decodeURIComponent(pathname==='/'?'/index.html':pathname));if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}fs.readFile(file,(error,data)=>{if(error){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'})[path.extname(file)]||'application/octet-stream');res.end(data);});});
-(async()=>{let browser,context,page;try{
+(async()=>{let browser,phoneBrowser,context,page;try{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']});context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port,ready=tab=>tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);
 
  const {PGlite}=require('@electric-sql/pglite'),pg=new PGlite(),users=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'];
@@ -10,10 +10,11 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
- const peer=await (await browser.newContext({viewport:{width:375,height:812},hasTouch:true,isMobile:true})).newPage();
+ phoneBrowser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):browser;
+ const peer=await (await phoneBrowser.newContext({viewport:{width:375,height:667},hasTouch:true,isMobile:true})).newPage();
  await peer.addInitScript(()=>{delete ReadableStream.prototype[Symbol.asyncIterator];});
  async function phoneCheck(label){
   const widths=await peer.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);
@@ -29,12 +30,18 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    else if(url.includes('/token'))json={user,access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
    else if(url.includes('/user'))json=req.method()==='PUT'?{...user,user_metadata:req.postDataJSON().data}:user;
    else if(url.endsWith('/functions/v1/dreamteam-access')){
-    const input=req.postDataJSON();
+    let input=req.postDataJSON(),credential=null;
+    const token=req.headers().authorization?.slice(7);
+    if(token?.startsWith('dt_pr_')){
+     credential=(await pg.query("select public.dt_codex(null,null,'lookup',$1) v",[JSON.stringify({token})])).rows[0].v;
+     credential.token=token;input={action:input.change?'codex-propose':'codex-read',change:input.change,space:credential.space,project:credential.project,role:credential.role};
+    }
     try{
      json=await accessAction(user.id,input,(action,a={})=>pg.transaction(async tx=>{
       await tx.exec('set local role service_role');
+      if(action==='codex')return (await tx.query('select public.dt_codex($1,$2,$3,$4) v',[user.id,input.space,a.op,JSON.stringify(a.opts)])).rows[0].v;
       return (await tx.query('select public.dt_access_gateway($1,$2,$3,$4,$5,$6,$7,$8) v',[user.id,input.space,action,a.epoch||0,a.expected||0,a.keys||[],JSON.stringify(a.chunks||{}),JSON.stringify(a.policy||null)])).rows[0].v;
-     }),true);
+     }),true,credential);
     }catch(error){status=403;json={code:error.message};console.log('access',error.message);}
    }
    else if(url.includes('/rpc/')){
@@ -64,7 +71,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   }
   await tab.goto(base);await ready(tab);
   if(!index)await tab.evaluate(async()=>{
-   await alter(d=>{d.people.push({id:'misha',name:'Миша',initials:'М',tone:'blue'});d.projects.push({id:'p',title:'Test',description:''});d.folders.push({id:'a',title:'QA',project:'p',modules:['canvas'],sprint:''});for(const id of ['one','two'])d.notes.push({id,folder:'a',title:id,body:'initial',links:[],color:'mint',x:10,y:20});});render();
+   await alter(d=>{d.people.push({id:'misha',name:'Миша',initials:'М',tone:'blue'});d.projects.push({id:'p',title:'Test',description:'',questions:[{id:'q',owner:'self',at:10,title:'Test question',body:'Body',answers:[],history:[],due:'',audience:'project',to:'',links:[]}]});d.folders.push({id:'a',title:'QA',project:'p',modules:['canvas'],sprint:''});for(const id of ['one','two'])d.notes.push({id,folder:'a',title:id,body:'initial',links:[],color:'mint',x:10,y:20});});render();
   });
   await tab.click(index?'[data-login-open]':'[data-cloud-open]');await tab.fill('#cloud-login [name=email]',user.email);await tab.fill('#cloud-login [name=password]','fake-browser-fixture');await tab.click('#cloud-login button.primary');
  }
@@ -83,27 +90,6 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.fill('#account-profile [name=display]','Макс');await page.click('#account-profile button');
  await page.waitForFunction(()=>syncRemote===2);
  await page.click('[data-cloud-open]');
- await page.click('[data-account-tab=codex]');
- page.once('dialog',d=>d.accept());
- await page.click('[data-mcp=issue]');
- await page.waitForSelector('[data-key-value]:visible');
- assert.match(await page.inputValue('[data-key-value]'),/^dt_ro_[a-f0-9]{64}$/);
- assert.match(await page.inputValue('[data-mcp-url]'),/\/functions\/v1\/dreamteam-mcp$/);
- const command=await page.textContent('[data-command]');
- assert.ok(command.includes('mcp add dreamteam')&&!command.includes(await page.inputValue('[data-key-value]')));
- await page.click('[data-test-key]');
- await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent.includes('Ключ действует'));
- await page.locator('summary').filter({hasText:'локальный сервер Windows'}).click();
- const [download]=await Promise.all([page.waitForEvent('download'),page.click('[data-download-codex]')]);
- assert.equal(download.suggestedFilename(),'DreamTeam-Codex.ps1');
- const installer=fs.readFileSync(await download.path(),'utf8');
- assert.ok(installer.includes(fs.readFileSync(path.join(root,'scripts/dreamteam-mcp.cjs'),'utf8')));
- assert.ok(!installer.includes(await page.inputValue('[data-key-value]')));
- assert.ok(!installer.includes('test-access'));
- assert.ok((await page.locator('#sync-panel code').allTextContents()).includes('.\\DreamTeam-Codex.ps1'));
- page.once('dialog',d=>d.accept());
- await page.click('[data-mcp=revoke]');
- await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
  await page.click('[data-account-tab=team]');
  await page.fill('#sync-grant [name=account]','user1@example.test');await page.click('.invite-existing summary');await page.selectOption('#sync-grant select','misha');await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-cancel-invite]');
  await page.keyboard.press('Escape');
@@ -135,7 +121,39 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.equal(await peer.evaluate(()=>alter(d=>{d.notes[0].x=500;})),false);
  assert.equal(await peer.evaluate(()=>db.notes[0].x),10);
  await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
- await page.selectOption('[data-subject]','preview');
+ await page.click('[data-account-tab=codex]');
+ await page.selectOption('[name=codexRole]','member');await page.check('[data-suggest]');
+ page.once('dialog',d=>d.accept());
+ await page.click('[data-mcp=issue]');
+ await page.waitForSelector('[data-key-value]:visible');
+ assert.match(await page.inputValue('[data-key-value]'),/^dt_pr_[a-f0-9]{64}$/);
+ assert.match(await page.inputValue('[data-mcp-url]'),/\/functions\/v1\/dreamteam-mcp$/);
+ const command=await page.textContent('[data-command]');
+ assert.ok(command.includes('mcp add dreamteam')&&!command.includes(await page.inputValue('[data-key-value]')));
+ await page.click('[data-test-key]');
+ await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent.includes('Ключ действует'));
+ const suggested=await page.evaluate(async()=>{
+  const token=document.querySelector('[data-key-value]').value;
+  const r=await fetch(cloudUrl+'/functions/v1/dreamteam-access',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({change:{project:'p',id:'q',kind:'answer',revision:syncRemote,text:'Review me'}})});
+  return r.json();
+ });
+ assert.equal(suggested.status,'pending');
+ await page.click('[data-refresh-queue]');
+ await page.waitForSelector('.codex-diff:has-text("Review me")');
+ assert.equal(await page.evaluate(()=>db.projects[0].questions[0].answers.length),0);
+ await page.click('[data-reject-change]');await page.waitForSelector('.codex-diff',{state:'detached'});
+ await page.locator('summary').filter({hasText:'локальный сервер Windows'}).click();
+ const [download]=await Promise.all([page.waitForEvent('download'),page.click('[data-download-codex]')]);
+ assert.equal(download.suggestedFilename(),'DreamTeam-Codex.ps1');
+ const installer=fs.readFileSync(await download.path(),'utf8');
+ assert.ok(installer.includes(fs.readFileSync(path.join(root,'scripts/dreamteam-mcp.cjs'),'utf8')));
+ assert.ok(!installer.includes(await page.inputValue('[data-key-value]')));
+ assert.ok(!installer.includes('test-access'));
+ assert.ok((await page.locator('#sync-panel code').allTextContents()).includes('.\\DreamTeam-Codex.ps1'));
+ page.once('dialog',d=>d.accept());
+ await page.click('[data-mcp=revoke]');
+ await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
+ await page.click('[data-account-tab=access]');await page.selectOption('[data-subject]','preview');
  await page.check('[data-assign=guest]');assert.ok(await page.isDisabled('[data-save-policy]'));
  await page.selectOption('[data-subject]','r:everyone');
  await page.click('.acl-handoff summary');
@@ -187,7 +205,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.waitForSelector('[data-confirmed]');await phoneCheck('confirm');await peer.click('[data-change-email]');
  await peer.setViewportSize({width:375,height:812});await peer.fill('[name=display]','Мария');await peer.fill('[name=email]','user1@example.test');
  await peer.fill('[name=password]','fake-browser-fixture');await peer.click('#cloud-login button.primary');
- await connect(peer,'[data-create-space]');
+ await connect(peer,'[data-create-space]');await peer.click('.first-create summary');
  assert.equal(await peer.evaluate(()=>db.people[0].name),'Мария');
  assert.equal(await peer.locator('[data-storage-act]').count(),0);
  await peer.fill('#editor [name=title]','Первый');
@@ -210,9 +228,16 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.waitForSelector('[data-space]');
  assert.equal(await peer.locator('[data-storage-act],#editor').count(),0);
  await connect(peer,'[data-space]');
+ await page.fill('#sync-grant [name=account]','user1@example.test');
+ await page.click('.invite-existing summary');await page.selectOption('#sync-grant select','misha');
+ await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-copy-site]');
+ await peer.click('.top-actions [data-inbox]');await peer.waitForSelector('[data-join]');
+ await peer.waitForFunction(()=>!syncRunning&&!syncConflict&&!syncPending);
+ await connect(peer,'[data-join]');
+ await peer.getByText('Нет доступных проектов',{exact:true}).waitFor();
  await peer.click('[data-cloud-open]:visible');await peer.click('[data-sync-out]');
  await peer.waitForSelector('#cloud-login');
  assert.equal(await peer.locator('#editor').count(),0);
  assert.deepEqual(errors,[]);await pg.close();console.log('PASS team: local PostgreSQL, two browser contexts, membership, auto push, merge, conflict resolution, revocation');
 
-}finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});
+}finally{if(phoneBrowser!==browser)await phoneBrowser?.close();await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});
