@@ -10,7 +10,7 @@ globalThis.fetch=async (url,options)=>{
  if(url.endsWith('/functions/v1/dreamteam-access')){
   if(options.headers.authorization==='Bearer dt_pr_'+'d'.repeat(64)){
    const input=JSON.parse(options.body);
-   if(input.change)return Response.json({status:'pending'});
+   if(input.change)return Response.json({status:'pending',kind:input.change.kind});
    return Response.json({suggest:true,revision:7,model:{projects:[{id:'one',title:'One'}],folders:[],tasks:[],documents:[]}});
   }
   if(revoked||options.headers.authorization!=='Bearer dt_ro_'+'c'.repeat(64))return Response.json({},{status:401});
@@ -55,6 +55,11 @@ assert.equal((await project(limited)).items[0].title,'Scoped');
 const projectKey='dt_pr_'+'d'.repeat(64);
 assert.equal((await project(projectKey)).items[0].id,'one');
 const spec=(await (await send(projectKey,'tools/list')).json()).result.tools.at(-1);
+const bundle=(await (await send(projectKey,'tools/list')).json()).result.tools.find(t=>t.name==='propose_batch');
+assert.equal(bundle.annotations.readOnlyHint,false);
+assert.equal(bundle.inputSchema.properties.changes.maxItems,50);
+const batchResponse=await send(projectKey,'tools/call',{name:'propose_batch',arguments:{project:'one',revision:7,title:'Batch',summary:'Test',changes:[{id:'task',kind:'task_title',text:'Title'}]}});
+assert.equal(JSON.parse((await batchResponse.json()).result.content[0].text).kind,'batch');
 assert.equal(spec.name,'propose_change');assert.equal(spec.annotations.readOnlyHint,false);
 const response=await send(projectKey,'tools/call',{name:'propose_change',arguments:{project:'one',revision:7,id:'task',kind:'task_title',text:'Title'}});
 assert.equal(JSON.parse((await response.json()).result.content[0].text).status,'pending');

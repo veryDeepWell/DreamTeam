@@ -146,7 +146,7 @@ async function serveMcp(req){
   let size=0;const chunks=[];
   for await(const part of req.body){
    size+=part.length;
-   if(size>32768)return fail(413);
+   if(size>98304)return fail(413);
    chunks.push(part);
   }
   message=JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -156,11 +156,12 @@ async function serveMcp(req){
   const url=Deno.env.get('SUPABASE_URL')+'/rest/v1/rpc/dt_mcp_read';
   const apikey=Deno.env.get('SUPABASE_ANON_KEY');
   if(token.startsWith('dt_pr_')){
-   const propose=message.method==='tools/call'&&message.params?.name==='propose_change';
+   const batch=message.params?.name==='propose_batch';
+   const propose=message.method==='tools/call'&&(batch||message.params?.name==='propose_change');
    if(propose&&(message.id===undefined||!message.params.arguments))return fail(400);
    const res=await fetch(Deno.env.get('SUPABASE_URL')+'/functions/v1/dreamteam-access',{
     method:'POST',redirect:'error',headers:{apikey,authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify(propose?{change:message.params.arguments}:{}),signal:AbortSignal.timeout(60000)});
+    body:JSON.stringify(propose?{change:batch?{...message.params.arguments,kind:'batch'}:message.params.arguments}:{}),signal:AbortSignal.timeout(60000)});
    if(res.status===401)return fail(401);
    if(message.id===undefined)return new Response(null,{status:202,headers});
    const reply=result=>Response.json({jsonrpc:'2.0',id:message.id,result},{headers});
@@ -176,7 +177,13 @@ async function serveMcp(req){
      block:{type:'integer',minimum:0},text:{type:'string',minLength:1,maxLength:8000}
     },['project','id','revision','kind','text']);
     change.annotations.readOnlyHint=false;change.annotations.idempotentHint=false;
-    return reply({tools:[...tools,change]});
+    const {id,kind,block,text,project,revision}=change.inputSchema.properties;
+    const bundle=tool('propose_batch','Предложить пакет связанных правок одного проекта на общее согласование. Укажите цель и последствия в summary. Все правки относятся к одной revision. Для document_block нужен block от нуля.',{
+     project,revision,title:{type:'string',minLength:1,maxLength:140},summary:{type:'string',minLength:1,maxLength:3000},
+     changes:{type:'array',minItems:1,maxItems:50,items:{type:'object',additionalProperties:false,properties:{id,kind,block,text},required:['id','kind','text']}}
+    },['project','revision','title','summary','changes']);
+    bundle.annotations={...change.annotations};
+    return reply({tools:[...tools,bundle,change]});
    }
    return Response.json(await handle(message,async()=>({...data,projects:indexProjects(data.model)})),{headers});
   }

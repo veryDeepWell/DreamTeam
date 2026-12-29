@@ -274,7 +274,7 @@ const DTAccess=(()=>{
   }
   return patch;
  }
- function replay(view,pid,patch){
+ function replay(view,pid,patch,unordered=false){
   const result={...view},byKey=collections(view,pid);
   let project=byKey.projects[0];
   const nested={};
@@ -300,7 +300,13 @@ const DTAccess=(()=>{
    }
   }
   result.projects=view.projects.map(x=>x.id!==pid?x:{...project,...Object.fromEntries(projectTools.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]])),...nested});
-  if(!equal(delta(view,result,pid),patch))throw Error('DT_CONFLICT');
+  const actual=delta(view,result,pid);
+  if(unordered){
+   const sortKey=c=>JSON.stringify([c.key,c.id]);
+   const byKey=(a,b)=>sortKey(a)<sortKey(b)?-1:sortKey(a)>sortKey(b)?1:0;
+   actual.sort(byKey);patch=patch.slice().sort(byKey);
+  }
+  if(!equal(actual,patch))throw Error('DT_CONFLICT');
   return result;
  }
  function merge(db,view,next){

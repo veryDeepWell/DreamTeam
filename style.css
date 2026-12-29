@@ -2894,3 +2894,29 @@ dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100%
 .proposal-list time{color:var(--muted);margin-left:auto;font-size:12px}
 .proposal-list section{border-top:1px solid var(--line);margin:14px 0;padding-top:14px}
 .proposal-list pre{padding:8px 12px;background:var(--bg);font:inherit}
+
+.pr-bulk{padding-top:6px}
+.pr-bulk .codex-diff{border-color:var(--lime)}
+.proposal-list [data-pick]{width:18px;height:18px;margin:0;accent-color:var(--lime);cursor:pointer}
+.proposal-list summary b{min-width:0;overflow-wrap:anywhere}
+.pr-summary{white-space:pre-wrap;line-height:1.55}
+.pr-count{color:var(--lime);font-weight:600}
+.pr-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.pr-pair>div{min-width:0}
+.proposal-list .pr-pair pre{font:inherit;line-height:1.55;border-left-color:#e48780;margin:0;max-height:380px}
+.proposal-list .pr-pair>div+div pre{border-left-color:var(--lime)}
+.pr-pair del,.pr-pair ins{color:inherit;border-radius:3px}
+.pr-pair del{background:#e4666844;text-decoration-color:#ed817a}
+.pr-pair ins{background:#82c84642;text-decoration:none}
+.pr-board{display:block;width:100%;height:230px;background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/14px 14px,var(--bg);border-radius:8px;fill:currentColor;fill-opacity:.16;color:#ed938d}
+.pr-pair>div+div .pr-board{color:var(--lime)}
+.pr-context{color:var(--muted);opacity:.55}
+.pr-child{padding-left:12px;border-left:1px solid var(--line)}
+.pr-object strong{display:block;margin-top:12px}
+@media(max-width:700px){.pr-pair{grid-template-columns:minmax(0,1fr);gap:4px}.pr-board{height:170px}.proposal-list .codex-diff{padding:10px}}
+
+.pr-index{display:grid;max-height:270px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.pr-index button{display:grid;gap:4px;text-align:left;background:transparent;color:inherit;padding:10px 12px;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:normal;cursor:pointer}
+.pr-index button:hover,.pr-index button:focus-visible{background:var(--bg);color:var(--lime)}
+.pr-index span{color:var(--muted);font-size:13px}
+.pr-object{scroll-margin:20px}

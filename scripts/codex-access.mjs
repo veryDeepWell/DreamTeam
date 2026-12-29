@@ -42,6 +42,24 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
  }
  const check=(key,path=[])=>requireAccess(DTAccess.can(p,actor,key,path)&&DTAccess.can(bot,'codex',key,path));
  function prepare(change){
+  if(change.kind!=='batch')return single(change);
+  const {title,summary,changes}=change;
+  requireAccess(typeof title==='string'&&title.trim()&&title.length<=140&&typeof summary==='string'&&summary.trim()&&summary.length<=3000);
+  requireAccess(Array.isArray(changes)&&changes.length>0&&changes.length<=50);
+  const seen=new Set(),drafts=new Map();
+  const parts=changes.map(item=>{
+   requireAccess(!Object.hasOwn(item,'project')&&!Object.hasOwn(item,'revision'));
+   const key=JSON.stringify([item.id,item.kind,item.kind==='document_block'?item.block:null]);
+   requireAccess(!seen.has(key));seen.add(key);
+   return single(item,drafts);
+  });
+  const record={kind:'batch',title,summary,changes:parts.map(x=>x.record)};
+  return {record,apply(){
+   for(const part of parts)part.apply();
+   for(const finish of drafts.values())finish.commit();
+  }};
+ }
+ function single(change,drafts){
   const {kind,id,text,block}=change;
   requireAccess(typeof text==='string'&&text.trim()&&text.length<=8000&&typeof id==='string');
   let target,before,apply;
@@ -67,9 +85,13 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
    check('document.edit',[...path,'block:'+id+':'+target.blocks[block].id]);
    before=target.blocks[block].text;
    apply=()=>{
-    const draft=structuredClone(source);draft.blocks[block].text=text;
-    const updated=commitDocument(db,draft,source.revision,{actor:ctx.profile,reason:'Предложение Codex'});
-    if(source.history?.some(v=>DTAccess.equal(v.blocks,updated.blocks)))check('document.restore',path);
+    const draft=drafts?.get(id)?.draft||structuredClone(source);
+    draft.blocks[block].text=text;
+    const commit=()=>{
+     const updated=commitDocument(db,draft,source.revision,{actor:ctx.profile,reason:'Предложение Codex'});
+     if(source.history?.some(v=>DTAccess.equal(v.blocks,updated.blocks)))check('document.restore',path);
+    };
+    if(drafts)drafts.set(id,{draft,commit});else commit();
    };
   }else throw Error('DT_INVALID');
   requireAccess(kind==='answer'||before!==text);

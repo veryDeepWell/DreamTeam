@@ -2257,7 +2257,7 @@ const DTAccess=(()=>{
   }
   return patch;
  }
- function replay(view,pid,patch){
+ function replay(view,pid,patch,unordered=false){
   const result={...view},byKey=collections(view,pid);
   let project=byKey.projects[0];
   const nested={};
@@ -2283,7 +2283,13 @@ const DTAccess=(()=>{
    }
   }
   result.projects=view.projects.map(x=>x.id!==pid?x:{...project,...Object.fromEntries(projectTools.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]])),...nested});
-  if(!equal(delta(view,result,pid),patch))throw Error('DT_CONFLICT');
+  const actual=delta(view,result,pid);
+  if(unordered){
+   const sortKey=c=>JSON.stringify([c.key,c.id]);
+   const byKey=(a,b)=>sortKey(a)<sortKey(b)?-1:sortKey(a)>sortKey(b)?1:0;
+   actual.sort(byKey);patch=patch.slice().sort(byKey);
+  }
+  if(!equal(actual,patch))throw Error('DT_CONFLICT');
   return result;
  }
  function merge(db,view,next){
@@ -2437,6 +2443,24 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
  }
  const check=(key,path=[])=>requireAccess(DTAccess.can(p,actor,key,path)&&DTAccess.can(bot,'codex',key,path));
  function prepare(change){
+  if(change.kind!=='batch')return single(change);
+  const {title,summary,changes}=change;
+  requireAccess(typeof title==='string'&&title.trim()&&title.length<=140&&typeof summary==='string'&&summary.trim()&&summary.length<=3000);
+  requireAccess(Array.isArray(changes)&&changes.length>0&&changes.length<=50);
+  const seen=new Set(),drafts=new Map();
+  const parts=changes.map(item=>{
+   requireAccess(!Object.hasOwn(item,'project')&&!Object.hasOwn(item,'revision'));
+   const key=JSON.stringify([item.id,item.kind,item.kind==='document_block'?item.block:null]);
+   requireAccess(!seen.has(key));seen.add(key);
+   return single(item,drafts);
+  });
+  const record={kind:'batch',title,summary,changes:parts.map(x=>x.record)};
+  return {record,apply(){
+   for(const part of parts)part.apply();
+   for(const finish of drafts.values())finish.commit();
+  }};
+ }
+ function single(change,drafts){
   const {kind,id,text,block}=change;
   requireAccess(typeof text==='string'&&text.trim()&&text.length<=8000&&typeof id==='string');
   let target,before,apply;
@@ -2462,9 +2486,13 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
    check('document.edit',[...path,'block:'+id+':'+target.blocks[block].id]);
    before=target.blocks[block].text;
    apply=()=>{
-    const draft=structuredClone(source);draft.blocks[block].text=text;
-    const updated=commitDocument(db,draft,source.revision,{actor:ctx.profile,reason:'Предложение Codex'});
-    if(source.history?.some(v=>DTAccess.equal(v.blocks,updated.blocks)))check('document.restore',path);
+    const draft=drafts?.get(id)?.draft||structuredClone(source);
+    draft.blocks[block].text=text;
+    const commit=()=>{
+     const updated=commitDocument(db,draft,source.revision,{actor:ctx.profile,reason:'Предложение Codex'});
+     if(source.history?.some(v=>DTAccess.equal(v.blocks,updated.blocks)))check('document.restore',path);
+    };
+    if(drafts)drafts.set(id,{draft,commit});else commit();
    };
   }else throw Error('DT_INVALID');
   requireAccess(kind==='answer'||before!==text);
@@ -2509,7 +2537,38 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
   return {review,rows:rows.map(r=>({...r,account:accounts[r.account],reviewer:accounts[r.reviewer],mine:r.account===actor}))};
  }
  const submit=action==='proposal-submit',legacy=action.startsWith('codex-');
+ if(input.tickets!==undefined){
+  const tickets=input.tickets;
+  requireRight(review&&['proposal-preview','proposal-accept','proposal-reject'].includes(action));
+  requireRight(Array.isArray(tickets)&&tickets.length>=2&&tickets.length<=50&&new Set(tickets).size===tickets.length&&tickets.every(t=>typeof t==='string'));
+  const rows=await broker('get-many',{tickets});
+  requireRight(rows.length===tickets.length&&rows.every(r=>r.account!==actor||r.source==='codex'));
+  if(action==='proposal-reject')return broker('decide-many',{tickets,status:'rejected'});
+  const loaded=await accessLoad(rpc,(await rpc('head')).revision);
+  const patches=[],groups=[],seen=new Set();
+  for(const [i,r] of rows.entries()){
+   const part=await prepareRow(r,loaded);
+   for(const c of part.patch){
+    const key=JSON.stringify([c.key,c.id]);
+    if(seen.has(key)||c.order)throw Error('DT_CONFLICT');
+    seen.add(key);
+   }
+   patches.push(...part.patch);
+   groups.push({ticket:tickets[i],account:accounts[r.account],source:r.source,subject:r.subject,...part});
+  }
+  const before=DTAccess.projectView(loaded.db,all,actor);
+  const after=DTAccess.replay(before,project,patches,true);
+  DTAccess.check(before,after,all,actor,accounts[actor]);
+  DTAccess.checkMoves(before,after,all,Object.keys(accounts));
+  const merged=DTAccess.merge(loaded.db,before,after);
+  if(!validModel(merged))throw Error('DT_INVALID');
+  if(action==='proposal-preview')return {patch:patches,groups:groups.map(({patch,...g})=>({...g,count:patch.length}))};
+  return accessPublish(merged,loaded.head,(op,args)=>op==='publish'?
+   broker('decide-many',{tickets,status:'accepted',keys:args.keys,revision:loaded.head.revision}):rpc(op,args));
+ }
  const row=submit?{account:actor,source:'person',patch:input.patch,epoch}:await broker('get',{ticket});
+ return prepareRow(row);
+ async function prepareRow(row,loaded){
  const author=row.account,bot=row.source==='codex';
  requireRight((review||actor===author)&&(!legacy||bot&&actor===author));
  if(action==='proposal-withdraw'||action==='proposal-reject'||action==='codex-reject'){
@@ -2520,13 +2579,16 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
  const accept=action==='proposal-accept'||action==='codex-approve';
  requireRight(submit||action==='proposal-preview'||accept&&review&&(bot||author!==actor));
  if(row.epoch!==epoch||!row.patch||!Object.hasOwn(accounts,author))throw Error('DT_CONFLICT');
- const {db,head}=await accessLoad(rpc,(await rpc('head')).revision);
+ const {db,head}=loaded||await accessLoad(rpc,(await rpc('head')).revision);
  requireRight(db.projects.some(x=>x.id===project&&isActive(x)));
  const view=DTAccess.projectView(db,all,author);
  let merged,patch;
  if(bot){
   const {role,change}=row.patch;
-  merged=structuredClone(db);
+  const targets=new Set((change.kind==='batch'?change.changes:[change]).map(x=>x.id));
+  const copy=x=>targets.has(x.id)?structuredClone(x):x;
+  merged={...db,tasks:db.tasks.map(copy),documents:db.documents.map(copy),
+   projects:db.projects.map(x=>x.id===project&&x.questions?{...x,questions:x.questions.map(copy)}:x)};
   const prepared=await codexAction(author,{space:input.space,project,role},{...ctx,profile:accounts[author]},all,call,null,{db:merged,head,change});
   prepared.apply();
   patch=DTAccess.delta(view,DTAccess.projectView(merged,all,author),project);
@@ -2546,10 +2608,11 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
  // A reviewer must be able to see the same records, including protected fields.
  const before=DTAccess.projectView(db,all,actor),after=DTAccess.projectView(merged,all,actor);
  requireRight(patch.length&&DTAccess.equal(patch,DTAccess.delta(before,after,project)));
- if(!accept)return {patch,change:bot?row.patch.change:null};
+ if(!accept||loaded)return {patch,change:bot?row.patch.change:null};
  DTAccess.check(before,after,all,actor,accounts[actor]);
  return accessPublish(merged,head,(op,args)=>op==='publish'?
   broker('decide',{ticket,status:'accepted',keys:args.keys,revision:head.revision}):rpc(op,args));
+ }
 }
 
 import {Buffer as accessBuffer} from 'node:buffer';

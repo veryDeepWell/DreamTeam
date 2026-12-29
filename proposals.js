@@ -31,21 +31,6 @@ async function sendProposal({link,project,patch}){
  }catch(err){notify('Не удалось отправить предложение. '+err.message);}
  return false;
 }
-function proposalDiff({patch,change}){
- const value=x=>e(x===undefined?'—':typeof x==='string'?x:JSON.stringify(x,null,2));
- const pair=(a,b,reply=false)=>'<small>'+(reply?'Вопрос':'Было')+'</small><pre>'+value(a)+'</pre><small>'+(reply?'Ответ':'Станет')+'</small><pre>'+value(b)+'</pre>';
- if(change){
-  const kinds={answer:'Ответ на вопрос',task_title:'Заголовок задачи',task_body:'Описание задачи',document_block:'Блок документа '+(change.block+1)};
-  return '<section><b>'+kinds[change.kind]+' · '+e(change.title)+'</b>'+pair(change.before,change.text,change.kind==='answer')+'</section>';
- }
- const fields={title:'Название',body:'Текст',stage:'Колонка',answers:'Ответы',blocks:'Блоки',description:'Описание',owner:'Ответственный',due:'Срок',links:'Связи',comments:'Комментарии'};
- return patch.map(c=>{
-  const a=c.before,b=c.after;
-  const body=c.order?pair(c.prior,c.order):!a||!b?pair(a||undefined,b||undefined):
-   [...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!DTAccess.equal(a[k],b[k])).map(k=>'<div><strong>'+e(Object.hasOwn(fields,k)?fields[k]:k)+'</strong>'+pair(a[k],b[k])+'</div>').join('');
-  return '<section><h3>'+e(proposalLabel(c))+'</h3>'+body+'</section>';
- }).join('');
-}
 function proposalList(){
  const link=syncLink,pid=project.id;
  if(!link)return mountTool('<p>Предложения доступны в облачном проекте с включёнными ролями.</p>');
@@ -63,46 +48,104 @@ function proposalList(){
    if(stamp!==generation||!box.isConnected)return;
    box.innerHTML='<p class="muted">'+(review?'Предложения команды и Codex':'Ваши предложения')+' · '+rows.length+'</p>';
    if(!rows.length)box.append('Здесь пока нет предложений.');
+   const selected=new Set();
+   let bundle,control,panel;
+   const eligible=row=>review&&(!row.mine||row.source==='codex');
+   if(review&&status==='pending'&&rows.filter(eligible).length>1){
+    bundle=document.createElement('div');
+    bundle.className='pr-bulk';
+    bundle.innerHTML='<div class="proposal-bar"><button class="btn" data-all-proposals>Выбрать все</button><button class="btn primary" data-compare disabled>Сравнить выбранные</button></div><div hidden class="codex-diff"></div>';
+    box.append(bundle);
+    control=bundle.querySelector('[data-compare]');panel=bundle.lastElementChild;
+    const all=bundle.querySelector('[data-all-proposals]');
+    all.onclick=()=>{
+     const checks=[...box.querySelectorAll('[data-pick]')];
+     const take=!selected.size;
+     checks.forEach((c,i)=>{c.checked=take&&i<50;});
+     update();
+    };
+    control.onclick=()=>{
+     const args={tickets:[...selected]};
+     panel.hidden=false;
+     preview(panel,args,true);
+    };
+   }
+   function update(){
+    selected.clear();
+    for(const c of box.querySelectorAll('[data-pick]:checked'))selected.add(c.value);
+    for(const c of box.querySelectorAll('[data-pick]'))c.disabled=!c.checked&&selected.size>=50;
+    panel.hidden=true;panel.replaceChildren();
+    control.disabled=selected.size<2;
+    control.textContent='Сравнить выбранные · '+selected.size;
+    bundle.querySelector('[data-all-proposals]').textContent=selected.size?'Снять выбор':'Выбрать все'+(rows.filter(eligible).length>50?' (до 50)':'');
+   }
    for(const row of rows){
     const pending=status==='pending',item=document.createElement(pending?'details':'article');
     item.className='codex-diff';
     const kind={answer:'Ответ на вопрос',task_title:'Заголовок задачи',task_body:'Описание задачи',document_block:'Блок документа'};
-    const subject=row.source==='codex'?kind[row.subject]:row.subject;
+    const subject=row.source==='codex'?(row.subject?.startsWith('batch:')?'Пакет · '+row.subject.slice(6):kind[row.subject]||'Пакет'):row.subject;
     const label=(subject?subject+' · ':'')+(row.source==='codex'?'Codex · ':'')+name(row.account)+' · #'+row.id.slice(0,8);
     item.innerHTML=pending?'<summary><b>'+e(label)+'</b><time>'+date(row.created)+'</time></summary><div></div>':
      '<b>'+e(label)+'</b><small>'+e(name(row.reviewer))+' · '+date(row.decided)+'</small>';
     box.append(item);
     if(!pending)continue;
-    item.ontoggle=async()=>{
+    if(control&&eligible(row)){
+     const pick=document.createElement('input');
+     pick.type='checkbox';pick.dataset.pick='';pick.value=row.id;
+     pick.setAttribute('aria-label','Выбрать '+label);
+     pick.onchange=update;
+     item.querySelector('summary').prepend(pick);
+    }
+    item.ontoggle=()=>{
      if(!item.open)return;
      item.ontoggle=null;
-     const body=item.querySelector('div'),args={ticket:row.id};
-     body.textContent='Проверяем актуальность…';
-     let valid=false;
-     try{body.innerHTML=proposalDiff(await call('preview',args));valid=true;}
-     catch{body.textContent='Предпросмотр недоступен. Проверьте соединение, права и актуальность объекта.';}
-     const buttons=document.createElement('div');
-     buttons.className='proposal-actions';body.append(buttons);
-     function action(op,title){
-      const b=document.createElement('button');
-      b.className='btn'+(op==='accept'?' primary':'');b.textContent=title;b.dataset.proposalAction=op;
-      buttons.append(b);
-      b.onclick=async()=>{
-       if(op==='accept'&&(syncRunning||syncConflict||syncPending||workspaceRevision!==syncClean))return notify('Сначала завершите синхронизацию.');
-       if(!confirm(title+' предложение в проекте «'+project.title+'»?'))return;
-       for(const el of buttons.children)el.disabled=true;
-       try{
-        await call(op,args);
-        if(op==='accept')syncSchedule(0);
-        await load();
-       }catch(err){notify(err.message);for(const el of buttons.children)el.disabled=false;}
-      };
-     }
-     if(review&&(!row.mine||row.source==='codex')){
-      if(valid)action('accept','Принять');
-      action('reject','Отклонить');
-     }else if(row.mine)action('withdraw','Отозвать');
+     preview(item.querySelector('div'),{ticket:row.id},eligible(row));
     };
+   }
+   if(control)update();
+   async function preview(body,args,canReview){
+    const multi=!!args.tickets;
+    const content=document.createElement('div');
+    body.replaceChildren(content);
+    content.textContent='Проверяем актуальность…';
+    let valid=false;
+    try{
+     const result=await call('preview',args);
+     if(!content.isConnected)return;
+     content.innerHTML=proposalDiff(result);
+     content.onclick=event=>{
+      const jump=event.target.closest('[data-pr-jump]');
+      if(!jump)return;
+      const details=content.querySelectorAll('.pr-object > details')[Number(jump.dataset.prJump)];
+      details.open=true;
+      details.querySelector('summary').focus({preventScroll:true});
+      details.scrollIntoView({block:'start'});
+     };
+     valid=true;
+    }catch{
+     content.textContent=multi?'Не удалось собрать пакет. Проверьте права, соединение и актуальность. Правки одного объекта из разных заявок и перестановки списка рассматривайте отдельно.':'Предпросмотр недоступен. Проверьте соединение, права и актуальность объекта.';
+    }
+    const buttons=document.createElement('div');
+    buttons.className='proposal-actions';content.append(buttons);
+    function action(op,title){
+     const b=document.createElement('button');
+     b.className='btn'+(op==='accept'?' primary':'');b.textContent=title+(multi?' пакет · '+args.tickets.length:'');b.dataset.proposalAction=op;
+     buttons.append(b);
+     b.onclick=async()=>{
+      if(op==='accept'&&(syncRunning||syncConflict||syncPending||workspaceRevision!==syncClean))return notify('Сначала завершите синхронизацию.');
+      if(!confirm(title+(multi?' весь пакет ('+args.tickets.length+')':' предложение')+' в проекте «'+project.title+'»?'))return;
+      for(const el of buttons.children)el.disabled=true;
+      try{
+       await call(op,args);
+       if(op==='accept')syncSchedule(0);
+       if(box.isConnected)await load();
+      }catch(err){notify(err.message);for(const el of buttons.children)el.disabled=false;}
+     };
+    }
+    if(canReview){
+     if(valid)action('accept','Принять');
+     if(valid||!multi)action('reject','Отклонить');
+    }else action('withdraw','Отозвать');
    }
   }catch(err){if(stamp===generation)box.textContent='Не удалось загрузить предложения. Проверьте подключение и включение ролей. '+err.message;}
  }
