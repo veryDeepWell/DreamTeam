@@ -10,6 +10,7 @@ globalThis.fetch=async (url,options)=>{
  if(url.endsWith('/functions/v1/dreamteam-access')){
   if(options.headers.authorization==='Bearer dt_pr_'+'d'.repeat(64)){
    const input=JSON.parse(options.body);
+   if(input.catalog)return Response.json({revision:7,types:{note:{count:1}}});
    if(input.change)return Response.json({status:'pending',kind:input.change.kind});
    return Response.json({suggest:true,revision:7,model:{projects:[{id:'one',title:'One'}],folders:[],tasks:[],documents:[]}});
   }
@@ -60,6 +61,13 @@ assert.equal(bundle.annotations.readOnlyHint,false);
 assert.equal(bundle.inputSchema.properties.changes.maxItems,50);
 const batchResponse=await send(projectKey,'tools/call',{name:'propose_batch',arguments:{project:'one',revision:7,title:'Batch',summary:'Test',changes:[{id:'task',kind:'task_title',text:'Title'}]}});
 assert.equal(JSON.parse((await batchResponse.json()).result.content[0].text).kind,'batch');
+const extended=(await (await send(projectKey,'tools/list')).json()).result.tools;
+assert.ok(extended.some(t=>t.name==='project_items'));
+assert.ok(extended.some(t=>t.name==='propose_edits'&&!t.annotations.readOnlyHint));
+const catalog=await send(projectKey,'tools/call',{name:'project_items',arguments:{project:'one'}});
+assert.equal(JSON.parse((await catalog.json()).result.content[0].text).types.note.count,1);
+const edits=await send(projectKey,'tools/call',{name:'propose_edits',arguments:{project:'one',revision:7,title:'Move',summary:'Test',edits:[{kind:'note',op:'update',id:'n',fields:{x:12}}]}});
+assert.equal(JSON.parse((await edits.json()).result.content[0].text).kind,'batch');
 assert.equal(spec.name,'propose_change');assert.equal(spec.annotations.readOnlyHint,false);
 const response=await send(projectKey,'tools/call',{name:'propose_change',arguments:{project:'one',revision:7,id:'task',kind:'task_title',text:'Title'}});
 assert.equal(JSON.parse((await response.json()).result.content[0].text).status,'pending');

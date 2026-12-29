@@ -32,6 +32,7 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
  const suggest=credential?.suggest===true;
  if(action==='codex-read'){
   requireAccess(credential&&credential.version===epoch);
+  if(input.catalog)return {revision:head.revision,...projectCatalog(view,visible,input.catalog)};
   const {id,title,description,questions,decisions}=visible;
   const items=xs=>xs?.filter(isActive).map(x=>({...x,links:links(x)}));
   return {suggest,revision:head.revision,updated:head.updated,model:{
@@ -43,6 +44,7 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
  const check=(key,path=[])=>requireAccess(DTAccess.can(p,actor,key,path)&&DTAccess.can(bot,'codex',key,path));
  function prepare(change){
   if(change.kind!=='batch')return single(change);
+  if(change.edits)return projectEditPlan({db,mine,view,actor,p,bot,profile:ctx.profile,change,stored:review?.change});
   const {title,summary,changes}=change;
   requireAccess(typeof title==='string'&&title.trim()&&title.length<=140&&typeof summary==='string'&&summary.trim()&&summary.length<=3000);
   requireAccess(Array.isArray(changes)&&changes.length>0&&changes.length<=50);

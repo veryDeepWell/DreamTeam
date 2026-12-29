@@ -20,6 +20,7 @@ const source=require('../scripts/build-access.cjs');
   model.folders.push({id:'f'+id,title:'Folder',project:id,sprint:''});
   model.tasks.push({id:'t'+id,title:'Task',no:id==='a'?1:2,folder:'f'+id,stage:'backlog',owner:'self',body:'Initial',tag:'',due:'',cover:'',links:[],checks:[],comments:[]});
   model.documents.push({id:'d'+id,title:'Doc',folder:'f'+id,owner:'self',blocks:[{id:'block',kind:'paragraph',text:'Old'}],createdAt:1,updatedAt:1,revision:1,links:[],tags:[]});
+  model.files.push({id:'file'+id,title:'File',folder:'f'+id,links:[],size:3,mime:'text/plain',base64:'YWJj'});
   model.notes.push({id:'n'+id,title:'Note',folder:'f'+id,body:'Content '+id,links:[],color:'mint',x:10,y:20});
  }
  assert.ok(validModel(model));
@@ -131,6 +132,8 @@ const source=require('../scripts/build-access.cjs');
  const restricted=await lookup((await peerKey('issue',{suggest:true})).token);
  const subset=(await peerKey('read',{},restricted)).model;
  assert.equal(subset.tasks.length,0);
+ assert.equal((await peerKey('read',{catalog:{project:'a',kind:'task'}},restricted)).total,0);
+ await assert.rejects(peerKey('read',{catalog:{project:'a',kind:'task',id:'ta'}},restricted),/DENIED/);
  assert.equal(subset.projects[0].questions.length,1);
  await assert.rejects(peerKey('propose',{change:{...change,revision:6}},restricted),/DENIED/);
  limited.people[0].rules=[];
@@ -205,6 +208,81 @@ const source=require('../scripts/build-access.cjs');
  await request(peer,'reject',pending);
  assert.equal((await request(peer,'list')).rows.length,0);
  assert.equal((await codex('read',{},bot)).revision,9);
+ const items=(kind,params={})=>codex('read',{catalog:{project:'a',kind,...params}},bot);
+ const edit=(kind,id,fields,op='update')=>({kind,id,fields,op});
+ const create=(kind,fields)=>({kind,op:'create',folder:'fa',fields});
+ const propose=(edits,revision=9)=>codex('propose',{change:{kind:'batch',project:'a',title:'Review',summary:'Cross tool edit',edits,revision}},bot);
+ assert.equal((await items()).types.note.count,1);
+ assert.equal(JSON.parse((await items('note',{id:'na'})).json).x,10);
+ await assert.rejects(items('note',{id:'nb'}),/DENIED/);
+ await assert.rejects(items('project',{project:'b'}),/DENIED/);
+ await assert.rejects(propose([edit('task','ta',{title:'Wrong'}),edit('note','nb',{x:5})]));
+ await assert.rejects(propose([edit('task','ta',{ownerId:owner})]));
+ await assert.rejects(propose([edit('task','ta',{links:['tb']})]));
+ await assert.rejects(propose([edit('project','a',{title:'Forbidden'})]));
+ await assert.rejects(propose([edit('note','na',{x:33})],8),/CONFLICT/);
+ const mixed=await propose([
+  edit('note','na',{x:330,y:60}),edit('task','ta',{due:'2027-01-01',checks:[{text:'Verify',done:false}]}),
+  edit('document','da',{blocks:[{kind:'paragraph',text:'Added'}]},'append'),
+  edit('question','qa',{title:'Updated question'}),
+  create('note',{title:'Frame',canvasKind:'frame'}),create('task',{title:'Task 3'}),
+  create('document',{title:'New doc',blocks:[{kind:'h1',text:'Hello'}]}),
+  create('event',{title:'Demo',day:'2027-01-02',time:'10:00',timeZone:'UTC'}),
+  create('message',{body:'Test message'}),create('question',{title:'New question'}),
+  create('decision',{title:'Decision',body:'Propose',reason:'Reason'}),
+  create('term',{title:'Term',definition:'Definition'}),
+  create('test',{title:'Test',method:'Method'}),create('risk',{title:'Risk',method:'Plan'})
+ ]);
+ const mixedPreview=await request(peer,'preview',mixed);
+ assert.equal(mixedPreview.patch.length,14);
+ assert.equal(JSON.parse((await items('note',{id:'na'})).json).x,10);
+ assert.equal(await request(peer,'accept',mixed),10);
+ assert.equal(JSON.parse((await items('note',{id:'na'})).json).x,330);
+ for(const kind of ['message','event','term','test','risk','decision'])assert.equal((await items(kind)).total,1,kind);
+ assert.equal((await items('task')).total,2);
+ assert.equal(JSON.parse((await items('document',{id:'da'})).json).blocks[1].text,'Added');
+ const roleEdit=limited.roles.find(r=>r.id==='member');
+ roleEdit.allow.push('project.edit','folder.edit');
+ await run(owner,{action:'save',version:currentEpoch,policy:[limited]});
+ Object.assign(bot,await lookup(bot.token));
+ const ref=name=>({$ref:name}),named=(kind,name,fields)=>({...create(kind,fields),ref:name});
+ const schema={title:'Review',description:'',icon:'',fields:[{id:'text',kind:'text',label:'Text',hint:'',example:'',initial:'',min:'',max:'',when:'',equals:'',half:false,required:true,options:[]}]};
+ const linked=await propose([
+  edit('project','a',{description:'Change A'}),edit('folder','fa',{modules:['kanban','reports','graph']}),
+  named('node','one',{title:'One'}),named('node','two',{title:'Two'}),
+  create('edge',{from:ref('one'),to:ref('two'),kind:'dependency'}),
+  named('form','form',{schema,publish:true}),
+  create('report',{form:ref('form'),title:'Report',values:{text:'Yes'},draft:false}),
+  named('task','task',{title:'QA'}),create('note',{title:'Linked note',links:[ref('task')]}),
+  create('catalog',{title:'Suite'}),create('run',{title:'Run',cases:[(await items('test')).items[0].id]})
+ ],10);
+ const preview2=await request(owner,'preview',linked);
+ const graph=preview2.patch.find(c=>c.key==='folders').after.graph;
+ assert.equal(graph.nodes[0].id,graph.edges[0].from);
+ assert.equal(await request(owner,'accept',linked),11);
+ assert.equal((await items('edge')).total,1);
+ assert.equal((await items('report')).total,1);
+ const runId=(await items('run')).items[0].id;
+ const start=await propose([edit('run',runId,{},'start')],11);
+ assert.equal(await request(owner,'accept',start),12);
+ assert.equal(JSON.parse((await items('run',{id:runId})).json).state,'running');
+ assert.ok(!(await items('file',{id:'filea'})).json.includes('YWJj'));
+ await assert.rejects(propose([edit('file','filea',{base64:'dGVzdA=='})],12),/DENIED/);
+ const extras=await propose([
+  edit('file','filea',{title:'Renamed'}),
+  edit('run',runId,{index:0,step:0,status:'pass'},'record'),
+  edit('folder','fa',{type:'task',kind:'number',name:'Estimate'},'add_field'),
+  edit('task','ta',{text:'Reviewed'},'comment'),
+  edit('test',(await items('test')).items[0].id,{metric:'FPS',build:'1',direction:'max',unit:'fps',environment:'dev',a:[60,58]},'trial')
+ ],12);
+ assert.equal(await request(owner,'accept',extras),13);
+ assert.equal((await items('file')).items[0].title,'Renamed');
+ const prop=JSON.parse((await items('folder',{id:'fa'})).json).fields.task.at(-1).id;
+ const settings=await propose([edit('task','ta',{properties:{[prop]:'2'}}),edit('folder','fa',{name:'Waiting'},'add_stage'),edit('run',runId,{},'finish')],13);
+ assert.equal(await request(owner,'accept',settings),14);
+ assert.equal(JSON.parse((await items('task',{id:'ta'})).json).properties[prop],'2');
+ assert.equal(JSON.parse((await items('folder',{id:'fa'})).json).stages.at(-1).name,'Waiting');
+ assert.equal(JSON.parse((await items('run',{id:runId})).json).state,'done');
  await db.exec('delete from dt_private.members');
  await assert.rejects(lookup(restricted.token),/DENIED/);
  console.log('PASS access gateway, scoped edits, old APIs, cache epoch and revocation');

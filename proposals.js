@@ -12,7 +12,7 @@ function stageProposal(before,next,restricted){
  });
  throw Object.assign(Error('Требуется проверка'),{proposal:{link:syncLink,project:pid,patch}});
 }
-const proposalKinds={projects:'Проект',folders:'Папка',tasks:'Задача',documents:'Документ',notes:'Доска',events:'Календарь',messages:'Чат',files:'Файл',...projectToolLabels};
+const proposalKinds={qaCatalog:'Каталог тестов',testRuns:'Прогон тестов',projects:'Проект',folders:'Папка',tasks:'Задача',documents:'Документ',notes:'Доска',events:'Календарь',messages:'Чат',files:'Файл',...projectToolLabels};
 function proposalLabel(c){
  return proposalKinds[c.key]+' · '+(c.order?'Порядок':(c.before?.title||c.after?.title||c.id));
 }

@@ -44,12 +44,14 @@ async function serveMcp(req){
   const url=Deno.env.get('SUPABASE_URL')+'/rest/v1/rpc/dt_mcp_read';
   const apikey=Deno.env.get('SUPABASE_ANON_KEY');
   if(token.startsWith('dt_pr_')){
-   const batch=message.params?.name==='propose_batch';
+   const name=message.params?.name;
+   const catalog=message.method==='tools/call'&&name==='project_items';
+   const batch=name==='propose_batch'||name==='propose_edits';
    const propose=message.method==='tools/call'&&(batch||message.params?.name==='propose_change');
    if(propose&&(message.id===undefined||!message.params.arguments))return fail(400);
    const res=await fetch(Deno.env.get('SUPABASE_URL')+'/functions/v1/dreamteam-access',{
     method:'POST',redirect:'error',headers:{apikey,authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify(propose?{change:batch?{...message.params.arguments,kind:'batch'}:message.params.arguments}:{}),signal:AbortSignal.timeout(60000)});
+    body:JSON.stringify(catalog?{catalog:message.params.arguments||{}}:propose?{change:batch?{...message.params.arguments,kind:'batch'}:message.params.arguments}:{}),signal:AbortSignal.timeout(60000)});
    if(res.status===401)return fail(401);
    if(message.id===undefined)return new Response(null,{status:202,headers});
    const reply=result=>Response.json({jsonrpc:'2.0',id:message.id,result},{headers});
@@ -58,8 +60,14 @@ async function serveMcp(req){
     return reply({isError:true,content:[{type:'text',text:res.status===409?'Данные изменились. Прочитайте объект заново.':'Проверьте доступ, объект и параметры предложения.'}]});
    }
    const data=await res.json();
+   if(catalog){
+    if(!Number.isInteger(data.revision)||data.model)return fail(403);
+    return reply({content:[{type:'text',text:JSON.stringify(data)}]});
+   }
    if(propose)return reply({content:[{type:'text',text:JSON.stringify(data)}]});
-   if(message.method==='tools/list'&&data.suggest){
+   if(message.method==='tools/list'){
+    const items=tool('project_items','Все разделы проекта. Начните без kind, чтобы получить типы, поля и операции. С kind доступны поиск query и список. С kind и id возвращается JSON записи по частям. Для продолжения передайте next как offset.',{project:str,kind:str,id:str,folder:str,query:str,...page},['project']);
+    if(!data.suggest)return reply({tools:[...tools,items]});
     const change=tool('propose_change','Предложить одну правку на проверку человеку. Не применяет изменения. Передайте revision из чтения. Для document_block укажите индекс блока от нуля.',{
      project:str,id:str,revision:{type:'integer',minimum:1},kind:{type:'string',enum:['task_title','task_body','document_block','answer']},
      block:{type:'integer',minimum:0},text:{type:'string',minLength:1,maxLength:8000}
@@ -71,9 +79,16 @@ async function serveMcp(req){
      changes:{type:'array',minItems:1,maxItems:50,items:{type:'object',additionalProperties:false,properties:{id,kind,block,text},required:['id','kind','text']}}
     },['project','revision','title','summary','changes']);
     bundle.annotations={...change.annotations};
-    return reply({tools:[...tools,bundle,change]});
+    const edits=tool('propose_edits','Предложить 1–50 изменений разных инструментов на проверку. Сначала project_items без kind для схемы, затем прочитайте записи. op=create без id, с folder для разделов папки. Для остальных нужен id. Одна операция на запись. fields содержит только меняемые поля. Списки заменяются целиком. Нельзя менять доступ или подтверждать правки.',{
+     project,revision,title:bundle.inputSchema.properties.title,summary:bundle.inputSchema.properties.summary,
+     edits:{type:'array',minItems:1,maxItems:50,items:{type:'object',additionalProperties:false,properties:{kind:str,op:{type:'string',enum:['create','update','archive','comment','append','reply','choose','transition','trial','start','record','finish','cancel','add_stage','add_field']},id:str,folder:str,ref:str,fields:{type:'object',additionalProperties:true}},required:['kind','op']}}
+    },['project','revision','title','summary','edits']);
+    edits.annotations={...change.annotations};
+    return reply({tools:[...tools,items,edits,bundle,change]});
    }
-   return Response.json(await handle(message,async()=>({...data,projects:indexProjects(data.model)})),{headers});
+   const response=await handle(message,async()=>({...data,projects:indexProjects(data.model)}));
+   if(message.method==='initialize'&&response?.result)response.result.instructions+=' Для всех разделов используйте project_items с project без kind, затем с kind и id. Не выдавайте предложения за применённые изменения.';
+   return Response.json(response,{headers});
   }
   const call=async args=>{
    const r=await fetch(url,{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},

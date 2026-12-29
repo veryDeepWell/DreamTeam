@@ -171,8 +171,8 @@ async function accessRequest(req){
    if(!r.ok)return reply({},401);
    credential={...await r.json(),token};
    actor=credential.actor;
-   const {change}=await req.json();
-   input={action:change?'codex-propose':'codex-read',space:credential.space,project:credential.project,role:credential.role,change};
+   const {change,catalog}=await req.json();
+   input={action:change?'codex-propose':'codex-read',space:credential.space,project:credential.project,role:credential.role,change,catalog};
   }else if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
    const r=await fetch(url+'/rest/v1/rpc/dt_access_token',{method:'POST',headers,body:JSON.stringify({token:authorization.slice(7)}),redirect:'error'});
    if(!r.ok)return reply({},401);

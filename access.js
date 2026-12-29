@@ -20,7 +20,8 @@ const DTAccess=(()=>{
   'item.create':'Создавать материалы','item.move':'Переносить между папками проекта','item.archive':'Архивировать и возвращать','item.delete':'Удалять и восстанавливать материалы'
  };
  const types={tasks:'task',documents:'document',notes:'canvas',messages:'message',events:'event',files:'file'};
- const projectTools=['questions','decisions','assessments','glossary'];
+ const projectTools=['questions','decisions','assessments','glossary','qaCatalog','testRuns'];
+ const toolRight=tool=>['qaCatalog','testRuns'].includes(tool)?'assessments':tool;
  const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(x);
  const requireRule=(ok,why='Недостаточно прав для этого изменения.')=>{if(!ok)throw Error(why);};
  const unique=list=>new Set(list).size===list.length;
@@ -129,7 +130,7 @@ const DTAccess=(()=>{
   const visible=new Map(policy.filter(p=>can(p,account,'project.read')).map(p=>[p.id,p]));
   const projects=db.projects.filter(p=>visible.has(p.id)).map(p=>{
    const result={...p};
-   for(const tool of projectTools)if(!can(visible.get(p.id),account,tool+'.read'))delete result[tool];
+   for(const tool of projectTools)if(!can(visible.get(p.id),account,toolRight(tool)+'.read'))delete result[tool];
    return result;
   });
   const folders=db.folders.filter(f=>{
@@ -179,8 +180,8 @@ const DTAccess=(()=>{
    for(const k of changed(x,y)){
     requireRule(!['id','ownerId','createdBy','deletedAt','archivedAt'].includes(k));
     if(projectTools.includes(k)){
-     need(get(x.id),k+'.read');
-     need(get(x.id),k+'.edit');
+     need(get(x.id),toolRight(k)+'.read');
+     need(get(x.id),toolRight(k)+'.edit');
      const old=new Set((x[k]||[]).map(t=>t.id)),next=new Set((y[k]||[]).map(t=>t.id));
      if([...old].some(id=>!next.has(id)))need(get(x.id),'item.delete');
      if([...next].some(id=>!old.has(id)))need(get(x.id),'item.create');

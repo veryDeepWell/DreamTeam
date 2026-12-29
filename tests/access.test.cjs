@@ -140,3 +140,18 @@ test('guarded workspace owner can still invite a new profile and rename the team
  assert.equal(A.merge(db,db,next).teamName,'B');
  assert.throws(()=>A.check(next,db,[],user,'self',true));
 });
+
+test('test catalogs and runs inherit assessment visibility and survive unrelated edits',()=>{
+ const p=fixture();
+ p.people[0].rules=[rule('project','assessments.read',-1)];
+ const db={projects:[{id:'game',qaCatalog:[{id:'c',title:'secret'}],testRuns:[{id:'r',title:'secret'}]}],
+  folders:[{id:'f',project:'game'}],people:[],tasks:[{id:'t',folder:'f',links:[]}],documents:[],messages:[],events:[],notes:[],files:[]};
+ const view=A.projectView(db,[p],user);
+ assert.ok(!JSON.stringify(view).includes('secret'));
+ const edited=structuredClone(view);
+ edited.tasks[0].title='OK';
+ A.check(view,edited,[p],user,'profile');
+ assert.deepEqual(A.merge(db,view,edited).projects[0],db.projects[0]);
+ edited.projects[0].testRuns=[{id:'r'}];
+ assert.throws(()=>A.check(view,edited,[p],user,'profile'));
+});

@@ -583,7 +583,7 @@ async function codexPanel(panel){
    queue.innerHTML='';
    options.innerHTML=`${grant?`<p>${active?'Подключён':'Истёк'} · ${e(label||'Роль недоступна')} · ${grant.suggest?'С предложениями':'Чтение'} · до ${new Date(grant.expires).toLocaleDateString('ru-RU')}</p>`:''}
     ${roles.length?select('codexRole','Роль Codex',roles.map(r=>[r.id,r.name]),label?grant.role:roles[0].id):'<p>Нужна роль с чтением проекта без прав администратора.</p>'}
-    <p class="muted">Codex увидит только то, что разрешено и вам, и выбранной роли. Правки проверяются в «Предложениях» проекта.</p>
+    <p class="muted">Codex сможет читать все доступные вам и выбранной роли разделы, включая чат, доску и отчёты. Содержимое файлов не передаётся. Создание, редактирование и архивирование требуют подтверждения в «Предложениях».</p>
     <label class="check"><input type="checkbox" data-suggest ${grant?.suggest?'checked':''}>Предлагать правки в пределах роли</label>
     <div class="detail-tools">${roles.length?`<button class="btn primary" data-mcp="issue">${grant?'Заменить ключ':'Создать ключ'}</button>`:''}
     ${grant?'<button class="btn" data-mcp="revoke">Отозвать ключ</button>':''}</div>`;

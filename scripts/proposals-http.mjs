@@ -62,7 +62,7 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
  let merged,patch;
  if(bot){
   const {role,change}=row.patch;
-  const targets=new Set((change.kind==='batch'?change.changes:[change]).map(x=>x.id));
+  const targets=new Set((change.kind==='batch'?change.changes||[]:[change]).map(x=>x.id));
   const copy=x=>targets.has(x.id)?structuredClone(x):x;
   merged={...db,tasks:db.tasks.map(copy),documents:db.documents.map(copy),
    projects:db.projects.map(x=>x.id===project&&x.questions?{...x,questions:x.questions.map(copy)}:x)};
