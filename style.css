@@ -2813,3 +2813,22 @@ dialog.canvas-command-dialog {width:min(640px,calc(100vw - 28px));max-height:cal
 .account-screen #cloud-login {gap:16px}
 .account-screen [data-toggle-auth] {border:0;background:transparent;color:var(--lime)}
 #sync-panel [data-copy-config] {margin-bottom:10px}
+dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100% - 26px))}
+[data-settings=access] select,[data-settings=access] input:not([type=checkbox]) {min-width:0;width:100%}
+.rights-head,.rights-row,.rights-tags {display:flex;align-items:center;gap:12px}
+.rights-head {justify-content:space-between}
+.rights-row {padding:8px 0;border-bottom:1px solid var(--line-soft)}
+.rights-row>span {flex:1;font-size:13px}
+.rights-row small {display:block;color:var(--quiet);margin-top:3px}
+.rights-row .allowed,.rights-row [data-state="1"] {color:var(--lime)}
+.rights-row [data-state="-1"],.rights-warning {color:#ffb6a4}
+#sync-panel .rights-row select {width:152px;font-size:12px}
+.rights-tags {flex-wrap:wrap;margin:14px 0}
+#sync-panel [data-settings=access] label.check {margin:10px 0}
+.rights-rows {overflow:auto;max-height:42vh;margin-top:12px;padding-right:6px}
+.rights-rows input,.rights-tags input {accent-color:var(--lime)}
+@media(max-width:600px){.rights-row {flex-wrap:wrap}.rights-row>span {flex-basis:100%}}
+#sync-panel .rights-row details {margin:3px 0 0;font-size:12px}
+#sync-panel .rights-row summary.allowed {color:var(--lime)}
+#sync-panel [data-find-rule] {margin-top:10px}
+.rights-row>span {min-width:0}

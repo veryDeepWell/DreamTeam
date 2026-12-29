@@ -72,7 +72,7 @@ async function accountStart(choose=false){
   const own={user,owner:user,profile:'self'};
   if(head.revision)spaces.unshift({title:'Мои проекты',link:own});
   const note=accountScreen('Ваши пространства',`<p class="muted">${e(email)}</p>
-   ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>Редактирование всех проектов пространства</p>
+   ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>Доступ к проектам определяет владелец пространства</p>
    <button class="btn primary" data-accept="${i}">Принять</button> <button class="btn" data-decline="${i}">Отклонить</button></section>`).join('')}
    ${spaces.map((s,i)=>`<button class="btn primary" data-space="${i}">${e(s.title)}</button>`).join('')}
    ${head.revision?'':'<button class="btn primary" data-create-space>Создать своё пространство</button>'}

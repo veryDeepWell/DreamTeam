@@ -10,7 +10,7 @@ const syncLink=(()=>{
 })();
 function syncStoreOptions(link){
  if(!link)return {};
- const name='dreamteam.cloud.'+link.user+'.'+link.owner;
+ const name='dreamteam.cloud.'+link.user+'.'+link.owner+(link.access?'.acl.'+link.access:'');
  return {databaseName:name,legacyKey:name+'.legacy'};
 }
 function syncRPC(link){
@@ -90,6 +90,11 @@ async function syncStartup(){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==syncLink.user){syncSwitch(null);throw Error('Повторите вход.');}
  cloudEmail=session.user.email;cloudDisplay=String(session.user.user_metadata?.display_name||'').slice(0,100);
+ if(syncLink.owner!==syncLink.user){
+  const head=await syncRPC(syncLink)('head');
+  if(head.access!==syncLink.access||head.profile!==syncLink.profile){syncSwitch(null);throw Error('Права изменились.');}
+  if(head.access)accessMine=await accessCall(syncLink,'mine');
+ }
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
  if(!base)throw Error('Не найдена точка синхронизации.');
  syncRemote=base.revision;syncClean=base.clean;
@@ -98,13 +103,16 @@ async function syncStartup(){
 async function syncConnect(link,button){
  if(cloudBusy)return;
  cloudBusy=true;button.disabled=true;
- const store=createWorkspaceStore({...syncStoreOptions(link),validate:x=>validModel(x)});
+ let store;
  try{
   const rpc=syncRPC(link),head=await rpc('head');
+  if(head.access)link.access=head.access;
+  else delete link.access;
+  store=createWorkspaceStore({...syncStoreOptions(link),validate:x=>validModel(x)});
   if(!head.revision)throw Error('Сначала сохраните первую облачную копию.');
   if(head.profile&&head.profile!==link.profile)throw Error('Профиль изменился. Обновите список.');
   if(!await store.syncBase()){
-   const model=await cloudRead(head,rpc,text=>button.textContent=text);
+   const model=head.access?await accessRead(link,head):await cloudRead(head,rpc,text=>button.textContent=text);
    if(!model.people.some(p=>p.id===link.profile))throw Error('Участник отсутствует в проекте. Обратитесь к владельцу.');
    const payload=packWorkspace(model);
    await store.transact((old,info)=>{
@@ -115,7 +123,7 @@ async function syncConnect(link,button){
   }
   if(button.isConnected&&(dlg.open||cloudOnly))syncSwitch(link);
  }catch(err){button.textContent='Повторить подключение';if(cloudOnly)$('#app [role=status]').textContent=cloudMessage(err);else notify(cloudMessage(err));}
- finally{store.close();button.disabled=false;cloudBusy=false;}
+ finally{store?.close();button.disabled=false;cloudBusy=false;}
 }
 function syncDirty(){
  if(syncStopped)return;
@@ -161,6 +169,7 @@ async function syncStep(choices){
  if(!navigator.onLine)throw Error('Нет сети.');
  const rpc=syncRPC(syncLink);
  const head=await rpc('head',{expected:workspaceRevision===syncClean?syncRemote:0});
+ if(head.access!==syncLink.access){syncSwitch(null);return;}
  if(head.profile&&head.profile!==syncLink.profile)throw Error('Доступ отозван или изменён.');
  if(!head.revision)throw Error('Копия отсутствует.');
  if(syncStopped)return;
@@ -173,12 +182,12 @@ async function syncStep(choices){
  }
  syncStatus('Синхронизация…');
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
- if(!head.parts||head.revision<base.revision){syncClean=base.clean;syncRemote=base.revision;syncPending=true;return;}
+ if(!head.parts&&!head.access||head.revision<base.revision){syncClean=base.clean;syncRemote=base.revision;syncPending=true;return;}
  if(base.clean===record.revision&&base.revision===head.revision){
   syncClean=base.clean;syncRemote=base.revision;syncStatus('Синхронизировано · '+syncRemote);return;
  }
  const local=unpackWorkspace(record.payload),prior=unpackWorkspace(base.payload);
- const remote=head.revision===base.revision?prior:await cloudRead(head,rpc,()=>{},(await cloudParts(base.payload)).chunks);
+ const remote=head.revision===base.revision?prior:head.access?await accessRead(syncLink,head):await cloudRead(head,rpc,()=>{},(await cloudParts(base.payload)).chunks);
  const canResolve=choices&&syncConflict?.local===record.revision&&syncConflict?.remote===head.revision;
  const result=syncMerge(prior,local,remote,canResolve?choices:{});
  if(result.conflicts.length){
@@ -189,7 +198,8 @@ async function syncStep(choices){
  if(!validModel(result.model)||!result.model.people.some(p=>p.id===syncLink.profile))throw Error('Не удалось совместить связанные объекты. Сохраните локальный JSON для сверки.');
  const payload=packWorkspace(result.model);
  if(syncStopped||syncBusyEditor()||workspaceRevision!==record.revision)throw Error('DT_LOCAL_CHANGED');
- const uploaded=!syncEqual(result.model,remote)&&await cloudUpload(payload,head,rpc,()=>{});
+ const uploaded=!syncEqual(result.model,remote)&&(head.access?
+  await accessCall(syncLink,'write',{revision:head.revision,model:result.model}):await cloudUpload(payload,head,rpc,()=>{}));
  const revision=head.revision+(uploaded?1:0);
  if(syncEqual(local,result.model)){
   await workspaceStorage.confirmSync({revision,payload,clean:record.revision});
@@ -264,13 +274,14 @@ async function downloadCodexInstaller(){
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 function accountTabs(tab){
- return ['Профиль','Команда','Проекты','Codex'].map((title,i)=>{
-  const key=['profile','team','projects','codex'][i];
+ return ['Профиль','Команда','Проекты','Права','Codex'].map((title,i)=>{
+  const key=['profile','team','projects','access','codex'][i];
+  if(key==='codex'&&syncLink.access)return '';
   return `<button class="btn" type="button" data-account-tab="${key}" aria-pressed="${tab===key}">${title}</button>`;
  }).join('');
 }
 function accountProjects(){
- return `<div class="account-line"><h3>Проекты · ${db.projects.length}</h3><button class="btn primary" data-act="newproject">Создать проект</button></div>
+ return `<div class="account-line"><h3>Проекты · ${db.projects.length}</h3>${syncLink.access?'':'<button class="btn primary" data-act="newproject">Создать проект</button>'}</div>
  ${db.projects.map(p=>`<button class="account-project" data-act="project" ${did(p.id)}>${icon('box',18)}<b>${e(p.title)}</b>${icon('chevron',15)}</button>`).join('')}
  ${project?'<button class="btn" data-rename-project>Переименовать проект или папку</button>':''}`;
 }
@@ -291,7 +302,7 @@ async function accountTeam(panel,own,user){
    ${select('profile','Участник',[['','Новый участник'],...profiles.map(x=>[x.id,x.name])],'')}
    <label data-member-name>Имя в команде<input name="display" maxlength="100" required></label>
    <p class="muted">Приглашение появится в DreamTeam после входа с этой почтой. Срок действия — 7 дней. Письмо не отправляется.</p>
-   <label class="check"><input type="checkbox" required>Разрешить редактирование всех проектов, включая файлы, архив и корзину</label>
+   <label class="check"><input type="checkbox" required>Пригласить в пространство. Пока роли не включены, участник сможет редактировать все проекты, включая файлы, архив и корзину.</label>
    <button class="btn primary">Создать приглашение</button><span role="status"></span></form>
    <h3>Участники · ${members.length+1}</h3>
    ${row(person('self').name,'Владелец','')}
@@ -354,6 +365,7 @@ async function syncPanel(tab='profile'){
  </section>
  <section data-settings="team"><div data-sync-members>Загружаем команду…</div><button class="btn" data-sync-choose>Мои приглашения</button></section>
  <section data-settings="projects">${accountProjects()}</section>
+ <section data-settings="access"></section>
  <section data-settings="codex">
  <h3>Подключить Codex</h3>
  <p>1. В Windows с установленным Codex CLI скопируйте команду и выполните её в PowerShell. Она добавит сервер dreamteam в Codex и запросит ключ.</p>
@@ -392,6 +404,10 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
  function choose(key){
   for(const section of panel.querySelectorAll('[data-settings]'))section.hidden=section.dataset.settings!==key;
   for(const b of panel.querySelectorAll('[data-account-tab]'))b.setAttribute('aria-pressed',String(b.dataset.accountTab===key));
+  if(key==='access'){
+   const slot=get('[data-settings=access]');
+   if(!slot.dataset.loaded){slot.dataset.loaded='1';accessEditor(slot);}
+  }
   if(key==='team'&&!get('[data-sync-members]').dataset.loaded){
    get('[data-sync-members]').dataset.loaded='1';
    accountTeam(panel,own,user);

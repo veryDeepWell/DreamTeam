@@ -1,5 +1,10 @@
 -- Apply after setup.sql. Existing personal copies and their revision numbers stay intact.
 begin;
+do $$begin
+ if to_regclass('dt_private.access_policy') is not null then
+  raise exception 'Access gateway installed. Do not overwrite the guarded dt_team function.';
+ end if;
+end$$;
 create table if not exists dt_private.members (
  workspace uuid not null references auth.users(id) on delete cascade,
  account uuid not null references auth.users(id) on delete cascade,

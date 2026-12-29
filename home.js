@@ -94,7 +94,7 @@ function projectHome(){
  const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');
  const paths=folders.map(f=>`<section class="home-path"><b>${icon('folder',15)} ${e(folderPathLabel(db,f.id))}</b><div>${activeModules(f).map(k=>`<button class="btn" data-home-folder="${f.id}" data-view="${k}">${icon(viewIcons[k],14)}${moduleNames[k]}</button>`).join('')}</div></section>`).join('');
- return `<div class="home-page"><div class="page-title"><span class="home-icon">${icon('box',25)}</span><div><small>Проект</small><h1>${e(p.title)}</h1></div>${tool('project-settings','edit','Описание и команда')}</div>
+ return `<div class="home-page"><div class="page-title"><span class="home-icon">${icon('box',25)}</span><div><small>Проект</small><h1>${e(p.title)}</h1></div>${tool('project-settings','edit','Описание и команда')}${syncLink?btn('access-settings','','Права'):''}</div>
  <p class="home-description">${e(p.description||'Добавьте краткое описание проекта.')}</p>
  <div class="home-stats">${totals}</div>
  ${tasks.length?`<div class="home-progress"><span>Завершено задач · ${done} из ${tasks.length}</span><progress max="${tasks.length}" value="${done}"></progress></div>`:''}
@@ -119,7 +119,7 @@ function personHome(){
   ${questions.slice(0,3).map(q=>`<a class="related" href="${e(questionHash(p.id,q.id,'',true))}">${icon('chat',14)}${e(q.title)}</a>`).join('')}</section>`;
  }).join('');
  return `<div class="home-page"><div class="page-title">${avatar(who.id)}<div><small>${who.id===currentUser?'Моя страница':'Участник'}</small><h1>${e(who.name)}</h1></div>${tool('team','dots','Команда и настройки')}</div>
- <div class="home-heading"><h2>Проекты · ${involved.length}</h2>${btn('newproject','plus','Новый проект')}</div>
+ <div class="home-heading"><h2>Проекты · ${involved.length}</h2>${syncLink?.access?'':btn('newproject','plus','Новый проект')}</div>
  <div class="person-projects">${cards||'<p class="muted">Участие в проектах пока не указано.</p>'}</div>
  </div>`;
 }

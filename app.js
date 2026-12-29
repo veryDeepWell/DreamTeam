@@ -48,8 +48,9 @@ async function alter(fn,replacement=false,reviewOnly=false){
   const actor=currentUser;let next;const record=await workspaceStorage.transact((payload,info)=>{
    next=replacement?seed():upgradeWorkspace(payload,true);
    if(reviewOnly){fn(next,info);return payload;}
+   const guarded=syncLink?.access?structuredClone(next):null;
    const prior=replacement?null:reviewSnapshot(next);
-   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
+   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(guarded)DTAccess.check(guarded,next,accessMine,syncLink.user,syncLink.profile);if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
   },{allowDamaged:replacement});
   if(syncLink)syncDirty();
   if(record.revision>=workspaceRevision){db=next;reviewJournal=record.review;workspaceRevision=record.revision;damaged=false;workspaceStorageError='';readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));}return true;
@@ -113,7 +114,7 @@ function sidebar(){
   ${expanded?folderSidebarTree(p.id):''}</div>`;
  }).join('');
  return `<aside class="sidebar"><button class="brand" data-act="person-home" title="Моя страница"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></button>
- <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${tool('newproject','plus','Создать проект')}</div>${tree}</div>
+ <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${syncLink?.access?'':tool('newproject','plus','Создать проект')}</div>${tree}</div>
  <div class="side-bottom"><button class="nav-item" data-cloud-open>${icon('exchange',16)}<span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button><div class="utility-row">
  <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
@@ -146,6 +147,10 @@ function render(){
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
+  if(syncLink?.access){
+   accountScreen('Нет доступных проектов','<p>Попросите владельца назначить вам роль для нужного проекта.</p><button class="btn primary" data-cloud-open>Настройки</button>');
+   return;
+  }
   $('#app').className='start-screen';
   $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label>${syncLink?projectSetupFields():''}<button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
@@ -384,7 +389,7 @@ document.addEventListener('click',async ev=>{
  case 'project-settings':projectSettings();break;
  case 'container-project-order':containerOrderShow('project',project.id);break;
  case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else{closedFolders.delete(id);route(activeModules(db.folders.find(f=>f.id===id))[0],id);}break;
- case 'newproject':editor('project');break;
+ case 'newproject':if(syncLink?.access)return notify('Проекты создаёт владелец пространства.');editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
  case 'newstage':modal('newstage','Новый столбец',`<form id="stage-form" data-folder="${folder.id}">${input('name','Название столбца','','text',true)}${saveBar('Добавить')}</form>`);break;
@@ -396,6 +401,7 @@ document.addEventListener('click',async ev=>{
  case 'open':openObject(id,b.dataset.anchor||'');break;
  case 'edit':if(!isActive(lookup(db,id)?.item)){notify('Сначала верните объект в работу.');break;}if(lookup(db,id).type==='document')documentEditor(id);else editor(lookup(db,id).type,id);break;
  case 'team':showTeam();break;
+ case 'access-settings':if(syncLink)syncPanel('access');break;
 
  case 'search':searchModal();break;
  case 'addlink':searchModal(id);break;

@@ -6,11 +6,13 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']});context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port,ready=tab=>tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);
 
  const {PGlite}=require('@electric-sql/pglite'),pg=new PGlite(),users=['11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222'];
- await pg.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+ await pg.exec(`create role service_role;create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
+ const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  const peer=await (await browser.newContext()).newPage();
  async function prepare(tab,index){
   const user={id:users[index],email:`user${index}@example.test`,aud:'authenticated'};
@@ -20,6 +22,15 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    if(url.includes('/signup'))json={user:{...user,user_metadata:req.postDataJSON().data},access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
    else if(url.includes('/token'))json={user,access_token:'test-access',refresh_token:'test-refresh',expires_in:3600,token_type:'bearer'};
    else if(url.includes('/user'))json=req.method()==='PUT'?{...user,user_metadata:req.postDataJSON().data}:user;
+   else if(url.endsWith('/functions/v1/dreamteam-access')){
+    const input=req.postDataJSON();
+    try{
+     json=await accessAction(user.id,input,(action,a={})=>pg.transaction(async tx=>{
+      await tx.exec('set local role service_role');
+      return (await tx.query('select public.dt_access_gateway($1,$2,$3,$4,$5,$6,$7,$8) v',[user.id,input.space,action,a.epoch||0,a.expected||0,a.keys||[],JSON.stringify(a.chunks||{}),JSON.stringify(a.policy||null)])).rows[0].v;
+     }));
+    }catch(error){status=403;json={code:error.message};console.log('access',error.message);}
+   }
    else if(url.includes('/rpc/')){
     const x=req.postDataJSON(),params=[x.action,x.expected??0,x.keys||[],JSON.stringify(x.chunks||{})];
     const team=url.endsWith('dt_team');
@@ -51,7 +62,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   await tab.click(index?'[data-login-open]':'[data-cloud-open]');await tab.fill('#cloud-login [name=email]',user.email);await tab.fill('#cloud-login [name=password]','fake-browser-fixture');await tab.click('#cloud-login button.primary');
  }
  const connect=async(tab,selector)=>{
-  await tab.click(selector);await tab.waitForFunction(()=>typeof syncLink!=='undefined'&&syncLink&&workspaceReady&&!damaged);
+  await tab.click(selector);await tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady&&syncLink&&!damaged);
   await tab.waitForFunction(()=>syncLabel.startsWith('Синхронизировано'));
  };
  await prepare(page,0);await page.check('#cloud-actions input');await page.click('[data-cloud=push]');
@@ -95,6 +106,17 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  }),/DT_DENIED/);
  await prepare(peer,1);await peer.click('#cloud-login button.primary');await connect(peer,'[data-accept]');
  assert.equal(await peer.evaluate(()=>currentUser),'misha');
+ await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
+ await page.selectOption('[data-subject]','u:'+users[1]);
+ await page.check('[data-assign=guest]');await page.check('[data-assign=member]');
+ await page.selectOption('[data-rule="canvas.transform"]','-1');
+ page.once('dialog',d=>d.accept());await page.click('[data-save-policy]');
+ await page.waitForFunction(()=>document.querySelector('[data-save-policy]')?.textContent==='Сохранить');
+ await page.keyboard.press('Escape');
+ await peer.evaluate(()=>syncSchedule(0));
+ await peer.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady&&syncLink?.access===1);
+ assert.equal(await peer.evaluate(()=>alter(d=>{d.notes[0].x=500;})),false);
+ assert.equal(await peer.evaluate(()=>db.notes[0].x),10);
  const edit=(t,n,value)=>t.evaluate(async([n,value])=>{if(!await alter(d=>{d.notes[n].body=value;}))throw Error('Edit failed');},[n,value]);
  const run=t=>t.evaluate(async()=>{clearTimeout(syncTimer);await syncRun();if(syncRun.error)throw Error(syncRun.error);});
  await edit(page,0,'first');await page.waitForFunction(()=>syncRemote===3);await run(peer);

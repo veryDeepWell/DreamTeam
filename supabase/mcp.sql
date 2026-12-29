@@ -1,5 +1,10 @@
 -- Run after team.sql. One revocable, expiring read key per account and workspace.
 begin;
+do $$begin
+ if to_regclass('dt_private.access_policy') is not null then
+  raise exception 'Access gateway installed. Do not overwrite the guarded dt_mcp_read function.';
+ end if;
+end$$;
 create table if not exists dt_private.mcp_keys (
  account uuid references auth.users(id) on delete cascade,
  workspace uuid references dt_private.heads(owner) on delete cascade,
