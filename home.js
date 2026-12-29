@@ -34,7 +34,7 @@ function mountTool(html){
  refreshToolCounters();
 }
 function renderToolPage(){
- const show={questions:questionList,review:reviewList,decisions:decisionList,assessments:assessmentList,glossary:termList};
+ const show={proposals:()=>proposalList(),questions:questionList,review:reviewList,decisions:decisionList,assessments:assessmentList,glossary:termList};
  show[view]();
 }
 function refreshToolCounters(){
@@ -89,7 +89,7 @@ function projectHome(){
  const p=project,{folders,done,count,tasks}=projectStats(p),people=projectParticipants(p,reviewObjects(db));
  const since=new Date(nearDay(-6)+'T00:00:00').getTime();
  const changes=reviewRows(db,reviewJournal,currentUser,p.id).filter(r=>r.event.at>=since&&!r.muted);
- const records={review:changes.length,questions:p.questions?.length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
+ const records={proposals:'→',review:changes.length,questions:p.questions?.length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
  const recent=changes.slice(0,6).map(r=>`<button class="home-change" data-home-event="${r.event.id}">${avatar(r.event.actor,true)}<span><b>${e(labelOf(r.item))}</b><small>${e(person(r.event.actor).name)} · ${e(r.event.changes.join(' · '))}</small></span><time>${e(dayName(r.event.at))}</time></button>`).join('');
  const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');

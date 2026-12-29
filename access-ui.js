@@ -134,7 +134,7 @@ async function accessEditor(slot){
   const row=([key,label])=>`<div class="rights-row"><span>${e(label)}${role&&!mine?'':`<details><summary class="${effect(key)?'allowed':''}">${effect(key)?'Разрешено':'Запрещено'}</summary><small>${e(accessReason(evaluated,mine?user:id,key,path))}${!effect(key)&&granted(key)?' · Нет доступа к проекту, родительской папке или чтению цели.':''}</small></details>`}</span>
    ${role&&!mine&&scope==='project'?`<label class="check"><input aria-label="Базовое разрешение · ${e(label)}" data-base="${key}" type="checkbox" ${target.allow.includes(key)?'checked':''}>База</label>`:''}
    ${mine?'':`<select aria-label="${e(label)}" data-rule="${key}" data-state="${values[key]||0}">${options([['0','Наследовать'],['1','Разрешить'],['-1','Запретить']],String(values[key]||0))}</select>`}</div>`;
-  slot.innerHTML=`<div class="rights-head"><h3>${mine?'Мои права':'Права проекта'}</h3>
+  slot.innerHTML=`${scope==='project'?'<p class="muted">«Только через предложения» отправляет разрешённые правки на проверку. Выдайте также права на нужные действия. Ответственному нужны права на рассмотрение и саму правку. Владелец и администраторы вносят изменения напрямую.</p>':''}<div class="rights-head"><h3>${mine?'Мои права':'Права проекта'}</h3>
    ${mine?'':`<button class="btn primary" data-save-policy>${context.version?'Сохранить':'Включить роли'}</button>`}</div>
    <p role="status"></p>
    <label>Проект<select data-policy-project>${options(db.projects.map(p=>[p.id,p.title]),pid)}</select></label>

@@ -43,6 +43,11 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
  const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
  const accounts={...ctx.accounts,[space]:'self'};
+ if(action?.startsWith('proposal-')||['codex-approve','codex-reject'].includes(action)){
+  if(credential||!ctx.version)throw Error('DT_DENIED');
+  if(actor===space&&!all.some(r=>r.id===input.project))all.push({...DTAccess.defaults(input.project),ownerId:space});
+  return proposalAction(actor,input,ctx,all,accounts,call);
+ }
  if(action?.startsWith('codex-')){
   if(credential&&!['codex-read','codex-propose'].includes(action))throw Error('DT_DENIED');
   if(actor===space&&ctx.version&&['codex-list','codex-issue'].includes(action)){
@@ -143,7 +148,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  if(action==='view')return {model:view};
  const next=input.model;
  if(!validModel(next)||next.version!==2)throw Error('DT_INVALID');
- DTAccess.check(view,next,policy,actor,ctx.profile,actor===space);
+ if(DTAccess.check(view,next,policy,actor,ctx.profile,actor===space).length)throw Error('DT_DENIED');
  DTAccess.checkMoves(view,next,all,Object.keys(accounts));
  const merged=DTAccess.merge(db,view,next);
  if(!validModel(merged))throw Error('DT_INVALID');
@@ -187,9 +192,9 @@ async function accessRequest(req){
   const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
-   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':'dt_access_gateway'),{method:'POST',redirect:'error',
+   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':action==='proposals'?'dt_proposals':'dt_access_gateway'),{method:'POST',redirect:'error',
     headers:{apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'},
-    body:JSON.stringify(action==='codex'?{actor,space,...args}:{actor,space,action,...args})});
+    body:JSON.stringify(action==='codex'||action==='proposals'?{actor,space,...args}:{actor,space,action,...args})});
    const data=await res.json();
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;

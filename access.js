@@ -2,6 +2,7 @@
 // Loaded by both the browser and the trusted access gateway.
 const DTAccess=(()=>{
  const rights={
+  'project.propose':'Только через предложения (ограничение правок)','project.review':'Принимать и отклонять предложения',
   'project.manage_roles':'Управлять младшими ролями','project.export':'Экспортировать проект и материалы','project.mcp':'Читать через Codex',
   'file.download':'Получать оригиналы и версии файлов','document.history':'Читать историю документа','document.restore':'Восстанавливать версии документов',
   'canvas.layout':'Изменять автокомпоновку','task.comment':'Комментировать задачи','tag.access':'Допуск по защищённому тегу',
@@ -24,7 +25,7 @@ const DTAccess=(()=>{
  const requireRule=(ok,why='Недостаточно прав для этого изменения.')=>{if(!ok)throw Error(why);};
  const unique=list=>new Set(list).size===list.length;
  function defaults(pid){
-  const all=Object.keys(rights);
+  const all=Object.keys(rights).filter(k=>!['project.propose','project.review'].includes(k));
   return {id:pid,roles:[
    {id:'everyone',name:'Все участники',description:'Базовая роль',admin:false,allow:[]},
    {id:'guest',name:'Гость',description:'Чтение',admin:false,allow:all.filter(k=>k.endsWith('.read'))},
@@ -56,6 +57,8 @@ const DTAccess=(()=>{
  }
  function can(p,account,key,path=[]){
   if(!p||!Object.hasOwn(rights,key))return false;
+  if(key==='project.propose'&&admin(p,account))return false;
+  if(['project.review','project.manage_roles'].includes(key)&&can(p,account,'project.propose'))return false;
   if(p.ownerId&&p.ownerId===account)return true;
   const person=p.people.find(m=>m.id===account);
   const roles=p.roles.filter(r=>person?.roles.includes(r.id));
@@ -161,7 +164,8 @@ const DTAccess=(()=>{
  const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!equal(a[k],b[k]));
  function check(before,after,policy,account,profile,workspaceOwner=false){
   const get=pid=>policy.find(p=>p.id===pid);
-  const need=(p,key,path=[])=>requireRule(can(p,account,'project.read')&&can(p,account,key,path),'Нет разрешения: '+rights[key]);
+  const touched=new Set();
+  const need=(p,key,path=[])=>{touched.add(p?.id);requireRule(can(p,account,'project.read')&&can(p,account,key,path),'Нет разрешения: '+rights[key]);};
   requireRule(changed(before,after).every(k=>(workspaceOwner&&k==='teamName')||['people','projects','folders',...Object.keys(types)].includes(k)));
   const pairs=k=>{
    const map=new Map(after[k].map(x=>[x.id,x]));
@@ -244,6 +248,60 @@ const DTAccess=(()=>{
     if(x.id!==shared[i])need(get(folders.get(x.folder)),type==='task'?'task.move':type+'.edit',scope(before,x.folder,type,x.id));
    });
   }
+  return [...touched].filter(pid=>can(get(pid),account,'project.propose'));
+ }
+ // Project tools live inside the project. Compare their entries individually.
+ function collections(db,pid){
+  const project=db.projects.find(x=>x.id===pid);
+  requireRule(project);
+  const folders=db.folders.filter(f=>f.project===pid),ids=new Set(folders.map(f=>f.id));
+  const result={projects:[Object.fromEntries(Object.entries(project).filter(([k])=>!projectTools.includes(k)))],folders};
+  for(const k of projectTools)result[k]=project[k]||[];
+  for(const k of Object.keys(types))result[k]=db[k].filter(x=>ids.has(x.folder));
+  return result;
+ }
+ function delta(before,after,pid){
+  const a=collections(before,pid),b=collections(after,pid),patch=[];
+  for(const [key,rows] of Object.entries(a)){
+   const old=new Map(rows.map(x=>[x.id,x])),next=new Map(b[key].map(x=>[x.id,x]));
+   const order=[];
+   for(const id of new Set([...old.keys(),...next.keys()])){
+    const x=old.get(id)||null,y=next.get(id)||null;
+    if(y)order.push(id);
+    if(!equal(x,y))patch.push({key,id,before:x,after:y});
+   }
+   if(!equal(order,[...next.keys()]))patch.push({key,order:[...next.keys()],prior:[...old.keys()]});
+  }
+  return patch;
+ }
+ function replay(view,pid,patch){
+  const result={...view},byKey=collections(view,pid);
+  let project=byKey.projects[0];
+  const nested={};
+  for(const [key,rows] of Object.entries(byKey)){
+   const edits=patch.filter(c=>c.key===key);
+   if(!edits.length)continue;
+   const map=new Map(rows.map(x=>[x.id,x]));
+   for(const c of edits){
+    if(c.order)continue;
+    if(!equal(map.get(c.id)||null,c.before))throw Error('DT_CONFLICT');
+    if(c.after){requireRule(c.id===c.after.id);map.set(c.id,c.after);}
+    else map.delete(c.id);
+   }
+   const order=edits.find(c=>c.order)?.order||[...map.keys()];
+   requireRule(order.length===map.size&&unique(order)&&order.every(id=>map.has(id)));
+   const values=order.map(id=>map.get(id));
+   if(key==='projects'){requireRule(values.length===1&&values[0].id===pid);project=values[0];}
+   else if(projectTools.includes(key))nested[key]=values;
+   else{
+    const ids=new Set(rows.map(x=>x.id));
+    let i=0;
+    result[key]=view[key].flatMap(x=>!ids.has(x.id)?[x]:i<values.length?[values[i++]]:[]).concat(values.slice(i));
+   }
+  }
+  result.projects=view.projects.map(x=>x.id!==pid?x:{...project,...Object.fromEntries(projectTools.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]])),...nested});
+  if(!equal(delta(view,result,pid),patch))throw Error('DT_CONFLICT');
+  return result;
  }
  function merge(db,view,next){
   const full={...db,teamName:next.teamName};
@@ -349,5 +407,5 @@ const DTAccess=(()=>{
   }
   return next;
  }
- return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,check,checkMoves,merge,equal,rank,admin,delegated};
+ return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,delta,replay,check,checkMoves,merge,equal,rank,admin,delegated};
 })();

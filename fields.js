@@ -20,8 +20,8 @@ function visibleModules(f){
  const shown=enabled.filter(key=>!hidden.has(key));
  return shown.length?shown:enabled.slice(0,1);
 }
-const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
-const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
+const projectToolLabels={proposals:'Предложения',review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
+const projectToolIcons={proposals:'exchange',review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
  const hidden=f?.id?hiddenSections(f):new Set();
  return (f?.projectTools||[]).filter(key=>!hidden.has(key)).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');

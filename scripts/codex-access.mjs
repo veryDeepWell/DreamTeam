@@ -1,5 +1,5 @@
 // A project key is a separate principal. Always intersect its role with the issuer's current view.
-async function codexAction(actor,input,ctx,all,call,credential){
+async function codexAction(actor,input,ctx,all,call,credential,review=null){
  const {space,action,project,role,ticket}=input,epoch=ctx.version;
  const broker=(op,opts={})=>call('codex',{op,opts:{project,role,epoch,...opts}});
  const requireAccess=condition=>{if(!condition)throw Error('DT_DENIED');};
@@ -13,14 +13,13 @@ async function codexAction(actor,input,ctx,all,call,credential){
   return {...status,projects:all.filter(allowed).map(p=>({id:p.id,roles:roles(p).map(({id,name})=>({id,name}))}))};
  }
  if(action==='codex-revoke')return broker('revoke');
- if(action==='codex-reject')return broker('reject',{ticket});
+
  const p=all.find(p=>p.id===project);
  requireAccess(epoch&&allowed(p)&&roles(p).some(r=>r.id===role));
  const bot=asRole(p,role);
  if(action==='codex-issue')return broker('issue',{suggest:input.suggest===true});
  const rpc=(action,args={})=>call(action,{epoch,...args});
- const head=await rpc('head');
- const {db}=await accessLoad(rpc,head.revision);
+ const {head,db}=review||await accessLoad(rpc,(await rpc('head')).revision);
  const mine=DTAccess.projectView(db,[p],actor);
  const view=DTAccess.projectView(mine,[bot],'codex');
  const visible=view.projects.find(x=>x.id===project&&isActive(x));
@@ -77,6 +76,11 @@ async function codexAction(actor,input,ctx,all,call,credential){
   const stamp=accessDigest(JSON.stringify(target));
   return {apply,record:{id,kind,text,title:target.title,before,stamp,...(kind==='document_block'?{block}:{})}};
  }
+ if(review){
+  const prepared=prepare(review.change);
+  if(!DTAccess.equal(prepared.record,review.change))throw Error('DT_CONFLICT');
+  return prepared;
+ }
  if(action==='codex-propose'){
   requireAccess(suggest&&credential.version===epoch&&input.change?.project===project);
   if(input.change.revision!==head.revision)throw Error('DT_CONFLICT');
@@ -91,12 +95,5 @@ async function codexAction(actor,input,ctx,all,call,credential){
   }catch{}
   return {id:q.id,created:q.created,stale:true};
  });
- requireAccess(action==='codex-approve');
- const change=queue.find(q=>q.id===ticket)?.change;
- if(!change)throw Error('DT_CONFLICT');
- const {record,apply}=prepare(change);
- if(!DTAccess.equal(record,change))throw Error('DT_CONFLICT');
- apply();if(!validModel(db))throw Error('DT_INVALID');
- return accessPublish(db,head,(op,args)=>op==='publish'?
-  broker('approve',{ticket,change,keys:args.keys,revision:head.revision}):rpc(op,args));
+ throw Error('DT_DENIED');
 }

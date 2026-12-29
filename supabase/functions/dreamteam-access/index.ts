@@ -1651,8 +1651,8 @@ function visibleModules(f){
  const shown=enabled.filter(key=>!hidden.has(key));
  return shown.length?shown:enabled.slice(0,1);
 }
-const projectToolLabels={review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
-const projectToolIcons={review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
+const projectToolLabels={proposals:'Предложения',review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
+const projectToolIcons={proposals:'exchange',review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
 function projectToolButtons(f,tree=false){
  const hidden=f?.id?hiddenSections(f):new Set();
  return (f?.projectTools||[]).filter(key=>!hidden.has(key)).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
@@ -1985,6 +1985,7 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,
 // Loaded by both the browser and the trusted access gateway.
 const DTAccess=(()=>{
  const rights={
+  'project.propose':'Только через предложения (ограничение правок)','project.review':'Принимать и отклонять предложения',
   'project.manage_roles':'Управлять младшими ролями','project.export':'Экспортировать проект и материалы','project.mcp':'Читать через Codex',
   'file.download':'Получать оригиналы и версии файлов','document.history':'Читать историю документа','document.restore':'Восстанавливать версии документов',
   'canvas.layout':'Изменять автокомпоновку','task.comment':'Комментировать задачи','tag.access':'Допуск по защищённому тегу',
@@ -2007,7 +2008,7 @@ const DTAccess=(()=>{
  const requireRule=(ok,why='Недостаточно прав для этого изменения.')=>{if(!ok)throw Error(why);};
  const unique=list=>new Set(list).size===list.length;
  function defaults(pid){
-  const all=Object.keys(rights);
+  const all=Object.keys(rights).filter(k=>!['project.propose','project.review'].includes(k));
   return {id:pid,roles:[
    {id:'everyone',name:'Все участники',description:'Базовая роль',admin:false,allow:[]},
    {id:'guest',name:'Гость',description:'Чтение',admin:false,allow:all.filter(k=>k.endsWith('.read'))},
@@ -2039,6 +2040,8 @@ const DTAccess=(()=>{
  }
  function can(p,account,key,path=[]){
   if(!p||!Object.hasOwn(rights,key))return false;
+  if(key==='project.propose'&&admin(p,account))return false;
+  if(['project.review','project.manage_roles'].includes(key)&&can(p,account,'project.propose'))return false;
   if(p.ownerId&&p.ownerId===account)return true;
   const person=p.people.find(m=>m.id===account);
   const roles=p.roles.filter(r=>person?.roles.includes(r.id));
@@ -2144,7 +2147,8 @@ const DTAccess=(()=>{
  const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!equal(a[k],b[k]));
  function check(before,after,policy,account,profile,workspaceOwner=false){
   const get=pid=>policy.find(p=>p.id===pid);
-  const need=(p,key,path=[])=>requireRule(can(p,account,'project.read')&&can(p,account,key,path),'Нет разрешения: '+rights[key]);
+  const touched=new Set();
+  const need=(p,key,path=[])=>{touched.add(p?.id);requireRule(can(p,account,'project.read')&&can(p,account,key,path),'Нет разрешения: '+rights[key]);};
   requireRule(changed(before,after).every(k=>(workspaceOwner&&k==='teamName')||['people','projects','folders',...Object.keys(types)].includes(k)));
   const pairs=k=>{
    const map=new Map(after[k].map(x=>[x.id,x]));
@@ -2227,6 +2231,60 @@ const DTAccess=(()=>{
     if(x.id!==shared[i])need(get(folders.get(x.folder)),type==='task'?'task.move':type+'.edit',scope(before,x.folder,type,x.id));
    });
   }
+  return [...touched].filter(pid=>can(get(pid),account,'project.propose'));
+ }
+ // Project tools live inside the project. Compare their entries individually.
+ function collections(db,pid){
+  const project=db.projects.find(x=>x.id===pid);
+  requireRule(project);
+  const folders=db.folders.filter(f=>f.project===pid),ids=new Set(folders.map(f=>f.id));
+  const result={projects:[Object.fromEntries(Object.entries(project).filter(([k])=>!projectTools.includes(k)))],folders};
+  for(const k of projectTools)result[k]=project[k]||[];
+  for(const k of Object.keys(types))result[k]=db[k].filter(x=>ids.has(x.folder));
+  return result;
+ }
+ function delta(before,after,pid){
+  const a=collections(before,pid),b=collections(after,pid),patch=[];
+  for(const [key,rows] of Object.entries(a)){
+   const old=new Map(rows.map(x=>[x.id,x])),next=new Map(b[key].map(x=>[x.id,x]));
+   const order=[];
+   for(const id of new Set([...old.keys(),...next.keys()])){
+    const x=old.get(id)||null,y=next.get(id)||null;
+    if(y)order.push(id);
+    if(!equal(x,y))patch.push({key,id,before:x,after:y});
+   }
+   if(!equal(order,[...next.keys()]))patch.push({key,order:[...next.keys()],prior:[...old.keys()]});
+  }
+  return patch;
+ }
+ function replay(view,pid,patch){
+  const result={...view},byKey=collections(view,pid);
+  let project=byKey.projects[0];
+  const nested={};
+  for(const [key,rows] of Object.entries(byKey)){
+   const edits=patch.filter(c=>c.key===key);
+   if(!edits.length)continue;
+   const map=new Map(rows.map(x=>[x.id,x]));
+   for(const c of edits){
+    if(c.order)continue;
+    if(!equal(map.get(c.id)||null,c.before))throw Error('DT_CONFLICT');
+    if(c.after){requireRule(c.id===c.after.id);map.set(c.id,c.after);}
+    else map.delete(c.id);
+   }
+   const order=edits.find(c=>c.order)?.order||[...map.keys()];
+   requireRule(order.length===map.size&&unique(order)&&order.every(id=>map.has(id)));
+   const values=order.map(id=>map.get(id));
+   if(key==='projects'){requireRule(values.length===1&&values[0].id===pid);project=values[0];}
+   else if(projectTools.includes(key))nested[key]=values;
+   else{
+    const ids=new Set(rows.map(x=>x.id));
+    let i=0;
+    result[key]=view[key].flatMap(x=>!ids.has(x.id)?[x]:i<values.length?[values[i++]]:[]).concat(values.slice(i));
+   }
+  }
+  result.projects=view.projects.map(x=>x.id!==pid?x:{...project,...Object.fromEntries(projectTools.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]])),...nested});
+  if(!equal(delta(view,result,pid),patch))throw Error('DT_CONFLICT');
+  return result;
  }
  function merge(db,view,next){
   const full={...db,teamName:next.teamName};
@@ -2332,11 +2390,11 @@ const DTAccess=(()=>{
   }
   return next;
  }
- return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,check,checkMoves,merge,equal,rank,admin,delegated};
+ return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,delta,replay,check,checkMoves,merge,equal,rank,admin,delegated};
 })();
 
 // A project key is a separate principal. Always intersect its role with the issuer's current view.
-async function codexAction(actor,input,ctx,all,call,credential){
+async function codexAction(actor,input,ctx,all,call,credential,review=null){
  const {space,action,project,role,ticket}=input,epoch=ctx.version;
  const broker=(op,opts={})=>call('codex',{op,opts:{project,role,epoch,...opts}});
  const requireAccess=condition=>{if(!condition)throw Error('DT_DENIED');};
@@ -2350,14 +2408,13 @@ async function codexAction(actor,input,ctx,all,call,credential){
   return {...status,projects:all.filter(allowed).map(p=>({id:p.id,roles:roles(p).map(({id,name})=>({id,name}))}))};
  }
  if(action==='codex-revoke')return broker('revoke');
- if(action==='codex-reject')return broker('reject',{ticket});
+
  const p=all.find(p=>p.id===project);
  requireAccess(epoch&&allowed(p)&&roles(p).some(r=>r.id===role));
  const bot=asRole(p,role);
  if(action==='codex-issue')return broker('issue',{suggest:input.suggest===true});
  const rpc=(action,args={})=>call(action,{epoch,...args});
- const head=await rpc('head');
- const {db}=await accessLoad(rpc,head.revision);
+ const {head,db}=review||await accessLoad(rpc,(await rpc('head')).revision);
  const mine=DTAccess.projectView(db,[p],actor);
  const view=DTAccess.projectView(mine,[bot],'codex');
  const visible=view.projects.find(x=>x.id===project&&isActive(x));
@@ -2414,6 +2471,11 @@ async function codexAction(actor,input,ctx,all,call,credential){
   const stamp=accessDigest(JSON.stringify(target));
   return {apply,record:{id,kind,text,title:target.title,before,stamp,...(kind==='document_block'?{block}:{})}};
  }
+ if(review){
+  const prepared=prepare(review.change);
+  if(!DTAccess.equal(prepared.record,review.change))throw Error('DT_CONFLICT');
+  return prepared;
+ }
  if(action==='codex-propose'){
   requireAccess(suggest&&credential.version===epoch&&input.change?.project===project);
   if(input.change.revision!==head.revision)throw Error('DT_CONFLICT');
@@ -2428,14 +2490,66 @@ async function codexAction(actor,input,ctx,all,call,credential){
   }catch{}
   return {id:q.id,created:q.created,stale:true};
  });
- requireAccess(action==='codex-approve');
- const change=queue.find(q=>q.id===ticket)?.change;
- if(!change)throw Error('DT_CONFLICT');
- const {record,apply}=prepare(change);
- if(!DTAccess.equal(record,change))throw Error('DT_CONFLICT');
- apply();if(!validModel(db))throw Error('DT_INVALID');
- return accessPublish(db,head,(op,args)=>op==='publish'?
-  broker('approve',{ticket,change,keys:args.keys,revision:head.revision}):rpc(op,args));
+ throw Error('DT_DENIED');
+}
+
+// The ticket never contains a workspace snapshot. Rebuild against current data on every review.
+async function proposalAction(actor,input,ctx,all,accounts,call){
+ const {project,ticket,action}=input,epoch=ctx.version;
+ const p=all.find(x=>x.id===project);
+ const requireRight=ok=>{if(!ok)throw Error('DT_DENIED');};
+ requireRight(DTAccess.can(p,actor,'project.read'));
+ const review=DTAccess.can(p,actor,'project.review');
+ const broker=(op,opts={})=>call('proposals',{op,opts:{project,epoch,...opts}});
+ const rpc=(op,args={})=>call(op,{epoch,...args});
+ if(action==='proposal-list'){
+  const status=input.status||'pending';
+  requireRight(['pending','accepted','rejected','withdrawn'].includes(status));
+  const rows=await broker('list',{status,review});
+  return {review,rows:rows.map(r=>({...r,account:accounts[r.account],reviewer:accounts[r.reviewer],mine:r.account===actor}))};
+ }
+ const submit=action==='proposal-submit',legacy=action.startsWith('codex-');
+ const row=submit?{account:actor,source:'person',patch:input.patch,epoch}:await broker('get',{ticket});
+ const author=row.account,bot=row.source==='codex';
+ requireRight((review||actor===author)&&(!legacy||bot&&actor===author));
+ if(action==='proposal-withdraw'||action==='proposal-reject'||action==='codex-reject'){
+  const withdraw=action==='proposal-withdraw';
+  requireRight(withdraw?actor===author:review);
+  return broker('decide',{ticket,status:withdraw?'withdrawn':'rejected'});
+ }
+ const accept=action==='proposal-accept'||action==='codex-approve';
+ requireRight(submit||action==='proposal-preview'||accept&&review&&(bot||author!==actor));
+ if(row.epoch!==epoch||!row.patch||!Object.hasOwn(accounts,author))throw Error('DT_CONFLICT');
+ const {db,head}=await accessLoad(rpc,(await rpc('head')).revision);
+ requireRight(db.projects.some(x=>x.id===project&&isActive(x)));
+ const view=DTAccess.projectView(db,all,author);
+ let merged,patch;
+ if(bot){
+  const {role,change}=row.patch;
+  merged=structuredClone(db);
+  const prepared=await codexAction(author,{space:input.space,project,role},{...ctx,profile:accounts[author]},all,call,null,{db:merged,head,change});
+  prepared.apply();
+  patch=DTAccess.delta(view,DTAccess.projectView(merged,all,author),project);
+ }else{
+  patch=row.patch;
+  requireRight(Array.isArray(patch)&&patch.length&&JSON.stringify(patch).length<=524288);
+  const next=DTAccess.replay(view,project,patch);
+  DTAccess.check(view,next,all,author,accounts[author]);
+  DTAccess.checkMoves(view,next,all,Object.keys(accounts));
+  merged=DTAccess.merge(db,view,next);
+ }
+ if(!validModel(merged))throw Error('DT_INVALID');
+ if(submit){
+  const subject=typeof input.subject==='string'?input.subject.trim().slice(0,140):'';
+  return broker('submit',{revision:head.revision,patch,subject});
+ }
+ // A reviewer must be able to see the same records, including protected fields.
+ const before=DTAccess.projectView(db,all,actor),after=DTAccess.projectView(merged,all,actor);
+ requireRight(patch.length&&DTAccess.equal(patch,DTAccess.delta(before,after,project)));
+ if(!accept)return {patch,change:bot?row.patch.change:null};
+ DTAccess.check(before,after,all,actor,accounts[actor]);
+ return accessPublish(merged,head,(op,args)=>op==='publish'?
+  broker('decide',{ticket,status:'accepted',keys:args.keys,revision:head.revision}):rpc(op,args));
 }
 
 import {Buffer as accessBuffer} from 'node:buffer';
@@ -2483,6 +2597,11 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
  const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
  const accounts={...ctx.accounts,[space]:'self'};
+ if(action?.startsWith('proposal-')||['codex-approve','codex-reject'].includes(action)){
+  if(credential||!ctx.version)throw Error('DT_DENIED');
+  if(actor===space&&!all.some(r=>r.id===input.project))all.push({...DTAccess.defaults(input.project),ownerId:space});
+  return proposalAction(actor,input,ctx,all,accounts,call);
+ }
  if(action?.startsWith('codex-')){
   if(credential&&!['codex-read','codex-propose'].includes(action))throw Error('DT_DENIED');
   if(actor===space&&ctx.version&&['codex-list','codex-issue'].includes(action)){
@@ -2583,7 +2702,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  if(action==='view')return {model:view};
  const next=input.model;
  if(!validModel(next)||next.version!==2)throw Error('DT_INVALID');
- DTAccess.check(view,next,policy,actor,ctx.profile,actor===space);
+ if(DTAccess.check(view,next,policy,actor,ctx.profile,actor===space).length)throw Error('DT_DENIED');
  DTAccess.checkMoves(view,next,all,Object.keys(accounts));
  const merged=DTAccess.merge(db,view,next);
  if(!validModel(merged))throw Error('DT_INVALID');
@@ -2627,9 +2746,9 @@ async function accessRequest(req){
   const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
-   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':'dt_access_gateway'),{method:'POST',redirect:'error',
+   const res=await fetch(url+'/rest/v1/rpc/'+(action==='codex'?'dt_codex':action==='proposals'?'dt_proposals':'dt_access_gateway'),{method:'POST',redirect:'error',
     headers:{apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'},
-    body:JSON.stringify(action==='codex'?{actor,space,...args}:{actor,space,action,...args})});
+    body:JSON.stringify(action==='codex'||action==='proposals'?{actor,space,...args}:{actor,space,action,...args})});
    const data=await res.json();
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;

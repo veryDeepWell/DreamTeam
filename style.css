@@ -2875,11 +2875,22 @@ dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100%
 #invite-inbox .auth-hint{margin-top:4px}
 #sync-panel [data-codex-options]{display:grid;gap:12px;margin:12px 0}
 #sync-panel [data-codex-options] p{margin:0}
-#sync-panel .codex-diff small{display:block;color:var(--muted);margin:12px 0 4px}
-#sync-panel .codex-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;line-height:1.55;margin:0 0 12px;border-left:3px solid var(--line)}
-#sync-panel .codex-diff pre:last-of-type{border-color:var(--lime)}
+.proposal-list .codex-diff small{display:block;color:var(--muted);margin:12px 0 4px}
+.proposal-list .codex-diff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;line-height:1.55;margin:0 0 12px;border-left:3px solid var(--line)}
+.proposal-list .codex-diff pre:last-of-type{border-color:var(--lime)}
 #sync-panel [data-codex-queue]:not(:empty){margin-bottom:18px}
 @media(max-width:600px){.topbar .inbox-open{padding:6px;min-width:36px}.top-actions{gap:4px}.field-row{flex-wrap:wrap}}
 .personal-sections{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px}
 .personal-sections summary{color:var(--lime);cursor:pointer}
 .personal-sections p{margin:12px 0;color:var(--muted)}
+
+.proposal-bar,.proposal-actions,.proposal-list summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.proposal-bar{margin:0 0 18px}
+.proposal-bar select{width:auto;max-width:100%}
+.proposal-list{max-width:960px}
+.proposal-list summary{cursor:pointer}
+.proposal-list summary::before{content:'▸';color:var(--lime)}
+.proposal-list details[open] summary::before{content:'▾'}
+.proposal-list time{color:var(--muted);margin-left:auto;font-size:12px}
+.proposal-list section{border-top:1px solid var(--line);margin:14px 0;padding-top:14px}
+.proposal-list pre{padding:8px 12px;background:var(--bg);font:inherit}

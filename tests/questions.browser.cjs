@@ -25,11 +25,25 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.reload();await ready(page);
  await page.waitForSelector('[name=order]');
  assert.equal(await page.inputValue('[name=order]'),'direct');
- await page.selectOption('[name=target]','mine');await page.click('[data-qa=show]');
+ const filters={query:'Where',target:'mine',author:'self',object:'note-a',status:'Открыт',order:'direct'};
+ for(const [name,value] of Object.entries(filters)){
+  const field=page.locator('.qa-filters [name='+name+']');
+  if(name==='query')await field.fill(value);else await field.selectOption(value);
+ }
+ const verifyFilters=async()=>{for(const [name,value] of Object.entries(filters))assert.equal(await page.inputValue('#tool-page [name='+name+']'),value);};
+ await page.click('[data-qa=show]');await page.waitForSelector('.qa-card');await verifyFilters();
+ await page.click('[data-qa=list]');await page.waitForSelector('.qa-card',{state:'hidden'});await verifyFilters();
+ await page.click('[data-qa=show]');
  for(const text of ['South','North']){
   await page.fill('.qa-card textarea',text);await page.click('.qa-card button.primary');await page.waitForSelector('article.focused:has-text("'+text+'")');
  }
+ await verifyFilters();
+ assert.equal(await page.locator('#qa-results [data-q]').count(),0);
  const answer=page.url();assert.equal(await page.locator('[data-choose]').count(),0);
+ await page.click('[data-qa=list]');await page.click('[data-clear-questions]');
+ assert.equal(await page.inputValue('[name=order]'),'direct');
+ await page.waitForSelector('#qa-results [data-q]');
+ await page.goto(answer);
  await page.evaluate(()=>sessionStorage.setItem('dt-profile','self'));await page.reload();await ready(page);
  await page.click('article.focused [data-choose]');await page.waitForSelector('article.chosen:has-text("North")');
 

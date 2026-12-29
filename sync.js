@@ -583,7 +583,7 @@ async function codexPanel(panel){
    queue.innerHTML='';
    options.innerHTML=`${grant?`<p>${active?'Подключён':'Истёк'} · ${e(label||'Роль недоступна')} · ${grant.suggest?'С предложениями':'Чтение'} · до ${new Date(grant.expires).toLocaleDateString('ru-RU')}</p>`:''}
     ${roles.length?select('codexRole','Роль Codex',roles.map(r=>[r.id,r.name]),label?grant.role:roles[0].id):'<p>Нужна роль с чтением проекта без прав администратора.</p>'}
-    <p class="muted">Codex увидит только то, что разрешено и вам, и выбранной роли. Изменения требуют вашего подтверждения.</p>
+    <p class="muted">Codex увидит только то, что разрешено и вам, и выбранной роли. Правки проверяются в «Предложениях» проекта.</p>
     <label class="check"><input type="checkbox" data-suggest ${grant?.suggest?'checked':''}>Предлагать правки в пределах роли</label>
     <div class="detail-tools">${roles.length?`<button class="btn primary" data-mcp="issue">${grant?'Заменить ключ':'Создать ключ'}</button>`:''}
     ${grant?'<button class="btn" data-mcp="revoke">Отозвать ключ</button>':''}</div>`;
@@ -603,32 +603,8 @@ async function codexPanel(panel){
     }catch(err){status.textContent=cloudMessage(err);}
     finally{b.disabled=false;picker.disabled=false;}
    };
-   if(!active||!grant.suggest)return;
-   const args={project:pid,role:grant.role};
-   queue.innerHTML='<p>Проверяем предложения…</p>';
-   try{
-    const rows=await api('queue',args);
-    if(generation!==current)return;
-    const kinds={answer:'Ответ на вопрос',task_title:'Заголовок задачи',task_body:'Описание задачи',document_block:'Текст блока документа'};
-    queue.innerHTML=`<div class="account-line"><b>Предложения · ${rows.length}</b><button class="btn" data-refresh-queue>Обновить</button></div>`+rows.map(({stale,change:c},i)=>`<article class="codex-diff">
-     ${stale?'Объект или права изменились. Запросите новое предложение.':`<b>${kinds[c.kind]} · ${e(c.title)}${c.kind==='document_block'?' · блок '+(c.block+1):''}</b>
-      <small>${c.kind==='answer'?'Вопрос':'Было'}</small><pre>${e(c.before||'—')}</pre>
-      <small>${c.kind==='answer'?'Ответ от вашего имени':'Станет'}</small><pre>${e(c.text)}</pre>
-      <button class="btn primary" data-approve="${i}">Принять</button>`}
-     <button class="btn" data-reject-change="${i}">Отклонить</button></article>`).join('');
-    find('[data-refresh-queue]').onclick=draw;
-    for(const b of queue.querySelectorAll('[data-approve],[data-reject-change]'))b.onclick=async()=>{
-     const accept=b.hasAttribute('data-approve'),row=rows[b.dataset.approve??b.dataset.rejectChange];
-     if(accept&&(syncRunning||syncConflict||syncPending||workspaceRevision!==syncClean))return notify('Сначала завершите синхронизацию.');
-     if(accept&&!confirm('Применить эту правку в проекте «'+picker.selectedOptions[0].textContent+'»?'))return;
-     b.disabled=true;
-     try{
-      await api(accept?'approve':'reject',{...args,ticket:row.id});
-      if(accept)syncSchedule(0);
-      if(generation===current)await draw();
-     }catch(err){notify(cloudMessage(err));b.disabled=false;}
-    };
-   }catch(err){if(generation===current)queue.textContent=cloudMessage(err);}
+   queue.innerHTML='<button class="btn" type="button" data-open-proposals>Перейти к предложениям проекта</button>';
+   find('[data-open-proposals]').onclick=()=>{dismiss();goPage('#/'+pid+'/@/proposals');};
   }
   picker.onchange=()=>{secret.hidden=true;field.value='';status.textContent='';draw();};
   await draw();

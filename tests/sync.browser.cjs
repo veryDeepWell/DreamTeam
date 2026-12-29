@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex','proposals'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  phoneBrowser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):browser;
@@ -39,7 +39,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
     try{
      json=await accessAction(user.id,input,(action,a={})=>pg.transaction(async tx=>{
       await tx.exec('set local role service_role');
-      if(action==='codex')return (await tx.query('select public.dt_codex($1,$2,$3,$4) v',[user.id,input.space,a.op,JSON.stringify(a.opts)])).rows[0].v;
+      if(['codex','proposals'].includes(action))return (await tx.query('select public.dt_'+action+'($1,$2,$3,$4) v',[user.id,input.space,a.op,JSON.stringify(a.opts)])).rows[0].v;
       return (await tx.query('select public.dt_access_gateway($1,$2,$3,$4,$5,$6,$7,$8) v',[user.id,input.space,action,a.epoch||0,a.expected||0,a.keys||[],JSON.stringify(a.chunks||{}),JSON.stringify(a.policy||null)])).rows[0].v;
      }),true,credential);
     }catch(error){status=403;json={code:error.message};console.log('access',error.message);}
@@ -138,10 +138,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   return r.json();
  });
  assert.equal(suggested.status,'pending');
- await page.click('[data-refresh-queue]');
- await page.waitForSelector('.codex-diff:has-text("Review me")');
- assert.equal(await page.evaluate(()=>db.projects[0].questions[0].answers.length),0);
- await page.click('[data-reject-change]');await page.waitForSelector('.codex-diff',{state:'detached'});
+
  await page.locator('summary').filter({hasText:'локальный сервер Windows'}).click();
  const [download]=await Promise.all([page.waitForEvent('download'),page.click('[data-download-codex]')]);
  assert.equal(download.suggestedFilename(),'DreamTeam-Codex.ps1');
@@ -150,6 +147,13 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.ok(!installer.includes(await page.inputValue('[data-key-value]')));
  assert.ok(!installer.includes('test-access'));
  assert.ok((await page.locator('#sync-panel code').allTextContents()).includes('.\\DreamTeam-Codex.ps1'));
+ await page.click('[data-open-proposals]');
+ await page.click('.proposal-list summary');
+ await page.waitForSelector('.codex-diff:has-text("Review me")');
+ assert.equal(await page.evaluate(()=>db.projects[0].questions[0].answers.length),0);
+ page.once('dialog',d=>d.accept());
+ await page.click('[data-proposal-action=reject]');await page.waitForSelector('.codex-diff',{state:'detached'});
+ await page.click('[data-cloud-open]');await page.click('[data-account-tab=codex]');
  page.once('dialog',d=>d.accept());
  await page.click('[data-mcp=revoke]');
  await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
@@ -181,6 +185,26 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.click('[data-cloud-open]:visible');await peer.click('[data-sync-resolve]');await peer.check('#sync-conflicts [value=local]');await peer.click('#sync-conflicts button.primary');
  await peer.waitForFunction(()=>!syncConflict&&!syncRunning);await run(page);
  assert.equal(await page.evaluate(()=>db.notes[1].body),'left');
+ await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
+ await page.selectOption('[data-subject]','u:'+users[1]);
+ await page.selectOption('[data-rule="project.propose"]','1');
+ page.once('dialog',d=>d.accept());await page.click('[data-save-policy]');
+ await page.waitForFunction(()=>document.querySelector('[data-save-policy]')?.textContent==='Сохранить');
+ await page.keyboard.press('Escape');
+ await peer.evaluate(()=>syncSchedule(0));
+ await peer.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady&&syncLink?.access===2);
+ peer.once('dialog',d=>d.accept());
+ assert.equal(await peer.evaluate(()=>alter(d=>{d.notes[1].body='Human proposal';})),false);
+ assert.equal(await peer.evaluate(()=>db.notes[1].body),'left');
+ await peer.evaluate(()=>openProjectTool('proposals'));
+ await peer.click('.proposal-list summary');await peer.waitForSelector('[data-proposal-action=withdraw]');
+ await phoneCheck('proposal');
+ await page.evaluate(()=>openProjectTool('proposals'));
+ await page.click('[data-refresh-queue]');await page.click('.proposal-list summary');
+ await page.waitForSelector('.codex-diff:has-text("Human proposal")');
+ page.once('dialog',d=>d.accept());await page.click('[data-proposal-action=accept]');
+ await page.waitForFunction(()=>db.notes[1].body==='Human proposal');
+ await run(peer);assert.equal(await peer.evaluate(()=>db.notes[1].body),'Human proposal');
  await page.click('[data-cloud-open]');await page.click('[data-account-tab=team]');page.once('dialog',d=>d.accept());await page.click('[data-revoke]');await page.waitForSelector('[data-revoke]',{state:'detached'});await page.waitForSelector('#sync-grant');
  await peer.evaluate(()=>syncSchedule(0));await peer.waitForSelector('[data-create-space]');
  assert.equal(await peer.evaluate(()=>db.notes.some(n=>n.id==='one')),false);

@@ -50,11 +50,16 @@ async function alter(fn,replacement=false,reviewOnly=false){
    if(reviewOnly){fn(next,info);return payload;}
    const guarded=syncLink?.access?structuredClone(next):null;
    const prior=replacement?null:reviewSnapshot(next);
-   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(guarded)DTAccess.check(guarded,next,accessMine,syncLink.user,syncLink.profile,syncLink.user===syncLink.owner);if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
+   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(guarded){
+    const restricted=DTAccess.check(guarded,next,accessMine,syncLink.user,syncLink.profile,syncLink.user===syncLink.owner);
+    if(restricted.length)stageProposal(guarded,next,restricted);
+   }if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
   },{allowDamaged:replacement});
   if(syncLink)syncDirty();
   if(record.revision>=workspaceRevision){db=next;reviewJournal=record.review;workspaceRevision=record.revision;damaged=false;workspaceStorageError='';readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));}return true;
- }catch(error){notify(error.name==='QuotaExceededError'?'Недостаточно места в локальной базе браузера. Изменение не сохранено; экспортируйте JSON или освободите место на устройстве.':error.message);return false;}
+ }catch(error){
+  if(error.proposal)return sendProposal(error.proposal);
+  notify(error.name==='QuotaExceededError'?'Недостаточно места в локальной базе браузера. Изменение не сохранено; экспортируйте JSON или освободите место на устройстве.':error.message);return false;}
 }
 function readRoute(){
  const [path,query='']=location.hash.replace(/^#/,'').split('?');
