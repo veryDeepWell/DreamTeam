@@ -10,7 +10,7 @@ const projectEditTypes={
  event:['title body day time endDay endTime allDay timeZone location participants reminders links properties','create update archive'],
  message:['body channelId replyTo','create update'],
  file:['title links properties','update archive'],
- question:['title body audience to due links','create update reply choose'],
+ question:['title body audience to due links','create update reply choose archive'],
  decision:['title body reason options revisit members links','create update transition'],
  term:['title definition body domain aliases tags links owner','create update'],
  test:['title body method condition owner due state evidence result source mode spec links','create update trial'],
@@ -46,7 +46,8 @@ function projectRows(view,p,kind){
  if(kind==='folder')return folders;
  if(Object.hasOwn(collections,kind))return view[collections[kind]].filter(x=>isActive(x)&&fids.has(x.folder));
  if(['test','risk'].includes(kind))return (p.assessments||[]).filter(x=>x.kind===(kind==='risk'?'risk':'assumption'));
- if(['term','question','decision'].includes(kind))return p[{term:'glossary',question:'questions',decision:'decisions'}[kind]]||[];
+ if(kind==='question')return (p.questions||[]).filter(isActive);
+ if(['term','decision'].includes(kind))return p[kind==='term'?'glossary':'decisions']||[];
  return folders.flatMap(f=>{
   const rows=kind==='node'?f.graph?.nodes:kind==='edge'?f.graph?.edges:kind==='form'?f.reportForms:f.reports;
   return (rows||[]).filter(isActive).map(x=>({...x,folder:f.id}));
@@ -154,6 +155,10 @@ function projectEditPlan({db,mine,view,actor,p,bot,profile,change,stored}){
   }
   const insert=(list,defaults)=>{const x={...defaults,...v,id:fresh()};list.push(x);return x;};
   if(op==='archive'){
+   if(kind==='question'){
+    setQuestionArchived(project,id,true,old.lifecycleRev||0,timestamp);
+    continue;
+   }
    if(kind==='note'){
     projectGuard(!canvasEffectiveFlag(next,old,'locked'));
     boardFolders.add(fid);

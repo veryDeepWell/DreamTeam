@@ -89,7 +89,7 @@ function projectHome(){
  const p=project,{folders,done,count,tasks}=projectStats(p),people=projectParticipants(p,reviewObjects(db));
  const since=new Date(nearDay(-6)+'T00:00:00').getTime();
  const changes=reviewRows(db,reviewJournal,currentUser,p.id).filter(r=>r.event.at>=since&&!r.muted);
- const records={proposals:'→',review:changes.length,questions:p.questions?.length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
+ const records={proposals:'→',review:changes.length,questions:p.questions?.filter(isActive).length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
  const recent=changes.slice(0,6).map(r=>`<button class="home-change" data-home-event="${r.event.id}">${avatar(r.event.actor,true)}<span><b>${e(labelOf(r.item))}</b><small>${e(person(r.event.actor).name)} · ${e(r.event.changes.join(' · '))}</small></span><time>${e(dayName(r.event.at))}</time></button>`).join('');
  const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');
@@ -111,7 +111,7 @@ function personHome(){
  const involved=syncLink&&who.id===currentUser?db.projects.filter(isActive):db.projects.filter(p=>projectParticipants(p,objects).includes(who.id));
  const cards=involved.map(p=>{
   const {tasks,folders}=projectStats(p),mine=tasks.filter(t=>t.owner===who.id),open=mine.filter(t=>!taskCompleted(db,t));
-  const questions=(p.questions||[]).filter(q=>q.to===who.id&&!questionChoice(q));
+  const questions=(p.questions||[]).filter(q=>isActive(q)&&q.to===who.id&&!questionChoice(q));
   return `<section class="home-panel"><div class="home-heading"><button class="home-project" data-act="project" ${did(p.id)}>${icon('box',18)}${e(p.title)}${icon('chevron',15)}</button></div>
   <p class="home-description">${e(p.description)}</p><p class="muted">Папок · ${folders.length} &nbsp; Задач в работе · ${open.length} &nbsp; Открытых вопросов · ${questions.length}</p>
   ${open.slice(0,4).map(t=>`<button class="related" data-act="open" ${did(t.id)}>${icon('circle',14)}${e(t.title)}</button>`).join('')}

@@ -3,6 +3,7 @@ const questionTarget=q=>q.audience==='team'?'Вся команда':q.audience==
 const questionDate=x=>new Date(x.at).toLocaleString('ru-RU');
 const questionKey=q=>['dt.questions',db.settings?.navigationScopeId||'local',project.id,currentUser,q.id].join('.');
 function questionUnread(q){
+ if(!isActive(q))return false;
  let read=0;try{read=Number(localStorage.getItem(questionKey(q)))||0;}catch{}
  if(q.owner===currentUser)return q.answers.some((a,i)=>a.owner!==currentUser&&i+2>read);
  return !read&&(q.audience==='team'||q.to===currentUser);
@@ -31,7 +32,7 @@ function questionList(){
  const links=[...new Set(rows.flatMap(q=>q.links))].map(id=>[id,questionLabel(id)]);
  mountTool(`<div class="detail-tools"><button class="btn primary" data-qa="new">Задать вопрос</button><button type="button" class="btn" data-clear-questions hidden>Сбросить фильтры</button></div>
  <div class="qa-filters"><label>Поиск<input name="query" type="search" placeholder="Вопрос или ответ"></label>
- ${select('status','Статус',[['','Все'],...['Открыт','Есть ответ','Решён'].map(x=>[x,x])],'')}
+ ${select('status','Статус',[['','Все активные'],...['Открыт','Есть ответ','Решён','Архив'].map(x=>[x,x])],'')}
  ${select('target','Адресат',[['','Все'],['mine','Мне'],...questionOptions()],'')}
  ${select('author','Автор',[['','Все'],...people],'')}
  ${select('object','Связь',[['','Все объекты'],...links],'')}
@@ -51,7 +52,7 @@ function questionList(){
   const term=query.trim().toLowerCase();
   clear.hidden=!Object.values(values).some(Boolean);
   if(clear.hidden)questionFilters.delete(orderKey);else questionFilters.set(orderKey,values);
-  const matches=rows.filter(q=>(!status||questionStatus(q)===status)&&(!author||q.owner===author)&&(!object||q.links.includes(object))&&
+  const matches=rows.filter(q=>(status?questionStatus(q)===status:isActive(q))&&(!author||q.owner===author)&&(!object||q.links.includes(object))&&
    (!target||(target==='mine'?q.to===currentUser:target===(q.to?'@'+q.to:q.audience)))&&
    (!term||q.title.toLowerCase().includes(term)||q.body.toLowerCase().includes(term)||q.answers.some(a=>a.text.toLowerCase().includes(term))));
   $('#qa-results').innerHTML=questionRows(filters.querySelector('[name=order]').value==='direct'?matches:matches.reverse())||'<p class="muted">Вопросов нет</p>';
@@ -101,16 +102,28 @@ function openQuestionRoute(){
  const selected=questionChoice(q),target=makeFolderTargetPlan(db,project.id);
  const copy=id=>`<button class="btn" type="button" data-qa="copy" data-q="${q.id}" data-answer="${id}">${icon('link',14)} Ссылка на ${id?'ответ':'вопрос'}</button>`;
  const answers=[...q.answers].sort((a,b)=>Number(b.id===selected)-Number(a.id===selected));
- modal('questions-detail','Вопрос',`<div class="detail-tools"><button class="btn" data-qa="list">Все вопросы</button>${reviewWatchButton(reviewKey('question',q.id,project.id))}${copy('')}</div>
+ const archived=!!q.archivedAt;
+ modal('questions-detail','Вопрос',`<div class="detail-tools"><button class="btn" data-qa="list">Все вопросы</button>${reviewWatchButton(reviewKey('question',q.id,project.id))}${copy('')}<button class="btn" data-question-archive="${archived?'restore':'archive'}">${archived?'Вернуть из архива':'В архив'}</button></div>
  <div class="qa-card"><small>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · ${questionDate(q)} ${q.due?'· до '+q.due:''}</small>
  <h3>${e(q.title)}</h3><p>${e(q.body)}</p>${linksHtml(q.links)}${decisionQuestionTools(q)}
  ${answers.map(a=>`<article id="qa-${a.id}" class="${a.id===selected?'chosen':''} ${a.id===focus?'focused':''}">
  <b>${a.id===selected?'✓ Решение · ':''}${e(person(a.owner).name)}</b> <small>${questionDate(a)}</small><p>${e(a.text)}</p>
- <div class="detail-tools">${copy(a.id)}${currentUser===q.owner?`<button class="btn" data-choose="${a.id===selected?'':a.id}">${a.id===selected?'Снять выбор':'Выбрать ответ'}</button>`:''}</div></article>`).join('')}
+ <div class="detail-tools">${copy(a.id)}${!archived&&currentUser===q.owner?`<button class="btn" data-choose="${a.id===selected?'':a.id}">${a.id===selected?'Снять выбор':'Выбрать ответ'}</button>`:''}</div></article>`).join('')}
  ${q.history.length?`<details><summary>История решения</summary>${q.history.map(h=>`<p>${questionDate(h)} · ${e(person(h.owner).name)} · ${h.answer?'Выбран ответ «'+e(q.answers.find(a=>a.id===h.answer).text)+'»':'Выбор снят'}</p>`).join('')}</details>`:''}
- <form data-question-form="reply"><label>Ваш ответ<textarea name="text" rows="3" maxlength="8000" required></textarea></label><button class="btn primary">Ответить</button></form></div>`,true);
+ ${archived?'<p class="muted">Вопрос в архиве. Верните его, чтобы продолжить обсуждение.</p>':'<form data-question-form="reply"><label>Ваш ответ<textarea name="text" rows="3" maxlength="8000" required></textarea></label><button class="btn primary">Ответить</button></form>'}</div>`,true);
+ const toggle=dlg.querySelector('[data-question-archive]');
+ toggle.onclick=async()=>{
+  if(!archived&&!confirm('Перенести вопрос в архив? Ответы и ссылки сохранятся.'))return;
+  toggle.disabled=true;
+  const ok=await alter(d=>{
+   validateFolderTarget(d,target);
+   setQuestionArchived(d.projects.find(p=>p.id===target.project),id,!archived,q.lifecycleRev||0);
+  });
+  toggle.disabled=false;
+  if(ok&&toggle.isConnected&&dlg.open){render();openQuestionRoute();}
+ };
  const form=dlg.querySelector('form');
- form.onsubmit=ev=>{ev.preventDefault();questionSave(form,target,'reply',{id,text:form.elements.text.value});};
+ if(form)form.onsubmit=ev=>{ev.preventDefault();questionSave(form,target,'reply',{id,text:form.elements.text.value});};
  for(const b of dlg.querySelectorAll('[data-choose]'))b.onclick=()=>questionSave(form,target,'choose',{id,answer:b.dataset.choose,revision:q.history.length});
  if(focus)document.getElementById('qa-'+focus).scrollIntoView({block:'center'});
  return true;

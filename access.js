@@ -182,6 +182,14 @@ const DTAccess=(()=>{
     if(projectTools.includes(k)){
      need(get(x.id),toolRight(k)+'.read');
      need(get(x.id),toolRight(k)+'.edit');
+     if(k==='questions'){
+      const prior=new Map((x.questions||[]).map(q=>[q.id,q]));
+      for(const q of y.questions||[]){
+       const prev=prior.get(q.id);
+       if(prev?.archivedAt!==q.archivedAt)need(get(x.id),'item.archive');
+       if(prev?.archivedAt&&q.archivedAt)requireRule(equal(prev,q),'Сначала верните вопрос из архива.');
+      }
+     }
      const old=new Set((x[k]||[]).map(t=>t.id)),next=new Set((y[k]||[]).map(t=>t.id));
      if([...old].some(id=>!next.has(id)))need(get(x.id),'item.delete');
      if([...next].some(id=>!old.has(id)))need(get(x.id),'item.create');

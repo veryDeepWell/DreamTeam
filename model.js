@@ -238,7 +238,7 @@ function validQuestions(p,owned,day){
  const text=(x,max)=>typeof x==='string'&&x.trim()&&x.length<=max;
  const stamp=x=>owned(x.owner)&&Number.isSafeInteger(x.at)&&x.at>0&&x.at<=8640000000000000;
  return Array.isArray(p.questions)&&p.questions.every(q=>{
-  if(!q||!unique(q.id)||!stamp(q)||!text(q.title,200)||typeof q.body!=='string'||q.body.length>8000||
+  if(!q||!validLifeMetadata(q)||!unique(q.id)||!stamp(q)||!text(q.title,200)||typeof q.body!=='string'||q.body.length>8000||
    !['project','team','person'].includes(q.audience)||(q.audience==='person'?!owned(q.to):q.to!=='')||
    !(q.due===''||day(q.due))||!Array.isArray(q.links)||!q.links.every(id)||new Set(q.links).size!==q.links.length)return false;
   const answers=new Set();
@@ -251,7 +251,15 @@ function validQuestions(p,owned,day){
  });
 }
 function questionChoice(q){return q.history.at(-1)?.answer||'';}
-function questionStatus(q){return questionChoice(q)?'Решён':q.answers.length?'Есть ответ':'Открыт';}
+function questionStatus(q){return q.archivedAt?'Архив':questionChoice(q)?'Решён':q.answers.length?'Есть ответ':'Открыт';}
+// Question IDs are scoped to a project, unlike objects handled by lifeLookup.
+function setQuestionArchived(p,id,archive,expected,now=Date.now()){
+ const q=p.questions?.find(x=>x.id===id);
+ if(!q||q.deletedAt||!!q.archivedAt===archive||(q.lifecycleRev||0)!==expected)throw Error('Состояние вопроса изменилось. Откройте его заново.');
+ if(archive)q.archivedAt=now;else delete q.archivedAt;
+ q.lifecycleRev=expected+1;
+ return q;
+}
 function changeQuestion(d,pid,actor,action,data){
  const p=requireActive(d.projects.find(x=>x.id===pid)),at=Date.now(),owner=actor;
  if(!d.people.some(x=>x.id===actor))throw Error('Профиль недоступен.');
@@ -265,7 +273,7 @@ function changeQuestion(d,pid,actor,action,data){
   if(!validQuestions({questions:[q]},v=>d.people.some(x=>x.id===v),v=>/^\d{4}-\d\d-\d\d$/.test(v)&&isoDay(new Date(v+'T12:00:00'))===v))throw Error('Проверьте вопрос, адресата и срок.');
   (p.questions??=[]).push(q);return q;
  }
- const q=p.questions?.find(x=>x.id===data.id);
+ const q=p.questions?.find(x=>x.id===data.id&&isActive(x));
  if(!q)throw Error('Вопрос недоступен.');
  if(action==='reply'){
   if(!data.text?.trim()||data.text.length>8000)throw Error('Введите ответ до 8000 символов.');

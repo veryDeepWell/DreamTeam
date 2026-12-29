@@ -240,7 +240,7 @@ function validQuestions(p,owned,day){
  const text=(x,max)=>typeof x==='string'&&x.trim()&&x.length<=max;
  const stamp=x=>owned(x.owner)&&Number.isSafeInteger(x.at)&&x.at>0&&x.at<=8640000000000000;
  return Array.isArray(p.questions)&&p.questions.every(q=>{
-  if(!q||!unique(q.id)||!stamp(q)||!text(q.title,200)||typeof q.body!=='string'||q.body.length>8000||
+  if(!q||!validLifeMetadata(q)||!unique(q.id)||!stamp(q)||!text(q.title,200)||typeof q.body!=='string'||q.body.length>8000||
    !['project','team','person'].includes(q.audience)||(q.audience==='person'?!owned(q.to):q.to!=='')||
    !(q.due===''||day(q.due))||!Array.isArray(q.links)||!q.links.every(id)||new Set(q.links).size!==q.links.length)return false;
   const answers=new Set();
@@ -253,7 +253,15 @@ function validQuestions(p,owned,day){
  });
 }
 function questionChoice(q){return q.history.at(-1)?.answer||'';}
-function questionStatus(q){return questionChoice(q)?'Решён':q.answers.length?'Есть ответ':'Открыт';}
+function questionStatus(q){return q.archivedAt?'Архив':questionChoice(q)?'Решён':q.answers.length?'Есть ответ':'Открыт';}
+// Question IDs are scoped to a project, unlike objects handled by lifeLookup.
+function setQuestionArchived(p,id,archive,expected,now=Date.now()){
+ const q=p.questions?.find(x=>x.id===id);
+ if(!q||q.deletedAt||!!q.archivedAt===archive||(q.lifecycleRev||0)!==expected)throw Error('Состояние вопроса изменилось. Откройте его заново.');
+ if(archive)q.archivedAt=now;else delete q.archivedAt;
+ q.lifecycleRev=expected+1;
+ return q;
+}
 function changeQuestion(d,pid,actor,action,data){
  const p=requireActive(d.projects.find(x=>x.id===pid)),at=Date.now(),owner=actor;
  if(!d.people.some(x=>x.id===actor))throw Error('Профиль недоступен.');
@@ -267,7 +275,7 @@ function changeQuestion(d,pid,actor,action,data){
   if(!validQuestions({questions:[q]},v=>d.people.some(x=>x.id===v),v=>/^\d{4}-\d\d-\d\d$/.test(v)&&isoDay(new Date(v+'T12:00:00'))===v))throw Error('Проверьте вопрос, адресата и срок.');
   (p.questions??=[]).push(q);return q;
  }
- const q=p.questions?.find(x=>x.id===data.id);
+ const q=p.questions?.find(x=>x.id===data.id&&isActive(x));
  if(!q)throw Error('Вопрос недоступен.');
  if(action==='reply'){
   if(!data.text?.trim()||data.text.length>8000)throw Error('Введите ответ до 8000 символов.');
@@ -2165,6 +2173,14 @@ const DTAccess=(()=>{
     if(projectTools.includes(k)){
      need(get(x.id),toolRight(k)+'.read');
      need(get(x.id),toolRight(k)+'.edit');
+     if(k==='questions'){
+      const prior=new Map((x.questions||[]).map(q=>[q.id,q]));
+      for(const q of y.questions||[]){
+       const prev=prior.get(q.id);
+       if(prev?.archivedAt!==q.archivedAt)need(get(x.id),'item.archive');
+       if(prev?.archivedAt&&q.archivedAt)requireRule(equal(prev,q),'Сначала верните вопрос из архива.');
+      }
+     }
      const old=new Set((x[k]||[]).map(t=>t.id)),next=new Set((y[k]||[]).map(t=>t.id));
      if([...old].some(id=>!next.has(id)))need(get(x.id),'item.delete');
      if([...next].some(id=>!old.has(id)))need(get(x.id),'item.create');
@@ -2412,7 +2428,7 @@ const projectEditTypes={
  event:['title body day time endDay endTime allDay timeZone location participants reminders links properties','create update archive'],
  message:['body channelId replyTo','create update'],
  file:['title links properties','update archive'],
- question:['title body audience to due links','create update reply choose'],
+ question:['title body audience to due links','create update reply choose archive'],
  decision:['title body reason options revisit members links','create update transition'],
  term:['title definition body domain aliases tags links owner','create update'],
  test:['title body method condition owner due state evidence result source mode spec links','create update trial'],
@@ -2448,7 +2464,8 @@ function projectRows(view,p,kind){
  if(kind==='folder')return folders;
  if(Object.hasOwn(collections,kind))return view[collections[kind]].filter(x=>isActive(x)&&fids.has(x.folder));
  if(['test','risk'].includes(kind))return (p.assessments||[]).filter(x=>x.kind===(kind==='risk'?'risk':'assumption'));
- if(['term','question','decision'].includes(kind))return p[{term:'glossary',question:'questions',decision:'decisions'}[kind]]||[];
+ if(kind==='question')return (p.questions||[]).filter(isActive);
+ if(['term','decision'].includes(kind))return p[kind==='term'?'glossary':'decisions']||[];
  return folders.flatMap(f=>{
   const rows=kind==='node'?f.graph?.nodes:kind==='edge'?f.graph?.edges:kind==='form'?f.reportForms:f.reports;
   return (rows||[]).filter(isActive).map(x=>({...x,folder:f.id}));
@@ -2556,6 +2573,10 @@ function projectEditPlan({db,mine,view,actor,p,bot,profile,change,stored}){
   }
   const insert=(list,defaults)=>{const x={...defaults,...v,id:fresh()};list.push(x);return x;};
   if(op==='archive'){
+   if(kind==='question'){
+    setQuestionArchived(project,id,true,old.lifecycleRev||0,timestamp);
+    continue;
+   }
    if(kind==='note'){
     projectGuard(!canvasEffectiveFlag(next,old,'locked'));
     boardFolders.add(fid);
