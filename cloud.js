@@ -5,7 +5,18 @@ const cloudPublicKey='sb_publishable_R8sPOCA1s8i7PSJkgYV_Nw_qBQM5J7u';
 let cloudAuth,cloudBusy=false;
 // Keep the isolated development fixtures available to the local browser suite.
 const cloudOnly=location.protocol!=='file:'&&(location.hostname!=='127.0.0.1'||location.search.includes('online'));
-let cloudEmail='';
+let cloudEmail='',cloudDisplay='';
+function inviteRpc(user,action,options={}){
+ return cloudRpc(user,action,options,'invites');
+}
+async function copyAccountValue(value,button){
+ try{
+  await navigator.clipboard.writeText(value);
+  const label=button.textContent;
+  button.textContent='Скопировано';
+  setTimeout(()=>button.textContent=label,1800);
+ }catch{notify('Не удалось скопировать. Выделите текст и нажмите Ctrl+C.');}
+}
 
 function accountScreen(title,body){
  const root=$('#app');
@@ -20,17 +31,19 @@ function accountForm(register=false,email='',message=''){
  ${register?'<label>Ваше имя<input name="display" autocomplete="name" maxlength="100" required></label>':''}
  <label>Электронная почта<input type="email" name="email" value="${e(email)}" required autocomplete="email"></label>
  <label>Пароль<input type="password" name="password" required autocomplete="${register?'new-password':'current-password'}" ${register?'minlength="6" placeholder="Минимум 6 символов"':''}></label>
+ <label class="show-password"><input type="checkbox" data-show-password>Показать пароль</label>
  <button class="btn primary">${register?'Создать аккаунт':'Войти'}</button></form>
  <button type="button" class="btn" data-toggle-auth>${register?'Уже есть аккаунт? Войти':'Зарегистрироваться'}</button>`);
  status.textContent=message;
  const form=$('#cloud-login'),toggle=$('[data-toggle-auth]');
+ form.querySelector('[data-show-password]').onchange=ev=>form.elements.password.type=ev.target.checked?'text':'password';
  toggle.onclick=()=>accountForm(!register,form.elements.email.value);
  form.onsubmit=async ev=>{
   ev.preventDefault();ev.stopPropagation();
   const credentials={email:form.elements.email.value.trim(),password:form.elements.password.value};
   if(register){
    const name=form.elements.display.value.trim();
-   if(!name){status.textContent='Укажите имя.';return;}
+   if(!name||name==='Я'){status.textContent='Укажите имя, которое увидят коллеги.';return;}
    credentials.options={data:{display_name:name}};
   }
   toggle.disabled=form.querySelector('button').disabled=true;
@@ -53,14 +66,18 @@ async function accountStart(choose=false){
   const {id:user,email,user_metadata}=data.session.user;
   const rpc=(action,args)=>cloudRpc(user,action,args);
   const [head,teams]=await Promise.all([rpc('head'),cloudRpc(user,'list',{},true)]);
+  let invites=[],inviteError='';
+  try{invites=await inviteRpc(user,'inbox');}catch(err){inviteError=cloudMessage(err);}
   const spaces=teams.map(t=>({title:t.title,link:{user,owner:t.owner,profile:t.profile}}));
   const own={user,owner:user,profile:'self'};
   if(head.revision)spaces.unshift({title:'Мои проекты',link:own});
-  const note=accountScreen('Пространства',`<p class="muted">${e(email)}</p>
+  const note=accountScreen('Ваши пространства',`<p class="muted">${e(email)}</p>
+   ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>Редактирование всех проектов пространства</p>
+   <button class="btn primary" data-accept="${i}">Принять</button> <button class="btn" data-decline="${i}">Отклонить</button></section>`).join('')}
    ${spaces.map((s,i)=>`<button class="btn primary" data-space="${i}">${e(s.title)}</button>`).join('')}
    ${head.revision?'':'<button class="btn primary" data-create-space>Создать своё пространство</button>'}
    <button class="btn" data-refresh-spaces>Обновить список</button>
-   <details><summary>Присоединиться к команде</summary><p>Передайте владельцу код и обновите список после приглашения.</p><input aria-label="Код участника" readonly value="${e(user)}"></details>
+   <p class="muted">${e(inviteError||'Приглашения на вашу подтверждённую почту появятся здесь.')}</p>
    <button class="btn" data-account-out>Выйти</button>`);
   $('[data-refresh-spaces]').onclick=()=>accountStart(true);
   $('[data-account-out]').onclick=()=>accountExit(note);
@@ -70,7 +87,7 @@ async function accountStart(choose=false){
    try{
     if(create){
      const model=seed(),p=model.people[0];
-     p.name=(String(user_metadata?.display_name||'').trim()||email.split('@')[0]).slice(0,100);
+     p.name=(String(user_metadata?.display_name||'').trim()||'Я').slice(0,100);
      p.initials=initials(p.name);
      await cloudUpload(packWorkspace(model),head,rpc,text=>note.textContent=text);
     }
@@ -81,7 +98,16 @@ async function accountStart(choose=false){
   for(const b of document.querySelectorAll('[data-space]'))b.onclick=()=>connect(spaces[b.dataset.space].link,b);
   const create=$('[data-create-space]');
   if(create)create.onclick=()=>connect(own,create,true);
-  if(!choose&&spaces.length===1)await connect(spaces[0].link,$('[data-space]'));
+  for(const b of document.querySelectorAll('[data-accept],[data-decline]'))b.onclick=async()=>{
+   const accept=b.hasAttribute('data-accept'),ticket=invites[b.dataset.accept??b.dataset.decline].id;
+   b.disabled=true;
+   try{
+    const result=await inviteRpc(user,accept?'accept':'decline',{ticket});
+    if(accept)await connect({user,owner:result.owner,profile:result.profile},b);
+    else await accountStart(true);
+   }catch(err){note.textContent=cloudMessage(err);b.disabled=false;}
+  };
+  if(!choose&&!invites.length&&spaces.length===1)await connect(spaces[0].link,$('[data-space]'));
  }catch(err){
   const note=accountScreen('Не удалось открыть проекты','<button class="btn primary" data-retry>Повторить</button><button class="btn" data-account-out>Выйти</button>');
   note.textContent=cloudMessage(err);
@@ -107,12 +133,18 @@ async function cloudRpc(owner,action,args={},team=false){
  const {data:{session},error}=await cloudClient().getSession();
  if(error||!session||session.user.id!==owner)throw Error('Сеанс изменился. Войдите заново.');
  const keyRequest=action==='mcp-key';
- const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(keyRequest?'dt_mcp_key':team?'dt_team':'dt_workspace'),{
+ const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(keyRequest?'dt_mcp_key':team==='invites'?'dt_invites':team?'dt_team':'dt_workspace'),{
   method:'POST',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
   body:JSON.stringify(keyRequest?args:{action,...args}),signal:AbortSignal.timeout(60000)
  });
  if(!res.ok){
   const detail=await res.json().catch(()=>({}));
+  if(team==='invites'){
+   if(detail.code==='PGRST202'||res.status===404)throw Error('Для приглашений выполните supabase/invites.sql.');
+   if(detail.code==='23505')throw Error('Этот адрес или профиль уже связан с командой или приглашением.');
+   if(detail.message==='DT_INVALID')throw Error('Проверьте почту и профиль. Нельзя приглашать себя или действующего участника.');
+   if(detail.message==='DT_DENIED')throw Error('Приглашение недоступно. Обновите список.');
+  }
   if(keyRequest&&(detail.code==='PGRST202'||res.status===404))throw Error('Для подключения Codex выполните supabase/mcp.sql в SQL Editor.');
   if(team&&detail.message==='DT_DENIED')throw Error('Доступ к пространству отозван.');
   if(team&&detail.code==='23505')throw Error('ID аккаунта или профиль уже подключён.');

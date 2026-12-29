@@ -89,7 +89,7 @@ function syncSwitch(link){
 async function syncStartup(){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==syncLink.user){syncSwitch(null);throw Error('Повторите вход.');}
- cloudEmail=session.user.email;
+ cloudEmail=session.user.email;cloudDisplay=String(session.user.user_metadata?.display_name||'').slice(0,100);
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
  if(!base)throw Error('Не найдена точка синхронизации.');
  syncRemote=base.revision;syncClean=base.clean;
@@ -263,32 +263,182 @@ async function downloadCodexInstaller(){
  link.href=url;link.download='DreamTeam-Codex.ps1';link.click();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-async function syncPanel(){
+function accountTabs(tab){
+ return ['Профиль','Команда','Проекты','Codex'].map((title,i)=>{
+  const key=['profile','team','projects','codex'][i];
+  return `<button class="btn" type="button" data-account-tab="${key}" aria-pressed="${tab===key}">${title}</button>`;
+ }).join('');
+}
+function accountProjects(){
+ return `<div class="account-line"><h3>Проекты · ${db.projects.length}</h3><button class="btn primary" data-act="newproject">Создать проект</button></div>
+ ${db.projects.map(p=>`<button class="account-project" data-act="project" ${did(p.id)}>${icon('box',18)}<b>${e(p.title)}</b>${icon('chevron',15)}</button>`).join('')}
+ ${project?'<button class="btn" data-rename-project>Переименовать проект или папку</button>':''}`;
+}
+async function accountTeam(panel,own,user){
+ const slot=panel.querySelector('[data-sync-members]');
+ if(!own){
+  slot.innerHTML='<p>Приглашать и удалять редакторов может владелец пространства. Для приглашения в другую команду сообщите владельцу свою почту.</p>';
+  return;
+ }
+ const rpc=(action,args={})=>cloudRpc(user,action,args,true);
+ try{
+  const [members,sent]=await Promise.all([rpc('members'),inviteRpc(user,'sent')]);
+  const profiles=db.people.filter(x=>x.id!=='self'&&![...members,...sent].some(m=>m.profile===x.id));
+  const row=(name,caption,button)=>`<div class="account-line member-row"><div><b>${e(name)}</b><small>${e(caption)}</small></div>${button}</div>`;
+  slot.innerHTML=`<form id="sync-grant">
+   <h3>Пригласить в команду</h3>
+   <label>Электронная почта<input type="email" name="account" required maxlength="254" placeholder="name@example.com"></label>
+   ${select('profile','Участник',[['','Новый участник'],...profiles.map(x=>[x.id,x.name])],'')}
+   <label data-member-name>Имя в команде<input name="display" maxlength="100" required></label>
+   <p class="muted">Приглашение появится в DreamTeam после входа с этой почтой. Срок действия — 7 дней. Письмо не отправляется.</p>
+   <label class="check"><input type="checkbox" required>Разрешить редактирование всех проектов, включая файлы, архив и корзину</label>
+   <button class="btn primary">Создать приглашение</button><span role="status"></span></form>
+   <h3>Участники · ${members.length+1}</h3>
+   ${row(person('self').name,'Владелец','')}
+   ${members.map(m=>row(person(m.profile).name,'Редактор',`<button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button>`)).join('')}
+   ${sent.map(t=>row(t.email,'Ожидает ответа · '+person(t.profile).name,`<button class="btn" data-cancel-invite="${e(t.id)}">Отменить</button>`)).join('')}`;
+  for(const b of slot.querySelectorAll('[data-revoke],[data-cancel-invite]'))b.onclick=async()=>{
+   if(!confirm(b.dataset.revoke?'Отозвать доступ ко всему пространству? Скачанные данные останутся у участника.':'Отменить приглашение?'))return;
+   try{
+    if(b.dataset.revoke)await rpc('revoke',{member:b.dataset.revoke});
+    else await inviteRpc(user,'cancel',{ticket:b.dataset.cancelInvite});
+    if(panel.isConnected)syncPanel('team');
+   }catch(err){notify(cloudMessage(err));}
+  };
+  const form=slot.querySelector('form'),fields=form.elements,status=form.querySelector('[role=status]');
+  fields.profile.onchange=()=>{
+   fields.display.disabled=!!fields.profile.value;
+   form.querySelector('[data-member-name]').hidden=fields.display.disabled;
+  };
+  form.onsubmit=async ev=>{
+   ev.stopPropagation();ev.preventDefault();
+   const address=fields.account.value.trim().toLowerCase(),name=fields.display.value.trim();
+   if(address===cloudEmail.toLowerCase()){status.textContent='Вы уже владелец пространства.';return;}
+   if(!fields.profile.value&&(!name||name==='Я')){status.textContent='Введите имя участника.';return;}
+   const submit=form.querySelector('button');
+   submit.disabled=true;
+   try{
+    let profile=fields.profile.value;
+    if(!profile){
+     profile=uid();
+     if(!await alter(d=>d.people.push({id:profile,name,initials:initials(name),tone:'blue'})))return;
+     fields.profile.add(new Option(name,profile,true,true));fields.profile.onchange();
+     render();
+    }
+    status.textContent='Сохраняем профиль…';
+    if(!syncRunning)await syncRun();
+    if(workspaceRevision!==syncClean||syncConflict)throw Error('Дождитесь синхронизации и повторите приглашение.');
+    if(!db.people.some(p=>p.id===profile))throw Error('Профиль удалён. Откройте настройки заново.');
+    await inviteRpc(user,'invite',{address,person:profile,title:db.teamName.slice(0,150)});
+    if(panel.isConnected)syncPanel('team');
+   }catch(err){status.textContent=cloudMessage(err);}
+   finally{submit.disabled=false;}
+  };
+ }catch(err){slot.textContent=cloudMessage(err);}
+}
+async function syncPanel(tab='profile'){
  const {owner,user}=syncLink,own=owner===user;
- modal('sync','Облачное пространство',`<div id="sync-panel" class="qa-card">
- <strong>${e(db.teamName)} · ${own?'Владелец':'Редактор'}</strong>
- <p data-sync-status>${e(syncLabel)}</p><p data-sync-error>${e(syncRun.error||'')}</p>
- <div class="detail-tools"><button class="btn" data-sync-now>Проверить сейчас</button><button class="btn primary" data-sync-resolve ${syncConflict?'':'hidden'}>Выбрать версии</button></div>
- <p>${e(cloudEmail)}</p><details><summary>Присоединиться к команде</summary><label>Код участника<input readonly value="${e(user)}"></label></details>
- <p>Изменения отправляются автоматически. При потере связи правки остаются в кеше этого браузера. Выход не удаляет кеш.</p>
- <div class="detail-tools"><button class="btn" data-sync-choose>Сменить пространство</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
- <details><summary>Подключить Codex · MCP</summary>
- <p>В Codex откройте настройки MCP, добавьте сервер Streamable HTTP с именем dreamteam и укажите адрес.</p>
- <label>URL сервера<input data-mcp-url readonly value="${e(cloudUrl)}/functions/v1/dreamteam-mcp"></label>
- <p>Сохраните ключ в личной переменной окружения <code>DREAMTEAM_MCP_TOKEN</code>. В поле переменной Bearer Token укажите её имя и перезапустите Codex. Не добавляйте ключ в URL.</p>
- <details><summary>Настройка через config.toml</summary><pre>[mcp_servers.dreamteam]
+ const me=person(currentUser),missing=me.name==='Я';
+ modal('sync','Настройки',`<div id="sync-panel">
+ <nav class="account-tabs">${accountTabs(tab)}</nav>
+ <section data-settings="profile">
+ <div class="account-identity">${avatar(currentUser)}<div><b>${e(cloudEmail)}</b><small>${e(db.teamName)} · ${own?'Владелец':'Редактор'}</small></div></div>
+ <form id="account-profile">
+ ${missing?'<p>Как вас зовут? Это имя увидят коллеги в задачах, вопросах и комментариях.</p>':''}
+ <label>Имя в команде<input name="display" autocomplete="name" required maxlength="100" value="${e(missing?cloudDisplay:me.name)}"></label>
+ ${own?input('workspace','Название пространства',db.teamName,'text',true):''}
+ <div><button class="btn primary">Сохранить</button> <span role="status"></span></div></form>
+ <div class="account-line"><span data-sync-status>${e(syncLabel)}</span><button class="btn" data-sync-now>Проверить сейчас</button></div>
+ <p data-sync-error>${e(syncRun.error||'')}</p><button class="btn primary" data-sync-resolve ${syncConflict?'':'hidden'}>Выбрать версии</button>
+ <div class="account-line"><button class="btn" data-sync-choose>Пространства и приглашения</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
+ </section>
+ <section data-settings="team"><div data-sync-members>Загружаем команду…</div><button class="btn" data-sync-choose>Мои приглашения</button></section>
+ <section data-settings="projects">${accountProjects()}</section>
+ <section data-settings="codex">
+ <h3>Подключить Codex</h3>
+ <p>1. В Windows с установленным Codex CLI скопируйте команду и выполните её в PowerShell. Она добавит сервер dreamteam в Codex и запросит ключ.</p>
+ <button class="btn" data-copy-command>Копировать команду PowerShell</button>
+ <details><summary>Посмотреть команду</summary><pre data-command>&amp; {
+  $cli = Get-Command codex.exe,codex.cmd -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (!$cli) { throw 'Codex CLI not found' }
+  $secret = Read-Host 'DreamTeam MCP key' -AsSecureString
+  $key = [Net.NetworkCredential]::new('', $secret).Password
+  if ($key -cnotmatch '^dt_ro_[a-f0-9]{64}$') { throw 'Invalid key. Paste the key, not the URL.' }
+  &amp; $cli.Source mcp add dreamteam --url '${e(cloudUrl)}/functions/v1/dreamteam-mcp' --bearer-token-env-var DREAMTEAM_MCP_TOKEN
+  if ($LASTEXITCODE -eq 0) {
+    [Environment]::SetEnvironmentVariable('DREAMTEAM_MCP_TOKEN',$key,'User')
+    Write-Host 'Restart Codex'
+  }
+}</pre></details>
+ <p>2. Создайте ключ, скопируйте его в скрытый запрос PowerShell и нажмите Enter. Полностью перезапустите Codex.</p>
+ <details><summary>Вручную · без командной строки</summary>
+ <p>Добавьте сервер Streamable HTTP в настройках MCP. Назовите его dreamteam.</p>
+ <div class="account-line"><input data-mcp-url aria-label="URL сервера" readonly value="${e(cloudUrl)}/functions/v1/dreamteam-mcp"><button class="btn" data-copy-url>Копировать URL</button></div>
+ <p>Сохраните ключ в переменной среды пользователя <code>DREAMTEAM_MCP_TOKEN</code>. В поле Bearer Token Environment Variable укажите имя переменной. Перезапустите Codex.</p></details>
+ <p class="muted">Ключ открывает чтение всего пространства на 30 дней, включая файлы и архив. Новый ключ заменяет предыдущий. Не отправляйте его в чат.</p>
+ <div class="detail-tools"><button class="btn primary" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
+ <p data-key-status role="status"></p><div class="account-line" data-secret hidden><input readonly type="password" aria-label="Ключ MCP" data-key-value><button class="btn" data-copy-secret>Копировать ключ</button><button class="btn" data-test-key>Проверить ключ</button></div>
+ <details><summary>Настройка через config.toml</summary><pre data-toml>[mcp_servers.dreamteam]
 url = "${e(cloudUrl)}/functions/v1/dreamteam-mcp"
-bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre></details>
+bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-config>Копировать настройки</button></details>
  <details><summary>Альтернатива · локальный сервер Windows</summary>
  <p>Для Windows нужны Node.js 22+ и Codex CLI. Папка проекта не нужна.</p>
  <button class="btn" data-download-codex>Скачать установщик для Windows</button>
  <p>Откройте PowerShell в папке загрузки и выполните <code>.\\DreamTeam-Codex.ps1</code>. Создайте ключ и вставьте его в скрытый запрос установщика. Затем перезапустите Codex.</p>
  </details>
- <p>Ключ даёт чтение всего пространства на 30 дней, включая файлы и архив. Новый ключ заменяет предыдущий для вашего аккаунта в этом пространстве. Не отправляйте ключ в чат.</p>
- <div class="detail-tools"><button class="btn" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
- <p data-key-status role="status"></p><input hidden readonly aria-label="Ключ MCP" data-key-value></details>
- <div data-sync-members></div></div>`,true);
+ </section></div>`,true);
  const panel=$('#sync-panel');
+ const get=s=>panel.querySelector(s);
+ function choose(key){
+  for(const section of panel.querySelectorAll('[data-settings]'))section.hidden=section.dataset.settings!==key;
+  for(const b of panel.querySelectorAll('[data-account-tab]'))b.setAttribute('aria-pressed',String(b.dataset.accountTab===key));
+  if(key==='team'&&!get('[data-sync-members]').dataset.loaded){
+   get('[data-sync-members]').dataset.loaded='1';
+   accountTeam(panel,own,user);
+  }
+ }
+ for(const b of panel.querySelectorAll('[data-account-tab]'))b.onclick=()=>choose(b.dataset.accountTab);
+ choose(tab);
+ if(get('[data-rename-project]'))get('[data-rename-project]').onclick=()=>showTeam(true);
+ const profile=get('#account-profile');
+ if(missing&&tab==='profile')profile.elements.display.focus();
+ profile.onsubmit=async ev=>{
+  ev.stopPropagation();ev.preventDefault();
+  const status=profile.querySelector('[role=status]'),name=profile.elements.display.value.trim(),workspace=profile.elements.workspace?.value.trim();
+  if(!name||name==='Я'||own&&!workspace){status.textContent='Укажите имя и название пространства.';return;}
+  const save=profile.querySelector('button');
+  if(save.disabled)return;
+  save.disabled=true;
+  try{
+   if(own&&name!==cloudDisplay){
+    const {error}=await cloudClient().updateUser({data:{display_name:name}});
+    if(error)throw error;
+    cloudDisplay=name;
+   }
+   if(await alter(d=>{
+   const p=d.people.find(p=>p.id===currentUser);
+   p.name=name;p.initials=initials(name);
+   if(own)d.teamName=workspace;
+   })){
+    render();if(panel.isConnected)closeDialog();notify('Профиль сохранён');
+   }
+  }catch(err){status.textContent=cloudMessage(err);}
+  finally{save.disabled=false;}
+ };
+ get('[data-copy-command]').onclick=ev=>copyAccountValue(get('[data-command]').textContent,ev.currentTarget);
+ get('[data-copy-config]').onclick=ev=>copyAccountValue(get('[data-toml]').textContent,ev.currentTarget);
+ get('[data-copy-url]').onclick=ev=>copyAccountValue(get('[data-mcp-url]').value,ev.currentTarget);
+ get('[data-copy-secret]').onclick=ev=>copyAccountValue(get('[data-key-value]').value,ev.currentTarget);
+ get('[data-test-key]').onclick=async ev=>{
+  const button=ev.currentTarget,status=get('[data-key-status]'),token=get('[data-key-value]').value;
+  button.disabled=true;
+  try{
+   const r=await fetch(cloudUrl+'/rest/v1/rpc/dt_mcp_read',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,'Content-Type':'application/json'},body:JSON.stringify({token}),signal:AbortSignal.timeout(12000)});
+   const head=await r.json();
+   if(token===get('[data-key-value]').value)status.textContent=r.ok&&head.revision?'Ключ действует · версия пространства '+head.revision:'Ключ не прошёл проверку.';
+  }catch{status.textContent='Не удалось проверить ключ. Проверьте соединение.';}
+  finally{button.disabled=false;}
+ };
  panel.querySelector('[data-download-codex]').onclick=async ev=>{
   const button=ev.currentTarget;
   button.disabled=true;
@@ -301,11 +451,11 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre></details>
   const operation=b.dataset.mcp,field=panel.querySelector('[data-key-value]'),status=panel.querySelector('[data-key-status]');
   if(!confirm(operation==='issue'?'Создать ключ чтения всего пространства и отключить предыдущий?':'Отключить ключ Codex?'))return;
   keyButtons.forEach(x=>x.disabled=true);
-  field.hidden=true;field.value='';status.textContent='Подождите…';
+  get('[data-secret]').hidden=true;field.value='';status.textContent='Подождите…';
   try{
    const result=await cloudRpc(user,'mcp-key',{space:owner,operation});
    if(operation==='issue'){
-    field.value=result.token;field.hidden=false;field.select();
+    field.value=result.token;get('[data-secret]').hidden=false;
     status.textContent='Скопируйте ключ сейчас. Он действует до '+new Date(result.expires).toLocaleString('ru-RU');
    }else status.textContent='Ключ отозван.';
   }catch(err){status.textContent=cloudMessage(err);}
@@ -321,33 +471,4 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre></details>
   }else sessionStorage.setItem('dt-choose-space','1');
   syncSwitch(null);
  };
- if(!own||damaged)return;
- const slot=panel.querySelector('[data-sync-members]');
- const rpc=(action,args={})=>cloudRpc(user,action,args,true);
- try{
-  const members=await rpc('members');
-  if(!Array.isArray(members))return;
-  const profiles=db.people.filter(x=>x.id!=='self'&&!members.some(m=>m.profile===x.id));
-  slot.innerHTML=`<hr><details><summary data-manage-team>Управление доступом · ${members.length}</summary>
-  <p>Редактор получит доступ ко всем проектам, включая файлы, архив и корзину. Отзыв остановит дальнейший обмен, но сохранённые на других устройствах данные останутся там.</p>
-  ${members.map(m=>`<p>${e(db.people.find(p=>p.id===m.profile)?.name||m.profile)} <button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button></p>`).join('')}
-  ${profiles.length?`<form id="sync-grant">${input('account','Код участника','','text',true)}
-  ${select('profile','Связать с участником',profiles.map(x=>[x.id,x.name]),profiles[0].id)}
-  <label class="check"><input type="checkbox" required>Разрешить редактирование всего пространства</label>
-  <button class="btn primary">Дать доступ</button></form>`:'<p>Добавьте участника через «Команда и настройки», затем вернитесь сюда.</p>'}</details>`;
-  slot.querySelector('details').open=syncPanel.manage===true;
-  slot.querySelector('details').ontoggle=ev=>{syncPanel.manage=ev.target.open;};
-  for(const b of slot.querySelectorAll('[data-revoke]'))b.onclick=async()=>{
-   try{await rpc('revoke',{member:b.dataset.revoke});if(panel.isConnected)syncPanel();}catch(err){notify(cloudMessage(err));}
-  };
-  const form=slot.querySelector('form');if(!form)return;
-  form.onsubmit=async ev=>{
-   ev.stopPropagation();ev.preventDefault();
-   const data=new FormData(form),member=data.get('account').trim();
-   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(member)||member===user)return notify('Введите код другого участника из раздела «Присоединиться к команде».');
-   if(workspaceRevision!==syncClean||syncRunning)return notify('Сначала дождитесь синхронизации участников.');
-   try{await rpc('grant',{member,person:data.get('profile'),title:db.teamName.slice(0,150)});if(panel.isConnected)syncPanel();}catch(err){notify(cloudMessage(err));}
-  };
- }catch(err){slot.textContent=cloudMessage(err);}
 }
-

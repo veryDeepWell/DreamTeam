@@ -2766,3 +2766,50 @@ dialog.canvas-command-dialog {width:min(640px,calc(100vw - 28px));max-height:cal
 [data-container-drop=before] {box-shadow:0 -2px 0 var(--lime);}
 [data-container-drop=after] {box-shadow:0 2px 0 var(--lime);}
 @media(max-width:600px){.container-order-row .btn {min-width:38px;min-height:36px;}#container-order-list {max-height:45dvh;}}
+
+/* Account and workspace settings */
+#sync-panel { display:grid; grid-template-columns:158px minmax(0,1fr); gap:26px; min-height:340px; align-items:start; }
+#sync-panel [hidden],#sync-panel label[hidden] {display:none!important}
+.account-tabs {display:grid; gap:5px; background:var(--side); padding:7px; border-radius:12px}
+.account-tabs .btn {justify-content:flex-start;background:none;border-color:transparent;padding:10px 14px}
+.account-tabs .btn[aria-pressed=true] {background:#c3ed8919;color:var(--lime)}
+.account-tabs .btn:hover {background:var(--card)}
+#sync-panel h3 {margin:0 0 12px;font-size:17px}
+#sync-panel section {min-width:0;overflow-wrap:anywhere}
+.account-line,.account-identity,.account-project {display:flex;align-items:center;gap:12px;margin:12px 0;justify-content:space-between}
+.account-line>.btn {flex-shrink:0}
+.account-line input {min-width:0;flex:1}
+.account-identity {justify-content:flex-start;margin:0 0 20px}
+.account-identity small,.member-row small {display:block;color:var(--muted);margin-top:5px}
+.account-identity .avatar {width:44px;height:44px;font-size:16px}
+#sync-panel form,.invite-card {padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--side);margin-bottom:20px}
+#sync-panel p,.invite-card p {font-size:13px;line-height:1.55}
+#sync-panel p:empty {display:none}
+#sync-panel [data-sync-status],.invite-card small {color:var(--lime)}
+#sync-panel details {margin:16px 0}
+#sync-panel summary {color:var(--muted);cursor:pointer}
+#sync-panel pre {white-space:pre-wrap;overflow-wrap:anywhere}
+.account-project {width:100%;text-align:left;color:var(--text);background:var(--card);border:1px solid var(--line);padding:14px;border-radius:9px;cursor:pointer}
+.account-project:hover {border-color:var(--lime)}
+.account-project b {flex:1}
+.project-members {border:1px solid var(--line);display:grid;gap:8px;padding:12px;border-radius:8px;max-height:200px;overflow:auto}
+.project-members small {color:var(--muted)}
+#sync-panel label.check,.project-members label.check {display:flex;align-items:center;gap:8px}
+.project-members input[type=checkbox] {width:auto}
+.first-project {max-height:calc(100dvh - 40px);overflow:auto}
+.first-project select {min-width:0;padding:8px;background:var(--side);color:var(--text);border:1px solid var(--line);border-radius:6px}
+@media(max-width:720px){
+ #sync-panel {grid-template-columns:minmax(0,1fr);gap:16px}
+ .account-tabs {grid-template-columns:1fr 1fr}
+ .account-line {flex-wrap:wrap}
+ .account-line input {flex-basis:100%}
+}
+.account-screen .show-password {display:flex;align-items:center;gap:8px;cursor:pointer}
+.account-screen .show-password input {width:auto;accent-color:var(--lime)}
+.account-screen {width:min(420px,100%);box-shadow:0 12px 42px #0002}
+.account-screen .brand {margin-bottom:24px}
+.account-screen .brand img {width:32px}
+.account-screen input:not([type=checkbox]) {min-height:42px}
+.account-screen #cloud-login {gap:16px}
+.account-screen [data-toggle-auth] {border:0;background:transparent;color:var(--lime)}
+#sync-panel [data-copy-config] {margin-bottom:10px}

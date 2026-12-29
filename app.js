@@ -119,10 +119,14 @@ function sidebar(){
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
  <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
  ${tool('transfer','exchange','Импорт и экспорт')}${syncLink?'':`<button class="tool" data-storage-act="info" title="Хранилище пространства" aria-label="Хранилище пространства">${icon('folder',16)}</button>`}</div>
- <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>${syncLink?"Моя страница · Облако":"Локальный профиль"}</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
+ <div class="account-row"><button class="profile" data-act="person-home">${avatar(currentUser)}<span><b>${e(person(currentUser).name)}</b><small>${syncLink?"Моя страница":"Локальный профиль"}</small></span></button>${tool('team','dots','Команда и настройки')}</div></div></aside>`;
+}
+function projectSetupFields(){
+ return input('firstFolder','Первая папка','Общее','text',true)+select('tone','Цвет проекта',[['violet','Сиреневый'],['lime','Салатовый']],'violet')+
+ (db.people.length>1?'<fieldset class="project-members"><legend>Участники проекта</legend>'+db.people.map(p=>'<label class="check"><input type="checkbox" name="participant" value="'+e(p.id)+'" '+(p.id===currentUser?'checked disabled':'')+'>'+e(p.name)+'</label>').join('')+'<small>Состав проекта не ограничивает доступ команды.</small></fieldset>':'');
 }
 function cloudEntry(first=false){
- if(syncLink)return first?'':'<button class="btn" data-cloud-open>Облако</button>';
+ if(syncLink)return first?'':'<button class="btn" data-cloud-open>Настройки</button>';
  return '<button type="button" class="btn primary" data-login-open>'+(first?'Войти и открыть проекты':'Войти в облако')+'</button>';
 }
 function projectHeader(){
@@ -143,7 +147,7 @@ function render(){
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
   $('#app').className='start-screen';
-  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label><button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
+  $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Первый проект":"Новый локальный проект"}</h1><form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label>${syncLink?projectSetupFields():''}<button type="submit" class="btn primary">Создать проект</button></form>${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;
@@ -224,7 +228,7 @@ function editor(type,id='',extras={}){
   if(hasField(type,'remind'))fields+=select('remind','Уведомление',[['0','Без напоминания'],['5','За 5 минут'],['10','За 10 минут'],['30','За 30 минут'],['60','За час']],String(t.remind||0));
  }
  if(type==='note')fields+=textarea('body','Текст',t.body)+select('color','Цвет',[['mint','Мятный'],['violet','Сиреневый'],['peach','Песочный']],t.color||'mint');
- if(type==='project')fields+=input('description','Описание проекта');
+ if(type==='project')fields+=textarea('description','Описание проекта','')+projectSetupFields();
  if(type==='folder')fields+=input('sprint','Название канбана','Канбан','text',true);
  if(Object.hasOwn(collections,type))fields+=customInputs(type,t);
  const names={task:'Новая задача',note:'Новая заметка',event:'Новое событие',project:'Новый проект',folder:'Новая папка'};
@@ -279,7 +283,22 @@ function updateSearch(){
  root.innerHTML=rows.slice(0,70).join('')||'<p class="muted">Ничего не найдено.</p>';
 }
 function initials(name){return name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
-function showTeam(){
+function showTeam(rename=false){
+ if(syncLink&&!rename)return syncPanel('team');
+ if(syncLink){
+  modal('rename','Переименовать',`<form id="rename-project">${input('projectName','Проект',project.title,'text',true)}${folder?input('folderName','Папка',folder.title,'text',true):''}<button class="btn primary">Сохранить</button></form>`);
+  const form=$('#rename-project'),pid=project.id,fid=folder?.id;
+  form.onsubmit=async ev=>{
+   ev.preventDefault();ev.stopPropagation();
+   const title=form.elements.projectName.value.trim(),folderName=form.elements.folderName?.value.trim();
+   if(!title||fid&&!folderName)return notify('Введите название');
+   if(await alter(d=>{
+    requireActive(d.projects.find(p=>p.id===pid)).title=title;
+    if(fid)requireActive(d.folders.find(f=>f.id===fid&&f.project===pid)).title=folderName;
+   })){closeDialog();render();}
+  };
+  return;
+ }
  modal('team',db.teamName,`<form id="workspace-settings" data-project="${e(project.id)}" data-folder="${e(folder?.id||'')}">${input('teamName','Пространство',db.teamName,'text',true)}${input('projectName','Проект',project.title,'text',true)}${folder?input('folderName','Папка',folder.title,'text',true):''}${input('profileName','Моё имя',person(currentUser).name,'text',true)}<button class="btn">Сохранить</button></form><form class="inline-form" id="add-person"><input name="name" aria-label="Имя участника" placeholder="Имя участника" maxlength="100" required><button class="btn">Добавить</button></form>`);
 }
 function showTransfer(){
@@ -290,7 +309,7 @@ async function recordAction(type,data,id,form){
  const f=folder?.id,parentProject=project?.id, targetId=id||uid(), newFolderId=uid();
  const write=type==='note'?fn=>canvasTransaction(f,fn):alter;
  const ok=await write(d=>{
-  if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',participantIds:[currentUser],tone:'violet'});d.folders.push({id:newFolderId,project:targetId,title:'Общее',sprint:'Канбан'});return;}
+  if(type==='project'){d.projects.push({id:targetId,title:data.title,description:data.description||'',participantIds:[currentUser,...Array.from(form.querySelectorAll('[name=participant]:checked'),el=>el.value).filter(pid=>pid!==currentUser&&d.people.some(p=>p.id===pid))],tone:data.tone==='lime'?'lime':'violet'});d.folders.push({id:newFolderId,project:targetId,title:data.firstFolder||'Общее',sprint:'Канбан'});return;}
   if(type==='folder'){createWorkspaceFolder(d,{id:targetId,title:data.title,sprint:data.sprint},form?.folderTargetPlan||makeFolderTargetPlan(d,parentProject));return;}
   const old=id?lookup(d,id)?.item:null;if(id&&!old)throw Error('Объект уже удалён.');
   if(old){requireActive(old);if(old.folder!==editBase.expected.folder||(old.lifecycleRev||0)!==(editBase.expected.lifecycleRev||0))throw Error('Объект перемещён или изменил состояние. Откройте редактор заново.');}
@@ -552,7 +571,7 @@ async function startApplication(){
  try{currentUser=person(syncLink?.profile||sessionStorage.getItem('dt-profile')).id;}catch{}
  initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initContainerOrder();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;
- if(syncLink&&!damaged)syncStart();
+ if(syncLink&&!damaged){syncStart();if(person(currentUser).name==='Я'&&!dlg.open)syncPanel();}
  if(damaged)notify(workspaceStorageError||'Не удалось открыть сохранённые данные. Доступен импорт JSON-копии.');else if(migrated)notify('Пространство перенесено в локальную базу. Прежний JSON сохранён как резервная копия.');
 }
 startApplication();
