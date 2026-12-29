@@ -1,6 +1,6 @@
 'use strict';
 function workspaceStorageSize(bytes){return Number.isFinite(bytes)?(bytes/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'нет оценки';}
-function workspaceStorageDownload(text,name){const url=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function workspaceStorageDownload(text,name){if(!accessExport())return;const url=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function showWorkspaceStorage(){
  modal('workspace-storage','Хранилище пространства','<div id="workspace-storage-details" role="status">Читаем состояние базы…</div><div class="form-actions"><button type="button" class="btn" data-storage-act="export">Скачать JSON пространства</button><button type="button" class="btn" data-act="transfer">Импорт и экспорт</button></div>');
  dlg.classList.add('workspace-storage-dialog');const host=$('#workspace-storage-details');const results=await Promise.allSettled([navigator.storage?.estimate?.(),workspaceStorage.backup()]);if(!host.isConnected||dialogKind!=='workspace-storage')return;

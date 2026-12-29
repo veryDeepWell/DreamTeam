@@ -50,6 +50,7 @@ async function loadFilePreview(session){
  }catch(error){if(fileViewerSession===session&&request===session.request)target.innerHTML=`<p class="dialog-notice" role="status">${e(error.message)}</p><button class="btn" data-file-act="retry">Повторить просмотр</button>`;}
 }
 async function mountFileViewer(file,selectedId=''){
+ if(file.restricted){closeFileViewer();const root=$('#file-preview');if(root)root.textContent='Доступны только название и сведения о файле.';return;}
  closeFileViewer();const root=$('#file-preview'),payload=selectedId?fileVersion(file,selectedId):fileSnapshot(file);if(!root)return;if(!payload){root.innerHTML='<p class="dialog-notice">Эта версия файла отсутствует.</p>';return;}
  const session={root,file:structuredClone(file),payload,versionId:payload.id,options:{limit:200},abort:new AbortController(),urls:[],request:0};fileViewerSession=session;
  const current=payload.id===fileSnapshot(file).id;

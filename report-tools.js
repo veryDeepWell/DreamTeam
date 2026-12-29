@@ -160,7 +160,7 @@ function rpViewEdit(action){
   }
  },remove?'Удалить':'Сохранить');
 }
-function rpBatchExport(rows,type,hidden){
+function rpBatchExport(rows,type,hidden){if(!accessExport(project?.id))return;
  const copies=rows.map(r=>{
   const copy=structuredClone(r);delete copy.history;
   const visible=reportVisible(r.schema,r.values);

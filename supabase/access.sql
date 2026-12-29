@@ -1,5 +1,10 @@
 -- Apply AFTER team.sql, invites.sql and mcp.sql. Activation is per workspace.
 begin;
+do $$begin
+ if to_regclass('dt_private.handoffs') is not null then
+  raise exception 'Access v2 is installed. Use access-v2.sql instead.';
+ end if;
+end$$;
 create table if not exists dt_private.access_policy(
  workspace uuid primary key references auth.users(id) on delete cascade,
  version bigint not null default 1, rules jsonb not null

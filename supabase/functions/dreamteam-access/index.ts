@@ -1936,6 +1936,9 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,
 // Loaded by both the browser and the trusted access gateway.
 const DTAccess=(()=>{
  const rights={
+  'project.manage_roles':'Управлять младшими ролями','project.export':'Экспортировать проект и материалы','project.mcp':'Читать через Codex',
+  'file.download':'Получать оригиналы и версии файлов','document.history':'Читать историю документа','document.restore':'Восстанавливать версии документов',
+  'canvas.layout':'Изменять автокомпоновку','task.comment':'Комментировать задачи','tag.access':'Допуск по защищённому тегу',
   'project.read':'Открывать проект','project.edit':'Менять название, описание и состав',
   'folder.read':'Видеть папки и их содержимое','task.read':'Читать задачи','file.read':'Читать файлы и версии',
   'message.read':'Читать чат','canvas.read':'Видеть объекты доски','event.read':'Читать события',
@@ -1947,7 +1950,7 @@ const DTAccess=(()=>{
   'canvas.edit':'Править содержимое доски','canvas.transform':'Менять положение и размер','canvas.group':'Группировать и компоновать',
   'message.edit':'Изменять сообщения чата','event.edit':'Редактировать календарь','file.edit':'Изменять файлы',
   'questions.edit':'Изменять вопросы и ответы','decisions.edit':'Изменять журнал решений','glossary.edit':'Изменять терминологию','assessments.edit':'Изменять тесты и риски',
-  'item.create':'Создавать материалы','item.archive':'Архивировать и возвращать','item.delete':'Удалять и восстанавливать материалы'
+  'item.create':'Создавать материалы','item.move':'Переносить между папками проекта','item.archive':'Архивировать и возвращать','item.delete':'Удалять и восстанавливать материалы'
  };
  const types={tasks:'task',documents:'document',notes:'canvas',messages:'message',events:'event',files:'file'};
  const projectTools=['questions','decisions','assessments','glossary'];
@@ -1959,8 +1962,8 @@ const DTAccess=(()=>{
   return {id:pid,roles:[
    {id:'everyone',name:'Все участники',description:'Базовая роль',admin:false,allow:[]},
    {id:'guest',name:'Гость',description:'Чтение',admin:false,allow:all.filter(k=>k.endsWith('.read'))},
-   {id:'member',name:'Участник',description:'Работа с материалами',admin:false,allow:all.filter(k=>!['project.edit','folder.edit','item.delete'].includes(k))},
-   {id:'lead',name:'Руководитель',description:'Все текущие действия',admin:false,allow:all}
+   {id:'member',name:'Участник',description:'Работа с материалами',admin:false,allow:all.filter(k=>!['project.edit','folder.edit','item.delete','tag.access','project.manage_roles','project.mcp','project.export'].includes(k))},
+   {id:'lead',name:'Руководитель',description:'Управление и работа с материалами',admin:false,allow:all.filter(k=>k!=='tag.access')}
   ],people:[]};
  }
  function validate(policy){
@@ -1968,6 +1971,8 @@ const DTAccess=(()=>{
   for(const p of policy){
    requireRule(id(p.id)&&Array.isArray(p.roles)&&p.roles[0]?.id==='everyone'&&p.roles.length<=100&&unique(p.roles.map(r=>r.id)));
    requireRule(Array.isArray(p.people)&&unique(p.people.map(m=>m.id)));
+   requireRule(!p.closed||Array.isArray(p.closed)&&p.closed.every(k=>/^(folder|item):[\w-]+$/.test(k)));
+   requireRule(!p.tags||Array.isArray(p.tags)&&unique(p.tags.map(t=>t.id))&&p.tags.every(t=>id(t.id)&&typeof t.name==='string'&&t.name.trim()&&t.name.length<=100&&Array.isArray(t.items)&&t.items.every(id)));
    for(const r of p.roles){
     requireRule(id(r.id)&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=80&&typeof r.description==='string'&&r.description.length<=300);
     requireRule(typeof r.admin==='boolean'&&!(r.admin&&r.id==='everyone')&&Array.isArray(r.allow)&&r.allow.every(k=>Object.hasOwn(rights,k)));
@@ -1976,7 +1981,7 @@ const DTAccess=(()=>{
    for(const s of [...p.roles,...p.people]){
     requireRule(!s.rules||Array.isArray(s.rules)&&unique(s.rules.map(r=>r.scope)));
     for(const r of s.rules||[]){
-     requireRule(typeof r.scope==='string'&&/^(project|(folder|tool|item):[a-zA-Z0-9_-]{1,100}(:[a-z]+)?)$/.test(r.scope));
+     requireRule(typeof r.scope==='string'&&/^(project|block:[\w-]{1,100}:[\w-]{1,100}|(tag|folder|tool|item):[a-zA-Z0-9_-]{1,100}(:[a-z]+)?)$/.test(r.scope));
      for(const [k,v] of Object.entries(r.values))requireRule(Object.hasOwn(rights,k)&&(v===1||v===-1));
     }
    }
@@ -1985,12 +1990,17 @@ const DTAccess=(()=>{
  }
  function can(p,account,key,path=[]){
   if(!p||!Object.hasOwn(rights,key))return false;
+  if(p.ownerId&&p.ownerId===account)return true;
   const person=p.people.find(m=>m.id===account);
   const roles=p.roles.filter(r=>person?.roles.includes(r.id));
   if(roles.some(r=>r.admin))return true;
+  const item=path.find(x=>x.startsWith('item:'))?.slice(5);
+  if(item&&p.tags?.some(t=>t.items.includes(item)&&!can(p,account,'tag.access',['tag:'+t.id])))return false;
+  const boundary=path.findLastIndex(x=>p.closed?.includes(x));
+  const scopes=boundary<0?[...path].reverse().concat('project'):path.slice(boundary).reverse();
   function override(s){
    if(!s?.rules)return 0;
-   for(const scope of [...path].reverse().concat('project')){
+   for(const scope of scopes){
     const value=s.rules.find(r=>r.scope===scope)?.values[key];
     if(value)return value;
    }
@@ -2002,6 +2012,7 @@ const DTAccess=(()=>{
   if(values.includes(1))return true;
   if(values.includes(-1))return false;
   const base=override(p.roles[0]);
+  if(boundary>=0&&!base)return false;
   return base?base===1:[p.roles[0],...roles].some(r=>r.allow.includes(key));
  }
  function scope(db,fid,type,item){
@@ -2018,9 +2029,32 @@ const DTAccess=(()=>{
  }
  function personal(policy,account){
   return policy.filter(p=>can(p,account,'project.read')).map(p=>{
-   const people=p.people.filter(m=>m.id===account);
+  const people=p.people.filter(m=>m.id===account);
    return {...p,people,roles:p.roles.filter(r=>r.id==='everyone'||people[0]?.roles.includes(r.id))};
   });
+ }
+ function guestDocs(db,policy,account,only){
+  const normal=new Set(projectView(db,policy,account).documents.map(d=>d.id));
+  const result=[];
+  for(const d of db.documents){
+   if(only&&only!==d.id||normal.has(d.id)||d.archivedAt||d.deletedAt)continue;
+   const folder=db.folders.find(f=>f.id===d.folder);
+   const p=policy.find(p=>p.id===folder?.project);
+   if(!p||folder.archivedAt||folder.deletedAt)continue;
+   const member=p.people.find(m=>m.id===account);
+   const direct=[member,...p.roles.filter(r=>r.id==='everyone'||member?.roles.includes(r.id))].some(s=>s?.rules?.some(r=>r.scope==='item:'+d.id&&r.values['document.read']===1));
+   if(direct&&can(p,account,'document.read',scope(db,d.folder,'document',d.id)))
+    result.push({title:d.title,blocks:visibleDocument(db,p,account,d).blocks.map(b=>({kind:b.kind,text:b.text,checked:b.checked}))});
+  }
+  return result;
+ }
+ function visibleDocument(db,p,account,d){
+  const path=scope(db,d.folder,'document',d.id);
+  const allowed=b=>can(p,account,'document.read',[...path,'block:'+d.id+':'+b.id]);
+  const blocks=(d.blocks||[]).filter(allowed);
+  const partial=blocks.length!==(d.blocks||[]).length;
+  const hiddenHistory=partial||!can(p,account,'document.history',path)||d.history?.some(v=>v.blocks?.some(b=>!allowed(b)));
+  return {...d,...(partial?{blocks,partialView:true}:{}),...(d.history&&hiddenHistory?{history:[]}:{})};
  }
  function projectView(db,policy,account){
   const visible=new Map(policy.filter(p=>can(p,account,'project.read')).map(p=>[p.id,p]));
@@ -2037,8 +2071,11 @@ const DTAccess=(()=>{
   const map=new Map(folders.map(f=>[f.id,visible.get(f.project)]));
   const out={...db,projects,folders};
   for(const [key,type] of Object.entries(types)){
-   out[key]=db[key].filter(x=>map.has(x.folder)&&can(map.get(x.folder),account,type+'.read',scope(db,x.folder,type,x.id)));
+  out[key]=db[key].filter(x=>map.has(x.folder)&&can(map.get(x.folder),account,type+'.read',scope(db,x.folder,type,x.id)));
   }
+  out.files=out.files.map(f=>can(map.get(f.folder),account,'file.download',scope(db,f.folder,'file',f.id))?f:
+   {id:f.id,title:f.title,folder:f.folder,mime:'application/octet-stream',size:0,base64:'',links:[],restricted:true});
+  out.documents=out.documents.map(d=>visibleDocument(db,map.get(d.folder),account,d));
   const ids=new Set(Object.keys(types).flatMap(k=>out[k].map(x=>x.id)));
   const clean=links=>links.filter(id=>ids.has(id));
   out.folders=folders.map(f=>{
@@ -2056,13 +2093,14 @@ const DTAccess=(()=>{
   return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
  }
  const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>!equal(a[k],b[k]));
- function check(before,after,policy,account,profile){
+ function check(before,after,policy,account,profile,workspaceOwner=false){
   const get=pid=>policy.find(p=>p.id===pid);
   const need=(p,key,path=[])=>requireRule(can(p,account,'project.read')&&can(p,account,key,path),'Нет разрешения: '+rights[key]);
-  requireRule(changed(before,after).every(k=>['people','projects','folders',...Object.keys(types)].includes(k)));
+  requireRule(changed(before,after).every(k=>(workspaceOwner&&k==='teamName')||['people','projects','folders',...Object.keys(types)].includes(k)));
   const pairs=k=>{
    const map=new Map(after[k].map(x=>[x.id,x]));
-   requireRule(map.size===after[k].length&&map.size===before[k].length);
+   const append=workspaceOwner&&k==='people';
+   requireRule(map.size===after[k].length&&(append?map.size>=before[k].length:map.size===before[k].length));
    requireRule(before[k].every((x,i)=>x.id===after[k][i].id),'Порядок проектов, папок и участников меняет владелец.');
    return before[k].map(x=>{requireRule(map.has(x.id));return [x,map.get(x.id)];});
   };
@@ -2099,9 +2137,29 @@ const DTAccess=(()=>{
     const x=old.get(id),y=next.get(id);
     if(equal(x,y))continue;
     const fid=(x||y).folder,p=get(folders.get(fid)),path=scope(before,fid,type,id);
-    requireRule(!x||!y||x.folder===y.folder,'Перенос между папками доступен владельцу.');
+    if(x&&y&&x.folder!==y.folder){
+     requireRule(folders.get(y.folder)===folders.get(x.folder),'Перенос между проектами запрещён.');
+     need(p,'item.move',path);
+     const to=scope(before,y.folder,type,id);
+     for(const k of ['item.move','item.create',type+'.read',type+'.edit'])need(p,k,to);
+    }
     const ask=k=>need(p,k,path);
     ask(type+'.read');
+    if(type==='file')ask('file.download');
+    if(type==='document'&&x){
+     requireRule(!x.partialView,'Для изменения документа нужен доступ ко всем его блокам.');
+     const records=new Map((y?.blocks||[]).map((b,i)=>[b.id,{b,i}]));
+     for(const [i,b] of (x.blocks||[]).entries()){
+      const current=records.get(b.id);
+      if(!current||i!==current.i||!equal(b,current.b))need(p,'document.edit',[...path,'block:'+id+':'+b.id]);
+     }
+    }
+    if(x&&y&&type==='document'&&!equal(x.history,y.history)){
+     const prior=x.history||[],history=y.history||[];
+     requireRule(history.length===prior.length+1&&equal(history.slice(0,-1),prior),'Историю редакций нельзя переписать.');
+     if(y.versionReason?.startsWith('Восстанов')||prior.some(v=>v.title===y.title&&equal(v.blocks,y.blocks)))ask('document.restore');
+    }
+    if(!y&&p.tags?.some(t=>t.items.includes(id)))requireRule(false,'Сначала снимите защиту объекта в настройках прав.');
     if(!x||!y){ask(type+'.edit');ask(!x?'item.create':'item.delete');continue;}
     for(const k of changed(x,y)){
      if(k==='archivedAt')ask('item.archive');
@@ -2109,7 +2167,9 @@ const DTAccess=(()=>{
      else if(k==='lifecycleRev'&&(x.deletedAt!==y.deletedAt||x.archivedAt!==y.archivedAt))continue;
      else if(type==='task'&&['stage','posRev'].includes(k))ask('task.move');
      else if(type==='canvas'&&['x','y','width','height','rotation','posRev'].includes(k))ask('canvas.transform');
-     else if(type==='canvas'&&['canvasGroup','canvasLayout','canvasFrame'].includes(k))ask('canvas.group');
+     else if(type==='task'&&k==='comments')ask('task.comment');
+     else if(type==='canvas'&&k==='canvasLayout'){ask('canvas.group');ask('canvas.layout');}
+     else if(type==='canvas'&&['canvasGroup','canvasFrame'].includes(k))ask('canvas.group');
      else ask(type+'.edit');
     }
    }
@@ -2120,7 +2180,7 @@ const DTAccess=(()=>{
   }
  }
  function merge(db,view,next){
-  const full={...db};
+  const full={...db,teamName:next.teamName};
   for(const k of ['projects','folders','people',...Object.keys(types)]){
    const visible=new Set(view[k].map(x=>x.id)),original=new Map(db[k].map(x=>[x.id,x]));
    const byId=new Map(view[k].map(x=>[x.id,x]));
@@ -2129,6 +2189,12 @@ const DTAccess=(()=>{
     requireRule(!source||prior);
     if(!prior)return x;
     if(equal(prior,x))return source;
+    if(k==='documents'&&source.history?.length&&!prior.history?.length){
+     const appended=x.history||[];
+     requireRule(appended.length<=1);
+     requireRule(source.history.length+appended.length<=100,'Достигнут предел истории.');
+     x={...x,history:[...source.history,...appended]};
+    }
     if(k==='projects'){
      const restored={...x};
      for(const tool of projectTools)if(Object.hasOwn(source,tool)&&!Object.hasOwn(prior,tool))restored[tool]=source[tool];
@@ -2156,24 +2222,68 @@ const DTAccess=(()=>{
   const member=p.people.find(m=>m.id===user);
   return p.roles.reduce((max,r,i)=>member?.roles.includes(r.id)?i:max,0);
  }
+ function checkMoves(before,after,policy,accounts){
+  for(const [key,type] of Object.entries(types)){
+   const old=new Map(before[key].map(x=>[x.id,x]));
+   for(const y of after[key]){
+    const x=old.get(y.id);
+    if(!x||x.folder===y.folder)continue;
+    const project=before.folders.find(f=>f.id===x.folder)?.project;
+    const p=policy.find(p=>p.id===project);
+    const source=scope(before,x.folder,type,x.id),dest=scope(after,y.folder,type,y.id);
+    for(const user of [...accounts,'@everyone']){
+     if(!can(p,user,'project.read'))continue;
+     const readable=path=>path.every((s,i)=>!s.startsWith('folder:')||can(p,user,'folder.read',path.slice(0,i+1)))&&can(p,user,type+'.read',path);
+     if(!readable(dest))continue;
+     const same=k=>!can(p,user,k,dest)||can(p,user,k,source);
+     requireRule(readable(source)&&same(type+'.edit')&&(type!=='file'||same('file.download'))&&(type!=='document'||same('document.history')),
+      'Перенос расширяет доступ к материалу.');
+     if(type==='document')for(const b of y.blocks){
+      const part='block:'+y.id+':'+b.id;
+      requireRule(!can(p,user,'document.read',[...dest,part])||can(p,user,'document.read',[...source,part]));
+     }
+    }
+   }
+  }
+ }
  function admin(p,user){
+  if(p?.ownerId===user&&user)return true;
   const roles=p?.people.find(m=>m.id===user)?.roles;
   return p?.roles.some(r=>r.admin&&roles?.includes(r.id))||false;
  }
  // The complete protected suffix, including order, must survive a delegated edit.
  function delegated(old,next,user){
-  requireRule(admin(old,user)&&old.id===next.id);
+  requireRule(can(old,user,'project.manage_roles')&&old.id===next.id);
+  requireRule(equal(old.closed,next.closed)&&equal(old.tags,next.tags)&&old.ownerId===next.ownerId&&old.createdBy===next.createdBy);
   const ceiling=rank(old,user),pivot=old.roles[ceiling].id;
   const after=next.roles.findIndex(r=>r.id===pivot);
   requireRule(after>0&&equal(old.roles[0],next.roles[0])&&equal(old.roles.slice(ceiling),next.roles.slice(after)));
   for(const id of new Set([...old.people,...next.people].map(m=>m.id))){
    const a=old.people.find(m=>m.id===id),b=next.people.find(m=>m.id===id);
    if(equal(a,b))continue;
-   requireRule(id!==user&&rank(old,id)<ceiling&&rank(next,id)<after);
+   requireRule(id!==user&&id!==old.ownerId&&rank(old,id)<ceiling&&rank(next,id)<after);
+  }
+  if(!admin(old,user)){
+   const assigned=old.roles.filter(r=>r.id==='everyone'||old.people.find(m=>m.id===user)?.roles.includes(r.id));
+   const delegatedKey=k=>can(old,user,k)&&!assigned.concat(old.people.filter(m=>m.id===user)).some(s=>s.rules?.some(r=>r.values[k]===-1));
+   for(const r of next.roles.slice(1,after)){
+    if(equal(r,old.roles.find(o=>o.id===r.id)))continue;
+    const previous=old.roles.find(o=>o.id===r.id);
+    requireRule(!previous?.admin&&!previous?.rules?.length&&!r.admin&&r.allow.every(delegatedKey)&&!r.rules?.length);
+   }
+   for(const m of next.people){
+    const prev=old.people.find(x=>x.id===m.id);
+    if(equal(m,prev))continue;
+    requireRule(equal(prev?.rules,m.rules));
+    for(const r of old.roles.filter(r=>prev?.roles.includes(r.id)))requireRule(!r.admin&&!r.rules?.length&&r.allow.every(delegatedKey));
+    for(const r of next.roles.filter(r=>m.roles.includes(r.id)))requireRule(!r.admin&&!r.rules?.length&&r.allow.every(delegatedKey));
+   }
+   for(const r of old.roles)if(!next.roles.some(x=>x.id===r.id))requireRule(!r.admin&&!r.rules?.length&&r.allow.every(delegatedKey));
+   for(const m of old.people)if(!next.people.some(x=>x.id===m.id))requireRule(!m.rules?.length&&!m.roles.length);
   }
   return next;
  }
- return {rights,types,projectTools,defaults,validate,can,scope,personal,projectView,check,merge,equal,rank,admin,delegated};
+ return {rights,types,projectTools,defaults,validate,can,scope,personal,guestDocs,projectView,check,checkMoves,merge,equal,rank,admin,delegated};
 })();
 
 import {Buffer as accessBuffer} from 'node:buffer';
@@ -2215,38 +2325,102 @@ async function accessPublish(db,head,rpc){
  if(Object.keys(pending).length)await rpc('put',{expected:head.revision,chunks:pending});
  return rpc('publish',{expected:head.revision,keys});
 }
-async function accessAction(actor,input,call){
+async function accessAction(actor,input,call,fresh=false){
  const {space,action,version,revision}=input;
  const ctx=await call('context');
+ const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
+ const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
+ const accounts={...ctx.accounts,[space]:'self'};
+ let loaded;
+ if(actor===space&&ctx.guarded&&['settings','mine','view','write','mcp','save'].includes(action)){
+  const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
+  const head=await rpc('head');
+  loaded=await accessLoad(rpc,head.revision);const {db}=loaded;
+  for(const p of db.projects)if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space,createdBy:space});
+ }
  if(action==='settings'){
-  if(actor===space)return ctx;
-  const policy=ctx.policy.filter(p=>DTAccess.admin(p,actor));
-  if(!policy.length)throw Error('DT_DENIED');
-  return {...ctx,policy};
+  const policy=all.filter(manager);
+  if(!policy.length&&actor!==space)throw Error('DT_DENIED');
+  return {...ctx,policy,accounts};
+ }
+ if(action==='shared'&&ctx.version){
+  const read=(op,args={})=>call(op,{epoch:ctx.version,...args});
+  const head=await read('head');
+  const {db}=await accessLoad(read,head.revision);
+  const doc=db.documents.find(d=>d.id===input.id&&!d.deletedAt&&!d.archivedAt);
+  if(!doc)throw Error('DT_DENIED');
+  const view=DTAccess.projectView(db,all,actor);
+  const visible=view.documents.find(d=>d.id===doc.id)||DTAccess.guestDocs(db,all,actor,doc.id)[0];
+  if(!visible)throw Error('DT_DENIED');
+  return {title:visible.title,blocks:visible.blocks.map(b=>({kind:b.kind,text:b.text,checked:b.checked}))};
  }
  if(ctx.version!==version)throw Error('DT_CONFLICT');
  const rpc=(action,args={})=>call(action,{epoch:version,...args});
+ if(action==='audit'){
+  if(!all.some(p=>p.id===input.project&&p.ownerId===actor))throw Error('DT_DENIED');
+  return rpc('audit',{policy:{project:input.project}});
+ }
+ if(action==='create'&&ctx.guarded&&actor===space){
+  const {db,head}=await accessLoad(rpc,revision);
+  const {title,description,firstFolder,tone}=input;
+  if(typeof title!=='string'||!title.trim()||title.length>200||typeof firstFolder!=='string'||!firstFolder.trim()||firstFolder.length>200||typeof description!=='string'||description.length>10000)throw Error('DT_INVALID');
+  const id=crypto.randomUUID();
+  db.projects.push({id,title,description,tone:tone==='lime'?'lime':'violet',participantIds:[...new Set(['self',...(input.participants||[]).filter(id=>db.people.some(p=>p.id===id))])]});
+  db.folders.push({id:crypto.randomUUID(),title:firstFolder,project:id,sprint:'Канбан'});
+  const normalized=unpackWorkspace(packWorkspace(db));
+  if(!validModel(normalized))throw Error('DT_INVALID');
+  await accessPublish(normalized,head,rpc);
+  return {id};
+ }
+ if(['offer','accept','cancel'].includes(action)){
+  const p=all.find(p=>p.id===input.project);
+  if(!p||action!=='cancel'&&!fresh)throw Error('DT_DENIED');
+  if(action==='offer'&&(actor!==p.ownerId||!Object.hasOwn(accounts,input.recipient)||!DTAccess.can(p,input.recipient,'project.read')))throw Error('DT_DENIED');
+  return rpc(action,{policy:{project:p.id,recipient:input.recipient,ticket:input.ticket}});
+ }
+ if(action==='offers')return ctx.offers||[];
  if(action==='save'){
-  let policy=DTAccess.validate(input.policy);
-  if(actor!==space){
-   if(!policy.length||policy.some(p=>!ctx.policy.some(old=>old.id===p.id&&DTAccess.admin(old,actor))))throw Error('DT_DENIED');
-   policy=ctx.policy.map(old=>{
-    const next=policy.find(p=>p.id===old.id);
-    return next?DTAccess.delegated(old,next,actor):old;
-   });
+  const updates=DTAccess.validate(input.policy);
+  if(!updates.length)throw Error('DT_DENIED');
+  const policy=all.slice();
+  for(const next of updates){
+   const index=policy.findIndex(old=>old.id===next.id),old=policy[index];
+   if(!old&&(actor!==space||ctx.guarded))throw Error('DT_DENIED');
+   const ownerId=old?.ownerId||space;
+   if(next.ownerId&&next.ownerId!==ownerId||next.createdBy&&next.createdBy!==space)throw Error('DT_DENIED');
+   next.ownerId=ownerId;next.createdBy=space;
+   for(const m of next.people)if(m.id===ownerId||!Object.hasOwn(accounts,m.id))throw Error('DT_DENIED');
+   if(actor!==ownerId){
+    if(!manager(old))throw Error('DT_DENIED');
+    DTAccess.delegated(old,next,actor);
+   }
+   if(index<0)policy.push(next);else policy[index]=next;
   }
-  for(const p of policy)for(const m of p.people)if(!Object.hasOwn(ctx.accounts,m.id))throw Error('DT_DENIED');
   return rpc('save',{policy});
  }
- if(version&&action==='mine'&&actor!==space)return DTAccess.personal(ctx.policy,actor);
- if(!version||actor===space||!['view','write'].includes(action))throw Error('DT_DENIED');
- const {db,head}=await accessLoad(rpc,revision);
- const policy=DTAccess.personal(ctx.policy,actor);
- const view=DTAccess.projectView(db,policy,actor);
- if(action==='view')return {model:view,policy};
+ const policy=DTAccess.personal(all,actor);
+ if(version&&action==='mine')return policy.map(p=>({...p,tags:p.tags?.filter(t=>DTAccess.can(p,actor,'tag.access',['tag:'+t.id]))}));
+ if(!version||!['view','write','guest','mcp'].includes(action))throw Error('DT_DENIED');
+ const {db,head}=loaded||await accessLoad(rpc,revision);
+ if(head.revision!==revision)throw Error('DT_CONFLICT');
+ if(action==='guest')return DTAccess.guestDocs(db,all,actor);
+ const view=DTAccess.projectView(db,action==='mcp'?policy.filter(p=>DTAccess.can(p,actor,'project.mcp')):policy,actor);
+ if(action==='mcp'){
+  const projects=view.projects.filter(isActive).map(({id,title,description,questions,decisions})=>({id,title,description,questions,decisions}));
+  const folders=view.folders.filter(f=>isActive(f)&&projects.some(p=>p.id===f.project)).map(({id,title,project})=>({id,title,project}));
+  const allowed=new Set(folders.map(f=>f.id)),visible=x=>allowed.has(x.folder)&&isActive(x);
+  return {revision:head.revision,updated:head.updated,model:{projects,folders,tasks:view.tasks.filter(visible),documents:view.documents.filter(visible)}};
+ }
+ if(!view.projects.length&&actor!==space){
+  view.people=view.people.filter(person=>person.id===ctx.profile);
+  view.teamName='Общие документы';
+  delete view.settings;
+ }
+ if(action==='view')return {model:view};
  const next=input.model;
  if(!validModel(next)||next.version!==2)throw Error('DT_INVALID');
- DTAccess.check(view,next,policy,actor,ctx.profile);
+ DTAccess.check(view,next,policy,actor,ctx.profile,actor===space);
+ DTAccess.checkMoves(view,next,all,Object.keys(accounts));
  const merged=DTAccess.merge(db,view,next);
  if(!validModel(merged))throw Error('DT_INVALID');
  return accessPublish(merged,head,rpc);
@@ -2260,10 +2434,25 @@ async function accessRequest(req){
  const authorization=req.headers.get('authorization');
  if(!authorization?.startsWith('Bearer '))return reply({},401);
  try{
-  const auth=await fetch(url+'/auth/v1/user',{headers:{authorization,apikey:Deno.env.get('SUPABASE_ANON_KEY')},redirect:'error'});
-  if(!auth.ok)return reply({},401);
-  const {id:actor}=await auth.json();
-  const input=await req.json(),space=input.space;
+  const headers={apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'};
+  let input,actor,fresh=false;
+  if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
+   const r=await fetch(url+'/rest/v1/rpc/dt_access_token',{method:'POST',headers,body:JSON.stringify({token:authorization.slice(7)}),redirect:'error'});
+   if(!r.ok)return reply({},401);
+   const grant=await r.json();actor=grant.actor;
+   input={action:'mcp',version:grant.version,space:grant.space,revision:grant.revision};
+  }else{
+   const auth=await fetch(url+'/auth/v1/user',{headers:{authorization,apikey:Deno.env.get('SUPABASE_ANON_KEY')},redirect:'error'});
+   if(!auth.ok)return reply({},401);
+   actor=(await auth.json()).id;
+   input=await req.json();
+   if(input.action==='mcp')return reply({},403);
+   if(['offer','accept'].includes(input.action)){
+    const claims=JSON.parse(accessBuffer.from(authorization.split('.')[1],'base64url').toString('utf8'));
+    fresh=claims.sub===actor&&claims.amr?.some(a=>a.method==='password'&&Math.abs(Date.now()/1000-a.timestamp)<120);
+   }
+  }
+  const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
    const res=await fetch(url+'/rest/v1/rpc/dt_access_gateway',{method:'POST',redirect:'error',
@@ -2273,7 +2462,7 @@ async function accessRequest(req){
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;
   };
-  return reply(await accessAction(actor,input,call));
+  return reply(await accessAction(actor,input,call,fresh));
  }catch(err){
   const code=['DT_CONFLICT','DT_SIZE','DT_INVALID'].includes(err.message)?err.message:'DT_DENIED';
   return reply({code},code==='DT_CONFLICT'?409:403);

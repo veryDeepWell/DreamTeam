@@ -28,7 +28,7 @@ function refreshCanvasExchange(){
  try{ui.scene=canvasExchangeScene(ui.model,ui.fid,ui.scope==='selection'?ui.ids:null,ui.sizes);ui.export=canvasExcalExport(ui.scene);const box=canvasExchangeBounds(ui.scene);$('#canvas-exchange-preview').innerHTML=`<p role="status">Объектов: <b>${ui.scene.notes.length}</b> · область ${Math.ceil(box.width)} × ${Math.ceil(box.height)}</p>${canvasExchangeReport(ui.export.warnings)}`;for(const b of dlg.querySelectorAll('[data-canvas-exchange="excal"],[data-canvas-exchange="svg"],[data-canvas-exchange="png"]'))b.disabled=false;}
  catch(error){ui.scene=null;$('#canvas-exchange-preview').textContent=error.message;for(const b of dlg.querySelectorAll('[data-canvas-exchange="excal"],[data-canvas-exchange="svg"],[data-canvas-exchange="png"]'))b.disabled=true;}
 }
-function canvasExchangeDownload(blob,extension){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='dreamteam-canvas-'+nearDay(0)+'.'+extension;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function canvasExchangeDownload(blob,extension){if(!accessExport(project?.id))return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='dreamteam-canvas-'+nearDay(0)+'.'+extension;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function canvasExchangePng(svg,box){
  const width=Math.ceil(box.width),height=Math.ceil(box.height);if(width>8192||height>8192||width*height>32000000)throw Error('Снимок слишком большой для PNG. Скачайте SVG или выберите меньшую область.');
  const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));

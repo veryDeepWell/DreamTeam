@@ -37,38 +37,102 @@ async function accessPublish(db,head,rpc){
  if(Object.keys(pending).length)await rpc('put',{expected:head.revision,chunks:pending});
  return rpc('publish',{expected:head.revision,keys});
 }
-async function accessAction(actor,input,call){
+async function accessAction(actor,input,call,fresh=false){
  const {space,action,version,revision}=input;
  const ctx=await call('context');
+ const all=(ctx.policy||[]).map(p=>({...p,ownerId:p.ownerId||space,createdBy:p.createdBy||space}));
+ const manager=p=>DTAccess.can(p,actor,'project.manage_roles')&&DTAccess.can(p,actor,'project.read');
+ const accounts={...ctx.accounts,[space]:'self'};
+ let loaded;
+ if(actor===space&&ctx.guarded&&['settings','mine','view','write','mcp','save'].includes(action)){
+  const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
+  const head=await rpc('head');
+  loaded=await accessLoad(rpc,head.revision);const {db}=loaded;
+  for(const p of db.projects)if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space,createdBy:space});
+ }
  if(action==='settings'){
-  if(actor===space)return ctx;
-  const policy=ctx.policy.filter(p=>DTAccess.admin(p,actor));
-  if(!policy.length)throw Error('DT_DENIED');
-  return {...ctx,policy};
+  const policy=all.filter(manager);
+  if(!policy.length&&actor!==space)throw Error('DT_DENIED');
+  return {...ctx,policy,accounts};
+ }
+ if(action==='shared'&&ctx.version){
+  const read=(op,args={})=>call(op,{epoch:ctx.version,...args});
+  const head=await read('head');
+  const {db}=await accessLoad(read,head.revision);
+  const doc=db.documents.find(d=>d.id===input.id&&!d.deletedAt&&!d.archivedAt);
+  if(!doc)throw Error('DT_DENIED');
+  const view=DTAccess.projectView(db,all,actor);
+  const visible=view.documents.find(d=>d.id===doc.id)||DTAccess.guestDocs(db,all,actor,doc.id)[0];
+  if(!visible)throw Error('DT_DENIED');
+  return {title:visible.title,blocks:visible.blocks.map(b=>({kind:b.kind,text:b.text,checked:b.checked}))};
  }
  if(ctx.version!==version)throw Error('DT_CONFLICT');
  const rpc=(action,args={})=>call(action,{epoch:version,...args});
+ if(action==='audit'){
+  if(!all.some(p=>p.id===input.project&&p.ownerId===actor))throw Error('DT_DENIED');
+  return rpc('audit',{policy:{project:input.project}});
+ }
+ if(action==='create'&&ctx.guarded&&actor===space){
+  const {db,head}=await accessLoad(rpc,revision);
+  const {title,description,firstFolder,tone}=input;
+  if(typeof title!=='string'||!title.trim()||title.length>200||typeof firstFolder!=='string'||!firstFolder.trim()||firstFolder.length>200||typeof description!=='string'||description.length>10000)throw Error('DT_INVALID');
+  const id=crypto.randomUUID();
+  db.projects.push({id,title,description,tone:tone==='lime'?'lime':'violet',participantIds:[...new Set(['self',...(input.participants||[]).filter(id=>db.people.some(p=>p.id===id))])]});
+  db.folders.push({id:crypto.randomUUID(),title:firstFolder,project:id,sprint:'Канбан'});
+  const normalized=unpackWorkspace(packWorkspace(db));
+  if(!validModel(normalized))throw Error('DT_INVALID');
+  await accessPublish(normalized,head,rpc);
+  return {id};
+ }
+ if(['offer','accept','cancel'].includes(action)){
+  const p=all.find(p=>p.id===input.project);
+  if(!p||action!=='cancel'&&!fresh)throw Error('DT_DENIED');
+  if(action==='offer'&&(actor!==p.ownerId||!Object.hasOwn(accounts,input.recipient)||!DTAccess.can(p,input.recipient,'project.read')))throw Error('DT_DENIED');
+  return rpc(action,{policy:{project:p.id,recipient:input.recipient,ticket:input.ticket}});
+ }
+ if(action==='offers')return ctx.offers||[];
  if(action==='save'){
-  let policy=DTAccess.validate(input.policy);
-  if(actor!==space){
-   if(!policy.length||policy.some(p=>!ctx.policy.some(old=>old.id===p.id&&DTAccess.admin(old,actor))))throw Error('DT_DENIED');
-   policy=ctx.policy.map(old=>{
-    const next=policy.find(p=>p.id===old.id);
-    return next?DTAccess.delegated(old,next,actor):old;
-   });
+  const updates=DTAccess.validate(input.policy);
+  if(!updates.length)throw Error('DT_DENIED');
+  const policy=all.slice();
+  for(const next of updates){
+   const index=policy.findIndex(old=>old.id===next.id),old=policy[index];
+   if(!old&&(actor!==space||ctx.guarded))throw Error('DT_DENIED');
+   const ownerId=old?.ownerId||space;
+   if(next.ownerId&&next.ownerId!==ownerId||next.createdBy&&next.createdBy!==space)throw Error('DT_DENIED');
+   next.ownerId=ownerId;next.createdBy=space;
+   for(const m of next.people)if(m.id===ownerId||!Object.hasOwn(accounts,m.id))throw Error('DT_DENIED');
+   if(actor!==ownerId){
+    if(!manager(old))throw Error('DT_DENIED');
+    DTAccess.delegated(old,next,actor);
+   }
+   if(index<0)policy.push(next);else policy[index]=next;
   }
-  for(const p of policy)for(const m of p.people)if(!Object.hasOwn(ctx.accounts,m.id))throw Error('DT_DENIED');
   return rpc('save',{policy});
  }
- if(version&&action==='mine'&&actor!==space)return DTAccess.personal(ctx.policy,actor);
- if(!version||actor===space||!['view','write'].includes(action))throw Error('DT_DENIED');
- const {db,head}=await accessLoad(rpc,revision);
- const policy=DTAccess.personal(ctx.policy,actor);
- const view=DTAccess.projectView(db,policy,actor);
- if(action==='view')return {model:view,policy};
+ const policy=DTAccess.personal(all,actor);
+ if(version&&action==='mine')return policy.map(p=>({...p,tags:p.tags?.filter(t=>DTAccess.can(p,actor,'tag.access',['tag:'+t.id]))}));
+ if(!version||!['view','write','guest','mcp'].includes(action))throw Error('DT_DENIED');
+ const {db,head}=loaded||await accessLoad(rpc,revision);
+ if(head.revision!==revision)throw Error('DT_CONFLICT');
+ if(action==='guest')return DTAccess.guestDocs(db,all,actor);
+ const view=DTAccess.projectView(db,action==='mcp'?policy.filter(p=>DTAccess.can(p,actor,'project.mcp')):policy,actor);
+ if(action==='mcp'){
+  const projects=view.projects.filter(isActive).map(({id,title,description,questions,decisions})=>({id,title,description,questions,decisions}));
+  const folders=view.folders.filter(f=>isActive(f)&&projects.some(p=>p.id===f.project)).map(({id,title,project})=>({id,title,project}));
+  const allowed=new Set(folders.map(f=>f.id)),visible=x=>allowed.has(x.folder)&&isActive(x);
+  return {revision:head.revision,updated:head.updated,model:{projects,folders,tasks:view.tasks.filter(visible),documents:view.documents.filter(visible)}};
+ }
+ if(!view.projects.length&&actor!==space){
+  view.people=view.people.filter(person=>person.id===ctx.profile);
+  view.teamName='Общие документы';
+  delete view.settings;
+ }
+ if(action==='view')return {model:view};
  const next=input.model;
  if(!validModel(next)||next.version!==2)throw Error('DT_INVALID');
- DTAccess.check(view,next,policy,actor,ctx.profile);
+ DTAccess.check(view,next,policy,actor,ctx.profile,actor===space);
+ DTAccess.checkMoves(view,next,all,Object.keys(accounts));
  const merged=DTAccess.merge(db,view,next);
  if(!validModel(merged))throw Error('DT_INVALID');
  return accessPublish(merged,head,rpc);
@@ -82,10 +146,25 @@ async function accessRequest(req){
  const authorization=req.headers.get('authorization');
  if(!authorization?.startsWith('Bearer '))return reply({},401);
  try{
-  const auth=await fetch(url+'/auth/v1/user',{headers:{authorization,apikey:Deno.env.get('SUPABASE_ANON_KEY')},redirect:'error'});
-  if(!auth.ok)return reply({},401);
-  const {id:actor}=await auth.json();
-  const input=await req.json(),space=input.space;
+  const headers={apikey:service,authorization:'Bearer '+service,'Content-Type':'application/json'};
+  let input,actor,fresh=false;
+  if(/^Bearer dt_ro_[a-f0-9]{64}$/.test(authorization)){
+   const r=await fetch(url+'/rest/v1/rpc/dt_access_token',{method:'POST',headers,body:JSON.stringify({token:authorization.slice(7)}),redirect:'error'});
+   if(!r.ok)return reply({},401);
+   const grant=await r.json();actor=grant.actor;
+   input={action:'mcp',version:grant.version,space:grant.space,revision:grant.revision};
+  }else{
+   const auth=await fetch(url+'/auth/v1/user',{headers:{authorization,apikey:Deno.env.get('SUPABASE_ANON_KEY')},redirect:'error'});
+   if(!auth.ok)return reply({},401);
+   actor=(await auth.json()).id;
+   input=await req.json();
+   if(input.action==='mcp')return reply({},403);
+   if(['offer','accept'].includes(input.action)){
+    const claims=JSON.parse(accessBuffer.from(authorization.split('.')[1],'base64url').toString('utf8'));
+    fresh=claims.sub===actor&&claims.amr?.some(a=>a.method==='password'&&Math.abs(Date.now()/1000-a.timestamp)<120);
+   }
+  }
+  const space=input.space;
   if(!actor||!/^[-a-f0-9]{36}$/.test(space))return reply({},400);
   const call=async(action,args={})=>{
    const res=await fetch(url+'/rest/v1/rpc/dt_access_gateway',{method:'POST',redirect:'error',
@@ -95,7 +174,7 @@ async function accessRequest(req){
    if(!res.ok)throw Error(data.message==='DT_CONFLICT'?'DT_CONFLICT':'DT_DENIED');
    return data;
   };
-  return reply(await accessAction(actor,input,call));
+  return reply(await accessAction(actor,input,call,fresh));
  }catch(err){
   const code=['DT_CONFLICT','DT_SIZE','DT_INVALID'].includes(err.message)?err.message:'DT_DENIED';
   return reply({code},code==='DT_CONFLICT'?409:403);

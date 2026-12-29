@@ -164,7 +164,18 @@ async function serveMcp(req){
   };
   const fingerprint=createHash('sha256').update(token).digest('hex');
   const cached=recent?.fingerprint===fingerprint?recent.data:null;
-  const head=await call({expected:cached?.revision||0});
+  let head;
+  try{head=await call({expected:cached?.revision||0});}
+  catch(error){
+   if(error.message!=='denied')throw error;
+   const scoped=await fetch(Deno.env.get('SUPABASE_URL')+'/functions/v1/dreamteam-access',{
+    method:'POST',redirect:'error',headers:{apikey,authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:'{}',signal:AbortSignal.timeout(45000)});
+   if(!scoped.ok)return fail(scoped.status===401?401:403);
+   if(message.id===undefined)return new Response(null,{status:202,headers});
+   const data=await scoped.json();
+   return Response.json(await handle(message,async()=>({...data,projects:indexProjects(data.model)})),{headers});
+  }
   if(!head?.revision)return fail(401);
   if(message.id===undefined)return new Response(null,{status:202,headers});
   const result=await handle(message,async()=>{

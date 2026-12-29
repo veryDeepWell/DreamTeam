@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access','access-v2'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  const peer=await (await browser.newContext()).newPage();
@@ -28,7 +28,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
      json=await accessAction(user.id,input,(action,a={})=>pg.transaction(async tx=>{
       await tx.exec('set local role service_role');
       return (await tx.query('select public.dt_access_gateway($1,$2,$3,$4,$5,$6,$7,$8) v',[user.id,input.space,action,a.epoch||0,a.expected||0,a.keys||[],JSON.stringify(a.chunks||{}),JSON.stringify(a.policy||null)])).rows[0].v;
-     }));
+     }),true);
     }catch(error){status=403;json={code:error.message};console.log('access',error.message);}
    }
    else if(url.includes('/rpc/')){
@@ -117,6 +117,21 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady&&syncLink?.access===1);
  assert.equal(await peer.evaluate(()=>alter(d=>{d.notes[0].x=500;})),false);
  assert.equal(await peer.evaluate(()=>db.notes[0].x),10);
+ await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
+ await page.selectOption('[data-subject]','preview');
+ await page.check('[data-assign=guest]');assert.ok(await page.isDisabled('[data-save-policy]'));
+ await page.selectOption('[data-subject]','r:everyone');
+ await page.click('.acl-handoff summary');
+ await page.fill('[data-transfer-owner] [name=password]','fake-browser-fixture');
+ page.once('dialog',d=>d.accept());await page.click('[data-transfer-owner] button');
+ await page.waitForSelector('.acl-handoff summary:has-text("ожидает ответа")');
+ await page.keyboard.press('Escape');
+ await peer.click('[data-cloud-open]');await peer.click('[data-account-tab=access]');
+ await peer.click('.acl-handoff summary');
+ await peer.click('[data-reject]',{trial:true});
+ peer.once('dialog',d=>d.accept());await peer.click('[data-reject]');
+ await peer.waitForSelector('[data-reject]',{state:'detached'});
+ await peer.keyboard.press('Escape');
  const edit=(t,n,value)=>t.evaluate(async([n,value])=>{if(!await alter(d=>{d.notes[n].body=value;}))throw Error('Edit failed');},[n,value]);
  const run=t=>t.evaluate(async()=>{clearTimeout(syncTimer);await syncRun();if(syncRun.error)throw Error(syncRun.error);});
  await edit(page,0,'first');await page.waitForFunction(()=>syncRemote===3);await run(peer);

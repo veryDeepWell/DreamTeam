@@ -63,6 +63,7 @@ async function accountStart(choose=false){
   const {data,error}=await cloudClient().getSession();
   if(error)throw error;
   if(!data.session)return accountForm();
+  if(location.hash.startsWith('#shared/'))return accessSharedPage(data.session.user.id);
   const {id:user,email,user_metadata}=data.session.user;
   const rpc=(action,args)=>cloudRpc(user,action,args);
   const [head,teams]=await Promise.all([rpc('head'),cloudRpc(user,'list',{},true)]);
@@ -146,6 +147,7 @@ async function cloudRpc(owner,action,args={},team=false){
    if(detail.message==='DT_DENIED')throw Error('Приглашение недоступно. Обновите список.');
   }
   if(keyRequest&&(detail.code==='PGRST202'||res.status===404))throw Error('Для подключения Codex выполните supabase/mcp.sql в SQL Editor.');
+  if(team&&detail.message==='DT_OWNER')throw Error('Сначала передайте проекты этого владельца другому участнику.');
   if(team&&detail.message==='DT_DENIED')throw Error('Доступ к пространству отозван.');
   if(team&&detail.code==='23505')throw Error('ID аккаунта или профиль уже подключён.');
   if(team&&detail.code==='23503')throw Error('Пользователь не найден. Проверьте ID аккаунта.');

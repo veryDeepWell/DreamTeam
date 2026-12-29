@@ -119,7 +119,7 @@ function personHome(){
   ${questions.slice(0,3).map(q=>`<a class="related" href="${e(questionHash(p.id,q.id,'',true))}">${icon('chat',14)}${e(q.title)}</a>`).join('')}</section>`;
  }).join('');
  return `<div class="home-page"><div class="page-title">${avatar(who.id)}<div><small>${who.id===currentUser?'Моя страница':'Участник'}</small><h1>${e(who.name)}</h1></div>${tool('team','dots','Команда и настройки')}</div>
- <div class="home-heading"><h2>Проекты · ${involved.length}</h2>${syncLink?.access?'':btn('newproject','plus','Новый проект')}</div>
+ <div class="home-heading"><h2>Проекты · ${involved.length}</h2>${syncLink?.access&&syncLink.user!==syncLink.owner?'':btn('newproject','plus','Новый проект')}</div>
  <div class="person-projects">${cards||'<p class="muted">Участие в проектах пока не указано.</p>'}</div>
  </div>`;
 }

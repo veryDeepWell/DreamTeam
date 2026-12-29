@@ -22,6 +22,13 @@ async function rpc(args){
  check(/^dt_ro_[a-f0-9]{64}$/.test(token||''),'Запустите scripts/connect-codex.ps1 и подключите ключ.');
  const r=await fetch(endpoint,{method:'POST',redirect:'error',headers:{apikey,'Content-Type':'application/json'},
   body:JSON.stringify({token,...args}),signal:AbortSignal.timeout(30000)});
+ if(!r.ok&&!args.keys&&(await r.json().catch(()=>({}))).message==='DT_DENIED'){
+  const scoped=await fetch('https://gogejfxslylqtwqrzzqs.supabase.co/functions/v1/dreamteam-access',{
+   method:'POST',redirect:'error',headers:{apikey,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   body:'{}',signal:AbortSignal.timeout(45000)});
+  check(scoped.ok,'Ключ недоступен.');
+  return scoped.json();
+ }
  check(r.ok,'Нет доступа или версия изменилась. Повторите запрос и проверьте срок ключа.');
  return r.json();
 }
@@ -29,6 +36,7 @@ function reader(call){
  let revision=0,cache=new Map(),snapshot;
  return async()=>{
   const head=await call({expected:revision}); // Reauthorize even on cache hits.
+  if(head.model)return {revision:head.revision,updated:head.updated,projects:indexProjects(head.model)};
   if(snapshot&&head.revision===revision)return snapshot;
   check(head.revision>0&&Array.isArray(head.parts),'Нет облачной копии.');
   const next=new Map(),buffers=[];

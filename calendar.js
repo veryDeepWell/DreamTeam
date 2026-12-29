@@ -81,7 +81,7 @@ function initCalendar(){
   if(a==='copy-occurrence'){const url=new URL(location.href),event=lookup(db,id)?.item,f=db.folders.find(f=>f.id===event.folder);url.hash='/'+f.project+'/'+f.id+'/calendar/'+id+'?occurrence='+encodeURIComponent(b.dataset.key);try{await navigator.clipboard.writeText(url.href);notify('Ссылка скопирована');}catch{modal('url','Ссылка на вхождение',input('url','Адрес',url.href));}return;}
   if(a==='task-date'){const task=lookup(db,id)?.item;modal('calendar-task-date','Изменить срок задачи',`<form id="calendar-task-date-form" ${did(id)} data-due="${e(task.due)}">${input('due','Срок',task.due,'date')}${saveBar()}</form>`);return;}
   if(a==='ics'){calendarIcsModal();return;}
-  if(a==='export-ics'){try{const text=exportCalendarIcs(scoped('events'),db),url=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='dreamteam-calendar.ics';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){notify(error.message);}return;}
+  if(a==='export-ics'){if(!accessExport(project?.id))return;try{const text=exportCalendarIcs(scoped('events'),db),url=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='dreamteam-calendar.ics';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){notify(error.message);}return;}
  });
  document.addEventListener('input',ev=>{if(ev.target.id==='calendar-query'){calendarState().query=ev.target.value;const pos=ev.target.selectionStart;render();$('#calendar-query').focus();$('#calendar-query').setSelectionRange(pos,pos);}});
  document.addEventListener('change',async ev=>{

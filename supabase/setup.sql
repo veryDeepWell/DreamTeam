@@ -1,5 +1,10 @@
 -- DreamTeam: run once in SQL Editor. Safe to re-run.
 begin;
+do $$begin
+ if to_regclass('dt_private.handoffs') is not null then
+  raise exception 'Access v2 is installed. Do not replace the storage gateway.';
+ end if;
+end$$;
 create schema if not exists dt_private;
 revoke all on schema dt_private from public, anon;
 grant usage on schema dt_private to authenticated;

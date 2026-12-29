@@ -50,7 +50,7 @@ async function alter(fn,replacement=false,reviewOnly=false){
    if(reviewOnly){fn(next,info);return payload;}
    const guarded=syncLink?.access?structuredClone(next):null;
    const prior=replacement?null:reviewSnapshot(next);
-   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(guarded)DTAccess.check(guarded,next,accessMine,syncLink.user,syncLink.profile);if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
+   const beforeCanvas={notes:structuredClone(next.notes||[]),folders:structuredClone(next.folders||[])};fn(next,info);if(!replacement){reflowCanvasLayouts(next,canvasAutoMeasure);canvasAssertLockedGeometry(beforeCanvas,next);}if(!validModel(next))throw Error('Некорректные данные. Изменения не сохранены.');if(guarded)DTAccess.check(guarded,next,accessMine,syncLink.user,syncLink.profile,syncLink.user===syncLink.owner);if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
   },{allowDamaged:replacement});
   if(syncLink)syncDirty();
   if(record.revision>=workspaceRevision){db=next;reviewJournal=record.review;workspaceRevision=record.revision;damaged=false;workspaceStorageError='';readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));}return true;
@@ -114,7 +114,7 @@ function sidebar(){
   ${expanded?folderSidebarTree(p.id):''}</div>`;
  }).join('');
  return `<aside class="sidebar"><button class="brand" data-act="person-home" title="Моя страница"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></button>
- <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${syncLink?.access?'':tool('newproject','plus','Создать проект')}</div>${tree}</div>
+ <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${syncLink?.access&&syncLink.user!==syncLink.owner?'':tool('newproject','plus','Создать проект')}</div>${tree}</div>
  <div class="side-bottom"><button class="nav-item" data-cloud-open>${icon('exchange',16)}<span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button><div class="utility-row">
  <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
@@ -147,7 +147,7 @@ function render(){
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
  if(!project){
-  if(syncLink?.access){
+  if(syncLink?.access&&syncLink.user!==syncLink.owner){
    accountScreen('Нет доступных проектов','<p>Попросите владельца назначить вам роль для нужного проекта.</p><button class="btn primary" data-cloud-open>Настройки</button>');
    return;
   }
@@ -311,6 +311,14 @@ function showTransfer(){
 }
 let pendingImport=null;
 async function recordAction(type,data,id,form){
+ if(type==='project'&&syncLink?.access){
+  if(syncLink.user!==syncLink.owner||syncRunning||workspaceRevision!==syncClean)return notify('Проекты создаёт владелец после синхронизации.');
+  try{
+   const created=await accessCall(syncLink,'create',{revision:syncRemote,title:data.title,description:data.description||'',firstFolder:data.firstFolder||'Общее',tone:data.tone,participants:new FormData(form).getAll('participant')});
+   history.replaceState(null,'','#/'+created.id);location.reload();
+  }catch(err){notify(cloudMessage(err));}
+  return;
+ }
  const f=folder?.id,parentProject=project?.id, targetId=id||uid(), newFolderId=uid();
  const write=type==='note'?fn=>canvasTransaction(f,fn):alter;
  const ok=await write(d=>{
@@ -369,7 +377,7 @@ async function uploadFiles(files){
   if(added.length&&await alter(d=>{d.files.push(...added);})){render();notify('Загружено файлов: '+added.length);}
  }catch(err){notify(err.message);}
 }
-function downloadJson(snapshot=packWorkspace(db)){
+function downloadJson(snapshot=packWorkspace(db)){if(!accessExport())return;
  const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}));
  const a=document.createElement('a');a.href=url;a.download='dreamteam-'+nearDay(0)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -389,7 +397,7 @@ document.addEventListener('click',async ev=>{
  case 'project-settings':projectSettings();break;
  case 'container-project-order':containerOrderShow('project',project.id);break;
  case 'folder':if(id===folder?.id){if(closedFolders.has(id))closedFolders.delete(id);else closedFolders.add(id);render();}else{closedFolders.delete(id);route(activeModules(db.folders.find(f=>f.id===id))[0],id);}break;
- case 'newproject':if(syncLink?.access)return notify('Проекты создаёт владелец пространства.');editor('project');break;
+ case 'newproject':if(syncLink?.access&&syncLink.user!==syncLink.owner)return notify('Проекты создаёт владелец пространства.');editor('project');break;
  case 'newfolder':editor('folder');break;
  case 'newtask':editor('task','',{stage:b.dataset.stage});break;
  case 'newstage':modal('newstage','Новый столбец',`<form id="stage-form" data-folder="${folder.id}">${input('name','Название столбца','','text',true)}${saveBar('Добавить')}</form>`);break;
@@ -426,7 +434,7 @@ document.addEventListener('click',async ev=>{
  case 'edit-content':sampleEditor(null,lookup(db,id).item);break;
  case 'upload':$('#upload').click();break;
  case 'transfer':showTransfer();break;
- case 'export':exportModal();break;
+ case 'export':if(!accessExport())return;exportModal();break;
  case 'import':$('#import-file').click();break;
  case 'confirmimport':await executeWorkspaceImport();break;
  }
@@ -546,7 +554,10 @@ document.addEventListener('drop',async ev=>{
  render();
 });
 document.addEventListener('dragend',()=>{dragged='';stopDragScroll();clearDrops();});
-window.addEventListener('hashchange',()=>{if(workspaceReady)paintRoute();});
+window.addEventListener('hashchange',()=>{
+ if(location.hash.startsWith('#shared/')||document.querySelector('[data-shared-page]'))return location.reload();
+ if(workspaceReady)paintRoute();
+});
 let workspaceReloadSerial=0;
 async function reloadWorkspaceFromDatabase(){
  const serial=++workspaceReloadSerial;
@@ -559,6 +570,7 @@ workspaceStorage.subscribe(event=>{if(!workspaceReady)return;if(event.legacy){no
 window.addEventListener('focus',()=>{if(workspaceReady)reloadWorkspaceFromDatabase();});
 function reminders(){calendarReminders();}
 async function startApplication(){
+ if(location.hash.startsWith('#shared/'))return accountStart();
  if(cloudOnly&&!syncLink){
   const choose=sessionStorage.getItem('dt-choose-space')==='1';
   sessionStorage.removeItem('dt-choose-space');

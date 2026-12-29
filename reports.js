@@ -158,7 +158,7 @@ function rpPairs(r,hidden=false){
 function rpText(r,hidden=false){
  return [`# №${r.number} ${r.title}`,`${r.schema.title} · v${r.version} · ${r.status} · ${r.tags}`,...rpPairs(r,hidden).map(([k,v])=>`**${k}**\n${v}`)].join('\n\n');
 }
-function rpExport(r,type,hidden){
+function rpExport(r,type,hidden){if(!accessExport(project?.id))return;
  let text=rpText(r,hidden);
  if(type==='copy')return navigator.clipboard.writeText(text).then(()=>notify('Отчёт скопирован')).catch(()=>notify('Нет доступа к буферу обмена.'));
  if(type==='json'){

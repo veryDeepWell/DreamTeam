@@ -90,9 +90,9 @@ async function syncStartup(){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==syncLink.user){syncSwitch(null);throw Error('Повторите вход.');}
  cloudEmail=session.user.email;cloudDisplay=String(session.user.user_metadata?.display_name||'').slice(0,100);
- if(syncLink.owner!==syncLink.user){
+ if(syncLink.owner!==syncLink.user||syncLink.access||navigator.onLine){
   const head=await syncRPC(syncLink)('head');
-  if(head.access!==syncLink.access||head.profile!==syncLink.profile){syncSwitch(null);throw Error('Права изменились.');}
+  if(head.access!==syncLink.access||(head.profile||'self')!==syncLink.profile){syncSwitch(null);throw Error('Права изменились.');}
   if(head.access)accessMine=await accessCall(syncLink,'mine');
  }
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
@@ -276,12 +276,11 @@ async function downloadCodexInstaller(){
 function accountTabs(tab){
  return ['Профиль','Команда','Проекты','Права','Codex'].map((title,i)=>{
   const key=['profile','team','projects','access','codex'][i];
-  if(key==='codex'&&syncLink.access)return '';
   return `<button class="btn" type="button" data-account-tab="${key}" aria-pressed="${tab===key}">${title}</button>`;
  }).join('');
 }
 function accountProjects(){
- return `<div class="account-line"><h3>Проекты · ${db.projects.length}</h3>${syncLink.access?'':'<button class="btn primary" data-act="newproject">Создать проект</button>'}</div>
+ return `<div class="account-line"><h3>Проекты · ${db.projects.length}</h3>${syncLink.access&&syncLink.user!==syncLink.owner?'':'<button class="btn primary" data-act="newproject">Создать проект</button>'}</div>
  ${db.projects.map(p=>`<button class="account-project" data-act="project" ${did(p.id)}>${icon('box',18)}<b>${e(p.title)}</b>${icon('chevron',15)}</button>`).join('')}
  ${project?'<button class="btn" data-rename-project>Переименовать проект или папку</button>':''}`;
 }
@@ -353,6 +352,7 @@ async function syncPanel(tab='profile'){
  modal('sync','Настройки',`<div id="sync-panel">
  <nav class="account-tabs">${accountTabs(tab)}</nav>
  <section data-settings="profile">
+ ${syncLink.access?'<button class="btn" data-guest-docs>Общие документы</button>':''}
  <div class="account-identity">${avatar(currentUser)}<div><b>${e(cloudEmail)}</b><small>${e(db.teamName)} · ${own?'Владелец':'Редактор'}</small></div></div>
  <form id="account-profile">
  ${missing?'<p>Как вас зовут? Это имя увидят коллеги в задачах, вопросах и комментариях.</p>':''}
@@ -387,7 +387,7 @@ async function syncPanel(tab='profile'){
  <p>Добавьте сервер Streamable HTTP в настройках MCP. Назовите его dreamteam.</p>
  <div class="account-line"><input data-mcp-url aria-label="URL сервера" readonly value="${e(cloudUrl)}/functions/v1/dreamteam-mcp"><button class="btn" data-copy-url>Копировать URL</button></div>
  <p>Сохраните ключ в переменной среды пользователя <code>DREAMTEAM_MCP_TOKEN</code>. В поле Bearer Token Environment Variable укажите имя переменной. Перезапустите Codex.</p></details>
- <p class="muted">Ключ открывает чтение всего пространства на 30 дней, включая файлы и архив. Новый ключ заменяет предыдущий. Не отправляйте его в чат.</p>
+ <p class="muted">Ключ действует 30 дней. В режиме ролей участнику доступны только проекты с разрешением Codex. Без ограничений ключ даёт чтение всей копии. Новый ключ заменяет предыдущий. Не отправляйте его в чат.</p>
  <div class="detail-tools"><button class="btn primary" data-mcp="issue">Создать ключ</button><button class="btn" data-mcp="revoke">Отозвать ключ</button></div>
  <p data-key-status role="status"></p><div class="account-line" data-secret hidden><input readonly type="password" aria-label="Ключ MCP" data-key-value><button class="btn" data-copy-secret>Копировать ключ</button><button class="btn" data-test-key>Проверить ключ</button></div>
  <details><summary>Настройка через config.toml</summary><pre data-toml>[mcp_servers.dreamteam]
@@ -415,6 +415,7 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
  }
  for(const b of panel.querySelectorAll('[data-account-tab]'))b.onclick=()=>choose(b.dataset.accountTab);
  choose(tab);
+ if(get('[data-guest-docs]'))get('[data-guest-docs]').onclick=accessGuest;
  if(get('[data-rename-project]'))get('[data-rename-project]').onclick=()=>showTeam(true);
  const profile=get('#account-profile');
  if(missing&&tab==='profile')profile.elements.display.focus();
@@ -449,7 +450,7 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
   const button=ev.currentTarget,status=get('[data-key-status]'),token=get('[data-key-value]').value;
   button.disabled=true;
   try{
-   const r=await fetch(cloudUrl+'/rest/v1/rpc/dt_mcp_read',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,'Content-Type':'application/json'},body:JSON.stringify({token}),signal:AbortSignal.timeout(12000)});
+   const r=syncLink.access?await fetch(cloudUrl+'/functions/v1/dreamteam-access',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}):await fetch(cloudUrl+'/rest/v1/rpc/dt_mcp_read',{method:'POST',redirect:'error',headers:{apikey:cloudPublicKey,'Content-Type':'application/json'},body:JSON.stringify({token}),signal:AbortSignal.timeout(12000)});
    const head=await r.json();
    if(token===get('[data-key-value]').value)status.textContent=r.ok&&head.revision?'Ключ действует · версия пространства '+head.revision:'Ключ не прошёл проверку.';
   }catch{status.textContent='Не удалось проверить ключ. Проверьте соединение.';}

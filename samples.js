@@ -65,7 +65,7 @@ function sampleEditor(sample, file) {
   form.fileExpected = file ? fileEditToken(file) : null;
 }
 
-async function saveSample(form, download) {
+async function saveSample(form, download) {if(download&&!accessExport(project?.id))return;
   const name = form.elements.filename.value.trim();
   const format = form.originalFormat;
   if (!name || editableFormat(name) !== format || /[\\/:*?"<>|]/.test(name)) {
