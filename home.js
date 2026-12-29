@@ -15,7 +15,7 @@ function readHomeRoute(p,f,v,id,query){
  const params=new URLSearchParams(query);
  const detail=params.has('question')?'questions':params.has('term')?'glossary':params.has('decision')?'decisions':params.has('assessment')?'assessments':'';
  if(p==='@person'||!p){
-  view='person';profilePageId=person(f||currentUser).id;folder=null;objectId='';return true;
+  view='person';profilePageId=person(f&&activeProfile(f)?f:currentUser).id;folder=null;objectId='';return true;
  }
  if(detail==='assessments'&&project.assessments?.some(r=>r.id===params.get('assessment')&&r.kind==='risk')){view='project';folder=null;objectId='';return true;}
  if(!f&&!detail){view='project';folder=null;objectId='';return true;}
@@ -44,14 +44,14 @@ function refreshToolCounters(){
  }
 }
 function projectParticipants(p,objects){
- if(p.participantIds)return p.participantIds;
+ if(p.participantIds)return p.participantIds.filter(activeProfile);
  const result=new Set();
  for(const {pid,item} of objects.values())if(pid===p.id){
   for(const key of ['owner','to','actor','versionOwner','versionBy'])if(item[key])result.add(item[key]);
   for(const k of ['members','participants'])if(Array.isArray(item[k]))for(const id of item[k])result.add(id);
   for(const key of ['comments','answers','history','versions'])if(Array.isArray(item[key]))for(const v of item[key])for(const field of ['owner','actor','by'])if(v[field])result.add(v[field]);
  }
- return db.people.filter(x=>result.has(x.id)).map(x=>x.id);
+ return db.people.filter(x=>activeProfile(x.id)&&result.has(x.id)).map(x=>x.id);
 }
 function homeMember(id){
  return `<button type="button" class="home-member" data-act="person-home" ${did(id)}>${avatar(id)}<span>${e(person(id).name)}</span>${icon('chevron',14)}</button>`;
@@ -61,7 +61,7 @@ function projectSettings(){
  const stamp=x=>JSON.stringify([x.description,x.participantIds]);
  const before=stamp(p);
  modal('project-settings','Описание и команда',`<form id="project-settings"><label>Краткое описание<textarea name="description" rows="4">${e(p.description)}</textarea></label>
- <h3>Участники проекта</h3><div class="qa-links">${db.people.map(x=>`<label class="check"><input name="member" type="checkbox" value="${x.id}" ${members.includes(x.id)?'checked':''}>${e(x.name)}</label>`).join('')}</div>
+ <h3>Участники проекта</h3><div class="qa-links">${db.people.filter(x=>activeProfile(x.id)).map(x=>`<label class="check"><input name="member" type="checkbox" value="${x.id}" ${members.includes(x.id)?'checked':''}>${e(x.name)}</label>`).join('')}</div>
  <small>После сохранения состав команды задаётся вручную. Этот список не управляет правами доступа.</small>${saveBar()}</form>`);
  const form=$('#project-settings');
  form.onsubmit=async ev=>{
@@ -108,7 +108,7 @@ function projectHome(){
 }
 function personHome(){
  const who=person(profilePageId),objects=reviewObjects(db);
- const involved=db.projects.filter(p=>projectParticipants(p,objects).includes(who.id));
+ const involved=syncLink&&who.id===currentUser?db.projects.filter(isActive):db.projects.filter(p=>projectParticipants(p,objects).includes(who.id));
  const cards=involved.map(p=>{
   const {tasks,folders}=projectStats(p),mine=tasks.filter(t=>t.owner===who.id),open=mine.filter(t=>!taskCompleted(db,t));
   const questions=(p.questions||[]).filter(q=>q.to===who.id&&!questionChoice(q));

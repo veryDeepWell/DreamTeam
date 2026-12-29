@@ -2839,3 +2839,30 @@ dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100%
 #sync-panel [data-access-audit] pre {font-size:12px;max-height:300px;overflow:auto}
 #sync-panel [data-shared-link] {margin:8px 0}
 #sync-panel [data-shared-link]+small {color:var(--muted);display:block}
+
+/* Account and team screens */
+.auth-hint {margin:-5px 0 22px;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
+.account-screen>p:not([class]) {margin-bottom:18px;line-height:1.5}
+.invite-existing summary {cursor:pointer;color:var(--lime)}
+.invite-existing p {margin:10px 0}
+.account-screen [role=status]:empty,#sync-panel [data-sync-error]:empty {display:none}
+.account-screen [role=status] {margin-top:14px;line-height:1.5;overflow-wrap:anywhere}
+.account-screen form,.account-screen label,.account-screen input,.account-identity>div,.member-row>div {min-width:0}
+.account-screen .show-password {padding:4px 0}
+.account-screen .show-password input {width:17px;height:17px;margin:0}
+.account-screen input::-ms-reveal {display:none}
+@media(max-width:720px){
+ :root {--ui-scale:1}
+ #app.start-screen {padding:14px}
+ .first-project {padding:22px;max-height:calc(100dvh - 28px)}
+ .first-project .btn,#sync-panel .btn,.home-panel .home-project,.topbar button {min-height:42px}
+ .topbar .icon-btn {min-width:40px}
+ .account-screen input:not([type=checkbox]),#sync-panel input:not([type=checkbox]),#sync-panel select,.qa-filters select,.qa-filters input {font-size:16px;min-height:44px}
+ #sync-panel .account-tabs {display:flex;flex-wrap:wrap;gap:4px;padding:4px}
+ #sync-panel .account-tabs .btn {padding:8px 10px;justify-content:center;flex:1 0 auto}
+ #sync-panel .account-line {gap:8px}
+ #sync-panel .account-line>.btn {flex:1 1 auto;white-space:normal}
+ #sync-panel .account-identity {margin:0 0 12px}
+ #sync-panel .account-project {white-space:normal}
+ #sync-panel .account-project b {min-width:0;overflow-wrap:anywhere}
+}

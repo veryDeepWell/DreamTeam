@@ -33,6 +33,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-cloud-open]');await page.click('[data-cloud=out]');await page.waitForSelector('#cloud-panel',{state:'hidden'});
  await page.click('[data-cloud-open]');await page.waitForSelector('#cloud-login');
  assert.ok(await page.evaluate(async()=>{
+  delete ReadableStream.prototype[Symbol.asyncIterator];
   const model=structuredClone(db);model.notes[0].body='Ж☀'.repeat(5400000);
   const payload=packWorkspace(model),head={revision:0,parts:[]},values={};
   const rpc=async(action,args)=>{

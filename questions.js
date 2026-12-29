@@ -19,26 +19,34 @@ function questionBacklinks(t){
  return `<section class="detail-section"><div class="detail-heading"><h3>Вопросы</h3>${isActive(t)?`<button class="btn" data-qa="new" data-link="${t.id}">Задать вопрос</button>`:''}</div>${rows}</section>`;
 }
 function questionOptions(){
- return [['project','По проекту'],['team','Вся команда'],...db.people.map(p=>['@'+p.id,p.name])];
+ return [['project','По проекту'],['team','Вся команда'],...db.people.filter(p=>activeProfile(p.id)).map(p=>['@'+p.id,p.name])];
 }
 function questionList(){
  const rows=project.questions||[],people=db.people.map(p=>[p.id,p.name]);
+ const orderKey=['dt.questionOrder',syncLink?.owner||db.settings?.navigationScopeId||'local',project.id,currentUser].join('.');
+ let order='reverse';
+ try{if(localStorage.getItem(orderKey)==='direct')order='direct';}catch{}
  const links=[...new Set(rows.flatMap(q=>q.links))].map(id=>[id,questionLabel(id)]);
  mountTool(`<div class="detail-tools"><button class="btn primary" data-qa="new">Задать вопрос</button></div>
  <div class="qa-filters"><label>Поиск<input type="search" placeholder="Вопрос или ответ"></label>
  ${select('status','Статус',[['','Все'],...['Открыт','Есть ответ','Решён'].map(x=>[x,x])],'')}
  ${select('target','Адресат',[['','Все'],['mine','Мне'],...questionOptions()],'')}
  ${select('author','Автор',[['','Все'],...people],'')}
- ${select('object','Связь',[['','Все объекты'],...links],'')}</div><div class="result-list" id="qa-results"></div>`);
+ ${select('object','Связь',[['','Все объекты'],...links],'')}
+ ${select('order','Порядок',[['direct','С начала списка'],['reverse','С конца списка']],order)}</div><div class="result-list" id="qa-results"></div>`);
  const filters=$('#tool-page .qa-filters');
  function paint(){
   const [query,status,target,author,object]=Array.from(filters.querySelectorAll('input,select'),x=>x.value);
   const matches=rows.filter(q=>(!status||questionStatus(q)===status)&&(!author||q.owner===author)&&(!object||q.links.includes(object))&&
    (!target||(target==='mine'?q.to===currentUser:target===(q.to?'@'+q.to:q.audience)))&&
    [q.title,q.body,...q.answers.map(a=>a.text)].some(x=>x.toLowerCase().includes(query.trim().toLowerCase())));
-  $('#qa-results').innerHTML=questionRows(matches.reverse())||'<p class="muted">Вопросов нет</p>';
+  $('#qa-results').innerHTML=questionRows(filters.querySelector('[name=order]').value==='direct'?matches:matches.reverse())||'<p class="muted">Вопросов нет</p>';
  }
- filters.oninput=paint;paint();
+ filters.querySelector('[name=order]').onchange=ev=>{
+  try{localStorage.setItem(orderKey,ev.target.value);}catch{}
+  paint();
+ };
+ filters.oninput=ev=>{if(ev?.target?.name!=='order')paint();};paint();
 }
 function questionLabel(id){
  const ref=lookup(db,id);

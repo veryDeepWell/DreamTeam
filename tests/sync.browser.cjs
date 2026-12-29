@@ -10,10 +10,16 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access','access-v2'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
- const peer=await (await browser.newContext()).newPage();
+ const peer=await (await browser.newContext({viewport:{width:375,height:812},hasTouch:true,isMobile:true})).newPage();
+ await peer.addInitScript(()=>{delete ReadableStream.prototype[Symbol.asyncIterator];});
+ async function phoneCheck(label){
+  const widths=await peer.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);
+  if(process.env.DT_SCREEN)await peer.screenshot({path:path.join(os.tmpdir(),'dt-phone-'+label+'.png')});
+  assert.ok(widths[0]<=widths[1]+1,label+' '+widths);
+ }
  async function prepare(tab,index){
   const user={id:users[index],email:`user${index}@example.test`,aud:'authenticated'};
   if(index)tab.on('pageerror',err=>errors.push(err.message));
@@ -37,6 +43,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
     try{
      json=await pg.transaction(async tx=>{
       await tx.exec(`set local role authenticated;set local request.jwt.claim.sub='${user.id}'`);
+      if(url.endsWith('dt_team_roster'))return (await tx.query('select public.dt_team_roster($1) v',[x.space])).rows[0].v;
       if(url.endsWith('dt_invites'))return (await tx.query('select public.dt_invites($1,$2,$3,$4,$5) v',[x.action,x.ticket||null,x.address||'',x.person||'',x.title||''])).rows[0].v;
       if(url.endsWith('dt_mcp_read'))return (await tx.query('select public.dt_mcp_read($1) v',[x.token])).rows[0].v;
       if(url.endsWith('dt_mcp_key'))return (await tx.query('select public.dt_mcp_key($1,$2) v',[x.space,x.operation])).rows[0].v;
@@ -72,6 +79,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.fill('#cloud-login [name=email]','user0@example.test');
  await page.fill('#cloud-login [name=password]','fake-browser-fixture');
  await connect(page,'#cloud-login button.primary');
+ assert.equal(await page.evaluate(()=>activeProfile('misha')),false);
  await page.fill('#account-profile [name=display]','Макс');await page.click('#account-profile button');
  await page.waitForFunction(()=>syncRemote===2);
  await page.click('[data-cloud-open]');
@@ -97,15 +105,24 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-mcp=revoke]');
  await page.waitForFunction(()=>document.querySelector('[data-key-status]').textContent==='Ключ отозван.');
  await page.click('[data-account-tab=team]');
- await page.fill('#sync-grant [name=account]','user1@example.test');await page.selectOption('#sync-grant select','misha');await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-cancel-invite]');
+ await page.fill('#sync-grant [name=account]','user1@example.test');await page.click('.invite-existing summary');await page.selectOption('#sync-grant select','misha');await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-cancel-invite]');
  await page.keyboard.press('Escape');
  const ticket=(await pg.query('select id from dt_private.invites')).rows[0].id;
  await assert.rejects(pg.transaction(async tx=>{
   await tx.exec("set local role authenticated;set local request.jwt.claim.sub='"+users[0]+"'");
   await tx.query("select public.dt_invites('accept',$1)",[ticket]);
  }),/DT_DENIED/);
- await prepare(peer,1);await peer.click('#cloud-login button.primary');await connect(peer,'[data-accept]');
+ await assert.rejects(pg.transaction(async tx=>{
+  await tx.exec("set local role authenticated;set local request.jwt.claim.sub='"+users[1]+"'");
+  await tx.query("select public.dt_team_roster($1)",[users[0]]);
+ }),/DT_DENIED/);
+ await prepare(peer,1);await phoneCheck('login');await peer.click('#cloud-login button.primary');await connect(peer,'[data-accept]');
  assert.equal(await peer.evaluate(()=>currentUser),'misha');
+ assert.equal(await peer.evaluate(()=>typeof ReadableStream.prototype[Symbol.asyncIterator]),'undefined');
+ assert.equal(await peer.evaluate(()=>syncLabel),'Синхронизировано');
+ assert.ok(await peer.evaluate(()=>teamProfiles.has('misha')));
+ await peer.waitForSelector('.home-project');await phoneCheck('project');
+ await peer.tap('.home-project');await peer.waitForSelector('.home-stats');await phoneCheck('home');
  await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
  await page.selectOption('[data-subject]','u:'+users[1]);
  await page.check('[data-assign=guest]');await page.check('[data-assign=member]');
@@ -126,8 +143,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  page.once('dialog',d=>d.accept());await page.click('[data-transfer-owner] button');
  await page.waitForSelector('.acl-handoff summary:has-text("ожидает ответа")');
  await page.keyboard.press('Escape');
- await peer.click('[data-cloud-open]');await peer.click('[data-account-tab=access]');
- await peer.click('.acl-handoff summary');
+ await peer.click('[data-cloud-open]:visible');await peer.click('[data-account-tab=access]');
+ await peer.waitForSelector('.acl-handoff summary');await phoneCheck('rights');await peer.click('.acl-handoff summary');
  await peer.click('[data-reject]',{trial:true});
  peer.once('dialog',d=>d.accept());await peer.click('[data-reject]');
  await peer.waitForSelector('[data-reject]',{state:'detached'});
@@ -143,14 +160,32 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await edit(peer,0,'A');await edit(page,1,'B');await run(page);await run(peer);await run(page);
  assert.deepEqual(await page.evaluate(()=>db.notes.map(x=>x.body)),['A','B']);
  await edit(peer,1,'left');await edit(page,1,'right');await run(page);await run(peer);
- await peer.click('[data-cloud-open]');await peer.click('[data-sync-resolve]');await peer.check('#sync-conflicts [value=local]');await peer.click('#sync-conflicts button.primary');
+ await peer.click('[data-cloud-open]:visible');await peer.click('[data-sync-resolve]');await peer.check('#sync-conflicts [value=local]');await peer.click('#sync-conflicts button.primary');
  await peer.waitForFunction(()=>!syncConflict&&!syncRunning);await run(page);
  assert.equal(await page.evaluate(()=>db.notes[1].body),'left');
  await page.click('[data-cloud-open]');await page.click('[data-account-tab=team]');page.once('dialog',d=>d.accept());await page.click('[data-revoke]');await page.waitForSelector('[data-revoke]',{state:'detached'});await page.waitForSelector('#sync-grant');
  await peer.evaluate(()=>syncSchedule(0));await peer.waitForSelector('[data-create-space]');
  assert.equal(await peer.evaluate(()=>db.notes.some(n=>n.id==='one')),false);
+ // Rejoining the same team with the same profile must not resurrect the old grants.
+ await page.fill('#sync-grant [name=account]','user1@example.test');
+ await page.click('.invite-existing summary');await page.selectOption('#sync-grant select','misha');
+ await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');
+ await page.waitForSelector('[data-copy-site]');
+ await peer.click('[data-refresh-spaces]');await connect(peer,'[data-accept]');
+ await peer.getByText('Нет доступных проектов',{exact:true}).waitFor();
+ assert.deepEqual(await peer.evaluate(()=>[db.projects.length,db.notes.length]),[0,0]);
+ await phoneCheck('restricted');
+ await page.click('[data-refresh-team]');
+ page.once('dialog',d=>d.accept());await page.click('[data-revoke]');
+ await page.waitForSelector('[data-revoke]',{state:'detached'});
+ await peer.evaluate(()=>syncSchedule(0));await peer.waitForSelector('[data-create-space]');
  await peer.click('[data-account-out]');await peer.click('[data-toggle-auth]');
+ await peer.setViewportSize({width:320,height:680});await phoneCheck('registration');
+ await peer.route('**/auth/v1/signup*',route=>route.fulfill({status:200,json:{id:users[1],email:'user1@example.test'},headers:{'Access-Control-Allow-Origin':'*'}}),{times:1});
  await peer.fill('[name=display]','Мария');await peer.fill('[name=email]','user1@example.test');
+ await peer.fill('[name=password]','fake-browser-fixture');await peer.click('#cloud-login button.primary');
+ await peer.waitForSelector('[data-confirmed]');await phoneCheck('confirm');await peer.click('[data-change-email]');
+ await peer.setViewportSize({width:375,height:812});await peer.fill('[name=display]','Мария');await peer.fill('[name=email]','user1@example.test');
  await peer.fill('[name=password]','fake-browser-fixture');await peer.click('#cloud-login button.primary');
  await connect(peer,'[data-create-space]');
  assert.equal(await peer.evaluate(()=>db.people[0].name),'Мария');
@@ -159,12 +194,12 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.fill('#editor [name=firstFolder]','Материалы');
  await peer.click('#editor button[type=submit]');
  await peer.waitForFunction(()=>project?.title==='Первый'&&db.folders[0].title==='Материалы');
- await peer.click('[data-cloud-open]');await peer.click('[data-account-tab=projects]');
+ await peer.click('[data-cloud-open]:visible');await peer.click('[data-account-tab=projects]');
  await peer.click('#sync-panel [data-act=newproject]');await peer.fill('#editor [name=title]','Второй');
  await peer.click('#editor button[type=submit]');
  await peer.waitForFunction(()=>db.projects.length===2&&syncClean===workspaceRevision&&!syncRunning);
- await peer.click('[data-cloud-open]');await peer.click('[data-account-tab=team]');
- await peer.fill('#sync-grant [name=account]','new@example.test');
+ await peer.click('[data-cloud-open]:visible');await peer.click('[data-account-tab=team]');
+ await peer.waitForSelector('#sync-grant');await phoneCheck('invite');await peer.fill('#sync-grant [name=account]','new@example.test');
  await peer.fill('#sync-grant [name=display]','Новый участник');
  await peer.check('#sync-grant input[type=checkbox]');await peer.click('#sync-grant button');
  await peer.waitForSelector('[data-cancel-invite]');
@@ -175,7 +210,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.waitForSelector('[data-space]');
  assert.equal(await peer.locator('[data-storage-act],#editor').count(),0);
  await connect(peer,'[data-space]');
- await peer.click('[data-cloud-open]');await peer.click('[data-sync-out]');
+ await peer.click('[data-cloud-open]:visible');await peer.click('[data-sync-out]');
  await peer.waitForSelector('#cloud-login');
  assert.equal(await peer.locator('#editor').count(),0);
  assert.deepEqual(errors,[]);await pg.close();console.log('PASS team: local PostgreSQL, two browser contexts, membership, auto push, merge, conflict resolution, revocation');

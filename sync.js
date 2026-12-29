@@ -86,6 +86,22 @@ function syncSwitch(link){
  history.replaceState(null,'',location.pathname+location.search);
  location.reload();
 }
+let teamProfiles=new Set();
+function activeProfile(id){
+ return !syncLink||id===currentUser||id==='self'||teamProfiles.has(id);
+}
+async function refreshTeamProfiles(){
+ const {user,owner}=syncLink;
+ try{
+  const result=await cloudRpc(user,'roster',{space:owner});
+  teamProfiles=new Set(result.profiles);
+  return result;
+ }catch{
+  // Older deployments can still show the owner's confirmed members.
+  if(user===owner)try{teamProfiles=new Set((await cloudRpc(user,'members',{},true)).map(m=>m.profile));}catch{}
+  return null;
+ }
+}
 async function syncStartup(){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==syncLink.user){syncSwitch(null);throw Error('Повторите вход.');}
@@ -93,6 +109,7 @@ async function syncStartup(){
  if(syncLink.owner!==syncLink.user||syncLink.access||navigator.onLine){
   const head=await syncRPC(syncLink)('head');
   if(head.access!==syncLink.access||(head.profile||'self')!==syncLink.profile){syncSwitch(null);throw Error('Права изменились.');}
+  await refreshTeamProfiles();
   if(head.access)accessMine=await accessCall(syncLink,'mine');
  }
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
@@ -175,7 +192,7 @@ async function syncStep(choices){
  if(syncStopped)return;
  syncRun.error='';
  if(head.revision===syncRemote&&syncClean===workspaceRevision&&!syncPending){
-  syncStatus('Синхронизировано · '+syncRemote);return;
+  syncStatus('Синхронизировано');return;
  }
  if(syncBusyEditor()||dlg.open&&dialogKind!=='sync'&&dlg.querySelector('form')&&head.revision!==syncRemote){
   syncStatus('Обновление после редактирования');return;
@@ -184,7 +201,7 @@ async function syncStep(choices){
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
  if(!head.parts&&!head.access||head.revision<base.revision){syncClean=base.clean;syncRemote=base.revision;syncPending=true;return;}
  if(base.clean===record.revision&&base.revision===head.revision){
-  syncClean=base.clean;syncRemote=base.revision;syncStatus('Синхронизировано · '+syncRemote);return;
+  syncClean=base.clean;syncRemote=base.revision;syncStatus('Синхронизировано');return;
  }
  const local=unpackWorkspace(record.payload),prior=unpackWorkspace(base.payload);
  const remote=head.revision===base.revision?prior:head.access?await accessRead(syncLink,head):await cloudRead(head,rpc,()=>{},(await cloudParts(base.payload)).chunks);
@@ -205,7 +222,7 @@ async function syncStep(choices){
   await workspaceStorage.confirmSync({revision,payload,clean:record.revision});
   syncClean=record.revision;syncRemote=revision;
   if(workspaceRevision!==syncClean)syncPending=true;
-  syncStatus(syncPending?'Есть изменения':'Синхронизировано · '+revision);
+  syncStatus(syncPending?'Есть изменения':'Синхронизировано');
   return;
  }
  await workspaceStorage.transact((current,info)=>{
@@ -216,7 +233,7 @@ async function syncStep(choices){
  });
  syncRemote=revision;syncClean=record.revision+1;
  await reloadWorkspaceFromDatabase();
- syncStatus('Синхронизировано · '+revision);
+ syncStatus('Синхронизировано');
 }
 
 function syncChooser(account){
@@ -287,30 +304,44 @@ function accountProjects(){
 async function accountTeam(panel,own,user){
  const slot=panel.querySelector('[data-sync-members]');
  if(!own){
-  slot.innerHTML='<p>Приглашать и удалять редакторов может владелец пространства. Для приглашения в другую команду сообщите владельцу свою почту.</p>';
+  await refreshTeamProfiles();
+  slot.innerHTML='<h3>Команда</h3>'+db.people.filter(p=>activeProfile(p.id)).map(p=>`<div class="account-identity">${avatar(p.id)}<div><b>${e(p.name)}</b><small>${p.id==='self'?'Владелец команды':p.id===currentUser?'Это вы':'Участник'}</small></div></div>`).join('')+'<p class="muted">Приглашать участников может владелец команды.</p>';
   return;
  }
  const rpc=(action,args={})=>cloudRpc(user,action,args,true);
  try{
-  const [members,sent]=await Promise.all([rpc('members'),inviteRpc(user,'sent')]);
+  const [members,sent,settings]=await Promise.all([rpc('members'),inviteRpc(user,'sent'),refreshTeamProfiles()]);
+  teamProfiles=new Set(members.map(m=>m.profile));
   const profiles=db.people.filter(x=>x.id!=='self'&&![...members,...sent].some(m=>m.profile===x.id));
   const row=(name,caption,button)=>`<div class="account-line member-row"><div><b>${e(name)}</b><small>${e(caption)}</small></div>${button}</div>`;
   slot.innerHTML=`<form id="sync-grant">
    <h3>Пригласить в команду</h3>
    <label>Электронная почта<input type="email" name="account" required maxlength="254" placeholder="name@example.com"></label>
-   ${select('profile','Участник',[['','Новый участник'],...profiles.map(x=>[x.id,x.name])],'')}
+   <details class="invite-existing" ${profiles.length?'':'hidden'}><summary>Связать с прежними назначениями</summary>
+    <p class="muted">Если человек уже упоминается в старых задачах, выберите его имя. Сохранится история работы.</p>
+    ${select('profile','Профиль',[['','Новый участник'],...profiles.map(x=>[x.id,x.name])],'')}
+   </details>
    <label data-member-name>Имя в команде<input name="display" maxlength="100" required></label>
    <p class="muted">Приглашение появится в DreamTeam после входа с этой почтой. Срок действия — 7 дней. Письмо не отправляется.</p>
-   <label class="check"><input type="checkbox" required>Пригласить в пространство. Пока роли не включены, участник сможет редактировать все проекты, включая файлы, архив и корзину.</label>
+   <label class="check"><input type="checkbox" required>${settings?.managed?'После принятия проверьте роли участника в разделе «Права».':settings?'Роли выключены. Разрешить редактирование всех проектов, включая файлы, архив и корзину.':'Проверьте раздел «Права». Если роли выключены, участник сможет редактировать все проекты.'}</label>
    <button class="btn primary">Создать приглашение</button><span role="status"></span></form>
-   <h3>Участники · ${members.length+1}</h3>
+   ${sent.length?'<button type="button" class="btn" data-copy-site>Скопировать ссылку на сайт</button>':''}
+   <div class="account-line"><h3>Участники · ${members.length+1}</h3><button class="btn" type="button" data-refresh-team>Обновить список</button></div>
    ${row(person('self').name,'Владелец','')}
-   ${members.map(m=>row(person(m.profile).name,'Редактор',`<button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button>`)).join('')}
+   ${members.map(m=>row(person(m.profile).name,'Участник',`<button class="btn" data-revoke="${e(m.account)}">Отозвать доступ</button>`)).join('')}
    ${sent.map(t=>row(t.email,'Ожидает ответа · '+person(t.profile).name,`<button class="btn" data-cancel-invite="${e(t.id)}">Отменить</button>`)).join('')}`;
+  const copy=slot.querySelector('[data-copy-site]');
+  if(copy)copy.onclick=()=>copyAccountValue(location.origin+location.pathname,copy);
+  slot.querySelector('[data-refresh-team]').onclick=async ev=>{
+   const fields=slot.querySelector('form').elements;
+   if((fields.account.value||fields.display.value||fields.profile.value)&&!confirm('Обновить список и очистить незавершённое приглашение?'))return;
+   ev.currentTarget.disabled=true;
+   await accountTeam(panel,own,user);
+  };
   for(const b of slot.querySelectorAll('[data-revoke],[data-cancel-invite]'))b.onclick=async()=>{
    if(!confirm(b.dataset.revoke?'Отозвать доступ ко всему пространству? Скачанные данные останутся у участника.':'Отменить приглашение?'))return;
    try{
-    if(b.dataset.revoke)await rpc('revoke',{member:b.dataset.revoke});
+    if(b.dataset.revoke){await rpc('revoke',{member:b.dataset.revoke});teamProfiles.delete(members.find(m=>m.account===b.dataset.revoke)?.profile);render();}
     else await inviteRpc(user,'cancel',{ticket:b.dataset.cancelInvite});
     if(panel.isConnected)syncPanel('team');
    }catch(err){notify(cloudMessage(err));}
@@ -333,13 +364,14 @@ async function accountTeam(panel,own,user){
      profile=uid();
      if(!await alter(d=>d.people.push({id:profile,name,initials:initials(name),tone:'blue'})))return;
      fields.profile.add(new Option(name,profile,true,true));fields.profile.onchange();
+     form.querySelector('details').hidden=false;
      render();
     }
     status.textContent='Сохраняем профиль…';
     if(!syncRunning)await syncRun();
     if(workspaceRevision!==syncClean||syncConflict)throw Error('Дождитесь синхронизации и повторите приглашение.');
     if(!db.people.some(p=>p.id===profile))throw Error('Профиль удалён. Откройте настройки заново.');
-    await inviteRpc(user,'invite',{address,person:profile,title:db.teamName.slice(0,150)});
+    await inviteRpc(user,'invite',{address,person:profile,title:('Команда · '+person('self').name).slice(0,150)});
     if(panel.isConnected)syncPanel('team');
    }catch(err){status.textContent=cloudMessage(err);}
    finally{submit.disabled=false;}
@@ -353,15 +385,14 @@ async function syncPanel(tab='profile'){
  <nav class="account-tabs">${accountTabs(tab)}</nav>
  <section data-settings="profile">
  ${syncLink.access?'<button class="btn" data-guest-docs>Общие документы</button>':''}
- <div class="account-identity">${avatar(currentUser)}<div><b>${e(cloudEmail)}</b><small>${e(db.teamName)} · ${own?'Владелец':'Редактор'}</small></div></div>
+ <div class="account-identity">${avatar(currentUser)}<div><b>${e(cloudEmail)}</b><small>${own?'Владелец команды':'Участник команды'}</small></div></div>
  <form id="account-profile">
  ${missing?'<p>Как вас зовут? Это имя увидят коллеги в задачах, вопросах и комментариях.</p>':''}
  <label>Имя в команде<input name="display" autocomplete="name" required maxlength="100" value="${e(missing?cloudDisplay:me.name)}"></label>
- ${own?input('workspace','Название пространства',db.teamName,'text',true):''}
  <div><button class="btn primary">Сохранить</button> <span role="status"></span></div></form>
  <div class="account-line"><span data-sync-status>${e(syncLabel)}</span><button class="btn" data-sync-now>Проверить сейчас</button></div>
  <p data-sync-error>${e(syncRun.error||'')}</p><button class="btn primary" data-sync-resolve ${syncConflict?'':'hidden'}>Выбрать версии</button>
- <div class="account-line"><button class="btn" data-sync-choose>Пространства и приглашения</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
+ <div class="account-line"><button class="btn" data-sync-choose>Проекты и приглашения</button><button class="btn" data-sync-out>Выйти из аккаунта</button></div>
  </section>
  <section data-settings="team"><div data-sync-members>Загружаем команду…</div><button class="btn" data-sync-choose>Мои приглашения</button></section>
  <section data-settings="projects">${accountProjects()}</section>
@@ -421,8 +452,8 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
  if(missing&&tab==='profile')profile.elements.display.focus();
  profile.onsubmit=async ev=>{
   ev.stopPropagation();ev.preventDefault();
-  const status=profile.querySelector('[role=status]'),name=profile.elements.display.value.trim(),workspace=profile.elements.workspace?.value.trim();
-  if(!name||name==='Я'||own&&!workspace){status.textContent='Укажите имя и название пространства.';return;}
+  const status=profile.querySelector('[role=status]'),name=profile.elements.display.value.trim();
+  if(!name||name==='Я'){status.textContent='Укажите ваше имя.';return;}
   const save=profile.querySelector('button');
   if(save.disabled)return;
   save.disabled=true;
@@ -435,7 +466,6 @@ bearer_token_env_var = "DREAMTEAM_MCP_TOKEN"</pre><button class="btn" data-copy-
    if(await alter(d=>{
    const p=d.people.find(p=>p.id===currentUser);
    p.name=name;p.initials=initials(name);
-   if(own)d.teamName=workspace;
    })){
     render();if(panel.isConnected)closeDialog();notify('Профиль сохранён');
    }

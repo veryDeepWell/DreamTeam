@@ -124,7 +124,7 @@ function sidebar(){
 }
 function projectSetupFields(){
  return input('firstFolder','Первая папка','Общее','text',true)+select('tone','Цвет проекта',[['violet','Сиреневый'],['lime','Салатовый']],'violet')+
- (db.people.length>1?'<fieldset class="project-members"><legend>Участники проекта</legend>'+db.people.map(p=>'<label class="check"><input type="checkbox" name="participant" value="'+e(p.id)+'" '+(p.id===currentUser?'checked disabled':'')+'>'+e(p.name)+'</label>').join('')+'<small>Состав проекта не ограничивает доступ команды.</small></fieldset>':'');
+ (db.people.filter(p=>activeProfile(p.id)).length>1?'<fieldset class="project-members"><legend>Участники проекта</legend>'+db.people.filter(p=>activeProfile(p.id)).map(p=>'<label class="check"><input type="checkbox" name="participant" value="'+e(p.id)+'" '+(p.id===currentUser?'checked disabled':'')+'>'+e(p.name)+'</label>').join('')+'<small>Состав проекта не ограничивает доступ команды.</small></fieldset>':'');
 }
 function cloudEntry(first=false){
  if(syncLink)return first?'':'<button class="btn" data-cloud-open>Настройки</button>';
@@ -216,7 +216,7 @@ function editor(type,id='',extras={}){
  let fields=input('title','Название',t.title,'text',true);
  if(type==='task'){
   fields+=select('stage','Колонка',boardStages(folder).map(s=>[s.id,s.name]),t.stage||extras.stage||boardStages(folder)[0].id);
-  if(hasField(type,'owner'))fields+=select('owner','Исполнитель',[['','Не назначен'],...db.people.map(p=>[p.id,p.name])],t.owner||(view==='mine'&&!id?currentUser:''));
+  if(hasField(type,'owner'))fields+=select('owner','Исполнитель',[['','Не назначен'],...db.people.filter(p=>activeProfile(p.id)||p.id===t.owner).map(p=>[p.id,p.name])],t.owner||(view==='mine'&&!id?currentUser:''));
   if(hasField(type,'tag'))fields+=input('tag','Категория',t.tag);
   if(hasField(type,'due'))fields+=input('due','Срок',t.due,'date');
   if(hasField(type,'body'))fields+=textarea('body','Описание',t.body);

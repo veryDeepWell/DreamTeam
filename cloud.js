@@ -27,9 +27,9 @@ function accountScreen(title,body){
  return root.querySelector('[role=status]');
 }
 function accountForm(register=false,email='',message=''){
- const status=accountScreen(register?'Регистрация':'Вход',`<form id="cloud-login">
+ const status=accountScreen(register?'Регистрация':'Вход',`<p class="auth-hint">${register?'Если вас пригласили, используйте почту из приглашения.':'Войдите, чтобы открыть проекты и приглашения.'}</p><form id="cloud-login">
  ${register?'<label>Ваше имя<input name="display" autocomplete="name" maxlength="100" required></label>':''}
- <label>Электронная почта<input type="email" name="email" value="${e(email)}" required autocomplete="email"></label>
+ <label>Электронная почта<input type="email" autocapitalize="none" spellcheck="false" name="email" value="${e(email)}" required autocomplete="email"></label>
  <label>Пароль<input type="password" name="password" required autocomplete="${register?'new-password':'current-password'}" ${register?'minlength="6" placeholder="Минимум 6 символов"':''}></label>
  <label class="show-password"><input type="checkbox" data-show-password>Показать пароль</label>
  <button class="btn primary">${register?'Создать аккаунт':'Войти'}</button></form>
@@ -44,14 +44,21 @@ function accountForm(register=false,email='',message=''){
   if(register){
    const name=form.elements.display.value.trim();
    if(!name||name==='Я'){status.textContent='Укажите имя, которое увидят коллеги.';return;}
-   credentials.options={data:{display_name:name}};
+   credentials.options={data:{display_name:name},emailRedirectTo:location.origin+location.pathname};
   }
   toggle.disabled=form.querySelector('button').disabled=true;
   status.textContent=register?'Создаём аккаунт…':'Входим…';
   try{
    const {data,error}=await (register?cloudClient().signUp(credentials):cloudClient().signInWithPassword(credentials));
    if(error)throw error;
-   if(!data.session)return accountForm(false,credentials.email,'Подтвердите адрес по ссылке из письма, затем войдите.');
+   if(!data.session){
+    accountScreen('Проверьте почту',`<p class="auth-hint">Откройте письмо для <b>${e(credentials.email)}</b> и подтвердите адрес по ссылке. Затем войдите с этой почтой, чтобы увидеть приглашения.</p>
+     <button class="btn primary" data-confirmed>Перейти ко входу</button>
+     <button class="btn" data-change-email>Исправить адрес</button>`);
+    $('[data-confirmed]').onclick=()=>accountForm(false,credentials.email);
+    $('[data-change-email]').onclick=()=>accountForm(true,credentials.email);
+    return;
+   }
    await accountStart();
   }catch(err){status.textContent=cloudMessage(err);}
   finally{toggle.disabled=form.querySelector('button').disabled=false;}
@@ -72,11 +79,11 @@ async function accountStart(choose=false){
   const spaces=teams.map(t=>({title:t.title,link:{user,owner:t.owner,profile:t.profile}}));
   const own={user,owner:user,profile:'self'};
   if(head.revision)spaces.unshift({title:'Мои проекты',link:own});
-  const note=accountScreen('Ваши пространства',`<p class="muted">${e(email)}</p>
-   ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>Доступ к проектам определяет владелец пространства</p>
+  const note=accountScreen('Проекты и приглашения',`<p class="muted">${e(email)}</p>
+   ${invites.map((v,i)=>`<section class="invite-card"><small>Приглашение в команду</small><h2>${e(v.title)}</h2><p>От ${e(v.from)}</p><p>После принятия команда увидит ваше имя.</p>
    <button class="btn primary" data-accept="${i}">Принять</button> <button class="btn" data-decline="${i}">Отклонить</button></section>`).join('')}
    ${spaces.map((s,i)=>`<button class="btn primary" data-space="${i}">${e(s.title)}</button>`).join('')}
-   ${head.revision?'':'<button class="btn primary" data-create-space>Создать своё пространство</button>'}
+   ${head.revision?'':'<button class="btn primary" data-create-space>Создать первый проект</button>'}
    <button class="btn" data-refresh-spaces>Обновить список</button>
    <p class="muted">${e(inviteError||'Приглашения на вашу подтверждённую почту появятся здесь.')}</p>
    <button class="btn" data-account-out>Выйти</button>`);
@@ -134,9 +141,9 @@ async function cloudRpc(owner,action,args={},team=false){
  const {data:{session},error}=await cloudClient().getSession();
  if(error||!session||session.user.id!==owner)throw Error('Сеанс изменился. Войдите заново.');
  const keyRequest=action==='mcp-key';
- const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(keyRequest?'dt_mcp_key':team==='invites'?'dt_invites':team?'dt_team':'dt_workspace'),{
+ const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(action==='roster'?'dt_team_roster':keyRequest?'dt_mcp_key':team==='invites'?'dt_invites':team?'dt_team':'dt_workspace'),{
   method:'POST',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-  body:JSON.stringify(keyRequest?args:{action,...args}),signal:AbortSignal.timeout(60000)
+  body:JSON.stringify(keyRequest||action==='roster'?args:{action,...args}),signal:AbortSignal.timeout(60000)
  });
  if(!res.ok){
   const detail=await res.json().catch(()=>({}));
@@ -211,11 +218,17 @@ async function cloudRead(head,rpc,progress,cache=new Map()){
    const bytes=Uint8Array.from(atob(chunk),c=>c.charCodeAt(0));
    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
    let length=0;
-   for await(const data of stream){
-    length+=data.length;size+=data.length;
-    if(length>393216||size>256*1024*1024)throw Error('Облачная копия превышает лимит загрузки.');
-    raw+=decoder.decode(data,{stream:true});
-   }
+   const reader=stream.getReader();
+   try{
+    while(true){
+     const {value:data,done}=await reader.read();
+     if(done)break;
+     length+=data.length;size+=data.length;
+     if(length>393216||size>256*1024*1024)throw Error('Облачная копия превышает лимит загрузки.');
+     raw+=decoder.decode(data,{stream:true});
+    }
+   }catch(err){await reader.cancel().catch(()=>{});throw err;}
+   finally{reader.releaseLock();}
   }
  }
  const model=JSON.parse(raw+decoder.decode());
@@ -223,8 +236,8 @@ async function cloudRead(head,rpc,progress,cache=new Map()){
  return model;
 }
 function cloudMessage(err){
- const known={invalid_credentials:'Проверьте почту и пароль.',email_not_confirmed:'Сначала подтвердите адрес почты.',over_email_send_rate_limit:'Лимит писем. Повторите позже.',weak_password:'Используйте более сложный пароль.'};
- return known[err.code]||err.message||'Нет подключения к облаку.';
+ const known={user_already_exists:'Этот адрес уже зарегистрирован. Войдите в аккаунт.',email_address_invalid:'Проверьте адрес почты.',over_request_rate_limit:'Слишком много попыток. Попробуйте позже.',invalid_credentials:'Проверьте почту и пароль.',email_not_confirmed:'Сначала подтвердите адрес почты.',over_email_send_rate_limit:'Лимит писем. Повторите позже.',weak_password:'Используйте более сложный пароль.'};
+ return known[err.code]||(err.name==='TypeError'&&/fetch|load failed/i.test(err.message)?'Нет связи с сервером. Проверьте подключение и повторите попытку.':err.message)||'Нет подключения к облаку.';
 }
 async function cloudPanel(message='',openOwn=false){
  if(syncLink)return syncPanel();

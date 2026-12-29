@@ -11,7 +11,21 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-question-form=create] button.primary');await page.waitForSelector('.qa-card');
  const url=page.url();assert.match(url,/question=/);
  await page.evaluate(()=>sessionStorage.setItem('dt-profile','alex'));await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
- await page.click('.module-settings');await page.click('#modules-form [data-tool=questions]');await page.waitForSelector('[data-unread=questions]:visible');await page.selectOption('[name=target]','mine');await page.click('[data-qa=show]');
+ await page.click('.module-settings');await page.click('#modules-form [data-tool=questions]');await page.waitForSelector('[data-unread=questions]:visible');await page.evaluate(()=>{
+  const sample=project.questions[0];
+  project.questions=Array.from({length:1049},(_,i)=>({...sample,id:'test-'+i,title:'Question '+i}));
+  questionList();
+ });
+ const first=()=>page.locator('#qa-results [data-q]').first().getAttribute('data-q');
+ assert.equal(await first(),'test-1048');
+ await page.selectOption('[name=order]','direct');
+ assert.equal(await first(),'test-0');
+ await page.fill('.qa-filters input','Question 10');
+ assert.equal(await first(),'test-10');
+ await page.reload();await ready(page);
+ await page.waitForSelector('[name=order]');
+ assert.equal(await page.inputValue('[name=order]'),'direct');
+ await page.selectOption('[name=target]','mine');await page.click('[data-qa=show]');
  for(const text of ['South','North']){
   await page.fill('.qa-card textarea',text);await page.click('.qa-card button.primary');await page.waitForSelector('article.focused:has-text("'+text+'")');
  }
