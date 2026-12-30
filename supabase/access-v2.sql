@@ -66,6 +66,11 @@ begin
   return (select jsonb_build_object('profile','self','revision',revision,'access',v,'updated',updated_at)
    from dt_private.heads where owner=me);
  end if;
+ if action='head' and expected>0 and exists(
+  select 1 from dt_private.heads where owner=me and revision=expected
+ ) then
+  return jsonb_build_object('revision',expected);
+ end if;
  return dt_private.dt_workspace(action,expected,keys,chunks);
 end$$;
 revoke all on function public.dt_workspace(text,bigint,text[],jsonb) from public,anon;

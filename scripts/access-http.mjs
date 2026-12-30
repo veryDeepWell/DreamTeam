@@ -5,6 +5,9 @@ const accessDigest=s=>accessHash('sha256').update(s).digest('hex');
 // Only compressed, verified storage parts are reused. The gateway must
 // authorize a fresh head before any cache lookup, never a client manifest.
 const accessPartCache=new Map();
+// One revision only. Keep the original gzip representation when another
+// implementation compressed identical bytes (e.g. pako on the owner's device).
+const accessRawKeys=new WeakMap();
 let accessPartBytes=0;
 function accessRemember(key,text){
  if(accessPartCache.has(key))return;
@@ -17,15 +20,15 @@ function accessRemember(key,text){
 async function accessLoad(rpc,revision,current,space){
  const head=current||await rpc('head');
  if(head.revision!==revision)throw Error('DT_CONFLICT');
- const bytes=[];
+ const bytes=[],original=new Map();
  let size=0;
  const cached=new Map(),missing=[];
  for(const key of new Set(head.parts)){
   if(space&&accessPartCache.has(space+':'+key))cached.set(key,accessPartCache.get(space+':'+key));
   else missing.push(key);
  }
- for(let i=0;i<missing.length;i+=3){
-  const keys=missing.slice(i,i+3),parts=await rpc('read',{keys});
+ for(let i=0;i<missing.length;i+=6){
+  const keys=missing.slice(i,i+6),parts=await rpc('read',{keys});
   for(const key of keys){
    const text=parts[key];
    if(!text||accessDigest(text)!==key)throw Error('DT_CONFLICT');
@@ -37,18 +40,22 @@ async function accessLoad(rpc,revision,current,space){
    const part=unzipPart(accessBuffer.from(cached.get(key),'base64'),{maxOutputLength:393216});
    size+=part.length;
    if(size>40*1024*1024)throw Error('DT_SIZE');
+   original.set(accessDigest(part),key);
    bytes.push(part);
  }
+ accessRawKeys.set(head,original);
  return {head,db:JSON.parse(accessBuffer.concat(bytes).toString('utf8'))};
 }
 async function accessPublish(db,head,rpc,space){
- const keys=[],known=new Set(head.parts);
+ const keys=[],known=new Set(head.parts),original=accessRawKeys.get(head);
  let pending={},size=0;
  for(const [k,v] of [...Object.entries(db),[null,null]]){
   const bytes=accessBuffer.from(k===null?'}':(keys.length?',':'{')+JSON.stringify(k)+':'+JSON.stringify(v));
   size+=bytes.length;
   if(size>40*1024*1024)throw Error('DT_SIZE');
-  for(const piece of syncParts.split(bytes,true)){
+  for(const piece of syncParts.storage(bytes,k)){
+   const prior=original?.get(accessDigest(piece));
+   if(prior&&known.has(prior)){keys.push(prior);continue;}
    const text=zipPart(piece).toString('base64'),key=accessDigest(text);
    if(space)accessRemember(space+':'+key,text);
    keys.push(key);

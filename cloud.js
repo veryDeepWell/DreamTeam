@@ -2,7 +2,19 @@
 
 const cloudUrl='https://gogejfxslylqtwqrzzqs.supabase.co';
 const cloudPublicKey='sb_publishable_R8sPOCA1s8i7PSJkgYV_Nw_qBQM5J7u';
-let cloudAuth,cloudBusy=false;
+let cloudAuth,cloudBusy=false,cloudPersistent=false;
+const cloudAuthKey='dreamteam-auth-gogejfxslylqtwqrzzqs';
+const rememberControl='<label class="show-password check"><input type="checkbox" name="remember">Запомнить меня на этом устройстве</label>';
+function rememberedLogin(){
+ try{return !sessionStorage.getItem(cloudAuthKey)&&!!localStorage.getItem(cloudAuthKey+'-saved');}
+ catch{return false;}
+}
+window.addEventListener('storage',ev=>{
+ if(!cloudPersistent||!syncLink||ev.key!==cloudAuthKey+'-saved')return;
+ let user;
+ try{user=JSON.parse(ev.newValue)?.user?.id;}catch{}
+ if(user!==syncLink.user)syncSwitch(null);
+});
 // Keep the isolated development fixtures available to the local browser suite.
 const cloudOnly=location.protocol!=='file:'&&(location.hostname!=='127.0.0.1'||location.search.includes('online'));
 let cloudEmail='',cloudDisplay='';
@@ -32,6 +44,7 @@ function accountForm(register=false,email='',message=''){
  <label>Электронная почта<input type="email" autocapitalize="none" spellcheck="false" name="email" value="${e(email)}" required autocomplete="email"></label>
  <label>Пароль<input type="password" name="password" required autocomplete="${register?'new-password':'current-password'}" ${register?'minlength="6" placeholder="Минимум 6 символов"':''}></label>
  <label class="show-password"><input type="checkbox" data-show-password>Показать пароль</label>
+ ${rememberControl}
  <button class="btn primary">${register?'Создать аккаунт':'Войти'}</button></form>
  <button type="button" class="btn" data-toggle-auth>${register?'Уже есть аккаунт? Войти':'Зарегистрироваться'}</button>`);
  status.textContent=message;
@@ -49,7 +62,8 @@ function accountForm(register=false,email='',message=''){
   toggle.disabled=form.querySelector('button').disabled=true;
   status.textContent=register?'Создаём аккаунт…':'Входим…';
   try{
-   const {data,error}=await (register?cloudClient().signUp(credentials):cloudClient().signInWithPassword(credentials));
+   const auth=cloudClient(form.elements.remember.checked);
+   const {data,error}=await (register?auth.signUp(credentials):auth.signInWithPassword(credentials));
    if(error)throw error;
    if(!data.session){
     accountScreen('Проверьте почту',`<p class="auth-hint">Откройте письмо для <b>${e(credentials.email)}</b> и подтвердите адрес по ссылке. Затем войдите с этой почтой, чтобы увидеть приглашения.</p>
@@ -131,11 +145,19 @@ async function accountExit(note){
   syncSwitch(null);
  }catch(err){note.textContent=cloudMessage(err);}
 }
-function cloudClient(){
- if(!cloudAuth)cloudAuth=new DreamTeamAuth.AuthClient({
-  url:cloudUrl+'/auth/v1',headers:{apikey:cloudPublicKey},storageKey:'dreamteam-auth-gogejfxslylqtwqrzzqs',
-  storage:sessionStorage,detectSessionInUrl:false,flowType:'pkce',autoRefreshToken:true
- });
+function cloudClient(remember=cloudAuth?cloudPersistent:rememberedLogin()){
+ if(!cloudAuth||remember!==cloudPersistent){
+  if(remember){
+   try{localStorage.setItem('dt-login-test','1');localStorage.removeItem('dt-login-test');}
+   catch{throw Error('Браузер не разрешает сохранить вход. Освободите место или снимите галочку «Запомнить меня».');}
+  }
+  cloudAuth?.stopAutoRefresh();
+  cloudPersistent=remember;
+  cloudAuth=new DreamTeamAuth.AuthClient({
+   url:cloudUrl+'/auth/v1',headers:{apikey:cloudPublicKey},storageKey:cloudAuthKey+(remember?'-saved':''),
+   storage:remember?localStorage:sessionStorage,detectSessionInUrl:false,flowType:'pkce',autoRefreshToken:true
+  });
+ }
  return cloudAuth;
 }
 async function cloudRpc(owner,action,args={},team=false){
@@ -181,44 +203,73 @@ async function cloudEncode(bytes){
  return btoa(binary);
 }
 // Keep collection boundaries stable when a single collection changes.
-async function cloudParts(payload){
+function* cloudFixedParts(bytes){
+ for(let i=0;i<bytes.length;i+=393216)yield bytes.subarray(i,i+393216);
+}
+async function cloudParts(payload,fixed=false){
  const model=unpackWorkspace(payload),parts=[],chunks=new Map(),encoder=new TextEncoder();
  let size=0;
  for(const [key,value] of Object.entries(model)){
   const bytes=encoder.encode((parts.length?',':'{')+JSON.stringify(key)+':'+JSON.stringify(value));
   size+=bytes.length;
   if(size>256*1024*1024)throw Error('Размер пространства превышает 256 МиБ.');
-  for(let i=0;i<bytes.length;i+=393216){
-   const encoded=await cloudEncode(bytes.subarray(i,i+393216)),hash=await cloudHash(encoded);
+  for(const piece of fixed?cloudFixedParts(bytes):syncParts.storage(bytes,key)){
+   const encoded=await cloudEncode(piece),hash=await cloudHash(encoded);
    parts.push(hash);chunks.set(hash,encoded);
   }
  }
  const end=await cloudEncode(encoder.encode('}')),hash=await cloudHash(end);
  parts.push(hash);chunks.set(hash,end);
+ if(parts.length>4096&&!fixed)return cloudParts(payload,true);
  return {parts,chunks,size};
 }
 async function cloudUpload(payload,head,rpc,progress){
  const {parts,chunks}=await cloudParts(payload);
  for(const key of head.parts)chunks.delete(key);
  if(JSON.stringify(parts)===JSON.stringify(head.parts))return false;
- const pending=[...chunks];
- for(let i=0;i<pending.length;i+=3){
-  progress(`Отправка · ${i+1} из ${pending.length}`);
-  await rpc('put',{expected:head.revision,chunks:Object.fromEntries(pending.slice(i,i+3))});
+ let batch=[],size=0,sent=0;
+ async function flush(){
+  progress(`Отправка · ${sent+1} из ${chunks.size}`);
+  await rpc('put',{expected:head.revision,chunks:Object.fromEntries(batch)});
+  sent+=batch.length;batch=[];size=0;
  }
+ for(const entry of chunks){
+  if(batch.length&&(size+entry[1].length>1200000||batch.length>=32))await flush();
+  batch.push(entry);size+=entry[1].length;
+ }
+ if(batch.length)await flush();
  await rpc('publish',{expected:head.revision,keys:parts});return true;
 }
-async function cloudRead(head,rpc,progress,cache=new Map()){
+// A remote writer can use a different gzip implementation. Retain the
+// exact verified bytes for subsequent polls of this workspace only.
+const cloudReceived=new Map();
+let cloudReceivedSize=0;
+function rememberReceived(key,value){
+ if(cloudReceived.has(key))return;
+ cloudReceived.set(key,value);cloudReceivedSize+=value.length;
+ while(cloudReceivedSize>8*1024*1024){
+  const first=cloudReceived.keys().next().value;
+  cloudReceivedSize-=cloudReceived.get(first).length;cloudReceived.delete(first);
+ }
+}
+async function cloudRead(head,rpc,progress,cache){
  const decoder=new TextDecoder('utf-8',{fatal:true});
  let raw='',size=0;
- for(let i=0;i<head.parts.length;i+=3){
-  const keys=head.parts.slice(i,i+3);
-  progress(`Получение · ${i+1} из ${head.parts.length}`);
-  const missing=keys.filter(k=>!cache.has(k));
-  const chunks=missing.length?await rpc('read',{keys:missing}):{};
-  for(const key of keys){
-   const chunk=cache.get(key)||chunks[key];
+ const incremental=!!cache;
+ cache??=new Map();
+ if(incremental)for(const key of head.parts){
+  if(!cache.has(key)&&cloudReceived.has(key))cache.set(key,cloudReceived.get(key));
+ }
+ const missing=[...new Set(head.parts.filter(k=>!cache.has(k)))];
+ for(let i=0;i<missing.length;i+=6){
+  progress(`Получение · ${i+1} из ${missing.length}`);
+  const keys=missing.slice(i,i+6),received=await rpc('read',{keys});
+  for(const key of keys)cache.set(key,received[key]);
+ }
+ for(const key of head.parts){
+   const chunk=cache.get(key);
    if(!chunk||await cloudHash(chunk)!==key)throw Error('Облачная копия изменилась или повреждена. Повторите загрузку.');
+   if(incremental)rememberReceived(key,chunk);
    const bytes=Uint8Array.from(atob(chunk),c=>c.charCodeAt(0));
    const gzip=new pako.Inflate({windowBits:31,chunkSize:65536});
    let length=0;
@@ -228,7 +279,6 @@ async function cloudRead(head,rpc,progress,cache=new Map()){
     raw+=decoder.decode(data,{stream:true});
    };
    if(!gzip.push(bytes,true)||gzip.err||!gzip.ended)throw Error('Не удалось распаковать часть проекта. Повторите загрузку.');
-  }
  }
  const model=JSON.parse(raw+decoder.decode());
  if(!validModel(model))throw Error('Некорректная копия. Локальные данные сохранены.');
@@ -251,6 +301,7 @@ async function cloudPanel(message='',openOwn=false){
   modal('cloud','Вход в DreamTeam',`<form id="cloud-login"><p>Войдите с почтой, которую использовали при переносе проектов. Локальные данные останутся в браузере.</p>
   <label>Электронная почта<input type="email" name="email" required autocomplete="email"></label>
   <label>Пароль аккаунта<input type="password" name="password" required autocomplete="current-password"></label>
+  ${rememberControl}
   <div class="detail-tools"><button class="btn primary">Войти</button><button class="btn" value="signup">Зарегистрироваться</button></div><p role="status">${e(message)}</p></form>`);
   const form=$('#cloud-login');
   form.onsubmit=async ev=>{
@@ -258,7 +309,8 @@ async function cloudPanel(message='',openOwn=false){
    const signup=ev.submitter?.value==='signup',credentials={email:form.elements.email.value.trim(),password:form.elements.password.value};
    cloudBusy=true;
    try{
-    const {data,error}=await (signup?cloudClient().signUp(credentials):cloudClient().signInWithPassword(credentials));
+    const auth=cloudClient(form.elements.remember.checked);
+    const {data,error}=await (signup?auth.signUp(credentials):auth.signInWithPassword(credentials));
     if(error)throw error;
     if(!data.session){form.reset();form.querySelector('[role=status]').textContent='Проверьте почту и подтвердите регистрацию. Затем войдите здесь.';}
     else if(form.isConnected&&dlg.open){cloudBusy=false;await cloudPanel('',openOwn);}

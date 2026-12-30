@@ -25,13 +25,18 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   await route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*'}});
  });
  page.on('pageerror',err=>console.error(err.message));
- await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.fill('#cloud-login [name=email]',user.email);await page.fill('#cloud-login [name=password]','fake-browser-fixture');await page.click('#cloud-login button.primary');
+ await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.fill('#cloud-login [name=email]',user.email);await page.fill('#cloud-login [name=password]','fake-browser-fixture');
+ assert.equal(await page.isChecked('#cloud-login [name=remember]'),false);
+ await page.check('#cloud-login [name=remember]');await page.click('#cloud-login button.primary');
  const push=async()=>{await page.check('#cloud-actions input');await page.click('[data-cloud=push]');};
  await push();await page.waitForSelector('[data-cloud=pull]');assert.equal(revision,1);
+ assert.ok(await page.evaluate(()=>!!localStorage.getItem(cloudAuthKey+'-saved')));
  const first=puts;await push();await page.getByText('Изменений нет.',{exact:false}).waitFor();assert.equal(puts,first);
  await page.click('[data-cloud=pull]');await page.waitForSelector('#workspace-import-summary');await page.keyboard.press('Escape');
  await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.click('[data-cloud=out]');await page.waitForSelector('#cloud-panel',{state:'hidden'});
  await page.evaluate(()=>document.querySelector('[data-cloud-open]').click());await page.waitForSelector('#cloud-login');
+ assert.ok(await page.evaluate(()=>!localStorage.getItem(cloudAuthKey+'-saved')&&!sessionStorage.getItem(cloudAuthKey)));
+ assert.deepEqual(await page.evaluate(()=>[0,61000,301000].map(age=>{syncActivity=Date.now()-age;return syncPollDelay();})),[8000,30000,60000]);
  assert.ok(await page.evaluate(async()=>{
   delete ReadableStream.prototype[Symbol.asyncIterator];
   delete window.CompressionStream;delete window.DecompressionStream;delete Blob.prototype.stream;
@@ -46,6 +51,27 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   const result=await cloudRead(head,rpc,()=>{});
   return result.notes[0].body===model.notes[0].body;
  }));
+ const traffic=await page.evaluate(async()=>{
+  const model=structuredClone(db),project=model.projects[0],head={revision:0,parts:[]},data=new Map();
+  project.questions=Array.from({length:1200},(_,i)=>({id:'q'+i,title:'Вопрос '+i,owner:'self',at:i+1,due:'',audience:'project',to:'',answers:[],history:[],links:[],
+   body:Array.from({length:38},(_,k)=>'Механика '+i+' шаг '+k+' → '+(i*997+k*111)).join(' ')}));
+  let sent=0,received=0;
+  async function rpc(action,args){
+   if(action==='put')for(const [k,v] of Object.entries(args.chunks)){sent+=v.length;data.set(k,v);}
+   if(action==='publish')head.parts=args.keys;
+   if(action==='read')return Object.fromEntries(args.keys.map(k=>{received+=data.get(k).length;return [k,data.get(k)];}));
+  }
+  const old=packWorkspace(model);
+  await cloudUpload(old,head,rpc,()=>{});
+  const full=sent;sent=0;
+  project.questions[60].answers.push({id:'a1',owner:'self',at:10001,text:'Тестовый ответ'});
+  await cloudUpload(packWorkspace(model),head,rpc,()=>{});
+  const restored=await cloudRead(head,rpc,()=>{},(await cloudParts(old)).chunks);
+  return {full,sent,received,count:restored.projects[0].questions[60].answers.length};
+ });
+ console.log('Owner transfer (base64)',traffic);
+ assert.equal(traffic.count,1);assert.equal(traffic.received,traffic.sent);
+ assert.ok(traffic.sent>0&&traffic.sent<traffic.full/10);
  assert.deepEqual(errors,[]);console.log('PASS cloud UI, mocked Auth and RPC, 27 MB Unicode roundtrip');
 
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

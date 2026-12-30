@@ -3,7 +3,7 @@
 // Keys include the workspace, login and local profile. Only the remaining
 // [project, editor, ...identity] is sent to the account-scoped RPC.
 const draftRows=new Map();
-let draftTimer,draftRunning,draftError='',draftLastPull=0;
+let draftRunning,draftError='';
 function draftParts(key){
  try{
   const [owner,user,profile,...parts]=JSON.parse(key.slice('dt-draft:1:'.length));
@@ -14,8 +14,9 @@ function draftMetaKey(key){return 'dt-sync:'+key;}
 function keepDraftRow(key,row){
  if(row)draftRows.set(key,row);else draftRows.delete(key);
  try{
-  if(row)sessionStorage.setItem(draftMetaKey(key),JSON.stringify(row));
-  else sessionStorage.removeItem(draftMetaKey(key));
+  if(row)localStorage.setItem(draftMetaKey(key),JSON.stringify(row));
+  else localStorage.removeItem(draftMetaKey(key));
+  sessionStorage.removeItem(draftMetaKey(key));
  }catch{}
 }
 function draftChanged(key,value){
@@ -27,13 +28,8 @@ function draftChanged(key,value){
   info:{at:Date.now(),folder:folder?.id,view}};
  if(parts[1]==='editor'&&parts[2]==='task')row.info.stage=$('#editor')?.elements.stage?.value;
  if(parts[1]==='calendar-event-form')row.info.day=$('#calendar-event-form')?.elements.day?.value;
- keepDraftRow(key,!syncLink&&!value?null:row);
+ keepDraftRow(key,value?row:null);
  updateDraftIndicators();
- if(syncLink)scheduleDraftUpload();
-}
-function scheduleDraftUpload(delay=650){
- clearTimeout(draftTimer);
- draftTimer=setTimeout(()=>syncDrafts(false),delay);
 }
 function draftRpc(action,opts){
  return cloudRpc(syncLink.user,action,{space:syncLink.owner,person:syncLink.profile,opts},'drafts');
@@ -49,7 +45,7 @@ function acceptDraft(key,remote){
  keepDraftRow(key,data?{base:remote.revision,info:data.info,dirty:false}:null);
 }
 async function uploadDraft(key,row){
- if(row.conflict||!row.dirty||row.error)return;
+ if(row.conflict||!row.dirty)return;
  const value=readDraft(key);
  if(!row.deleted&&!value)return;
  const remote=await draftRpc('save',{slot:JSON.stringify(draftParts(key)),base:row.base,
@@ -61,7 +57,7 @@ async function uploadDraft(key,row){
  }else if(latest.change!==row.change){
   // A second keystroke or submit arrived while the request was in flight.
   keepDraftRow(key,{...latest,base:remote.revision});
-  scheduleDraftUpload();
+  // Newer local edits stay local until the next explicit send.
  }else keepDraftRow(key,latest.deleted?null:{...latest,base:remote.revision,dirty:false});
 }
 async function pullDrafts(){
@@ -75,66 +71,56 @@ async function pullDrafts(){
   if(!Array.isArray(parts)||!Object.hasOwn(draftLabels,parts[1]))continue;
   const key='dt-draft:1:'+JSON.stringify([...prefix,...parts]);
   const row=draftRows.get(key),remote=result[slot];
-  if(row?.dirty||row?.base===remote?.revision||draftInUse(key))continue;
+  if(row?.base===remote?.revision||draftInUse(key))continue;
+  if(row?.dirty){
+   if(remote||row.base)keepDraftRow(key,{...row,conflict:remote||{revision:null,content:null}});
+   continue;
+  }
   acceptDraft(key,remote);
   if(parts[1]==='chat')redrawChat=true;
  }
  if(redrawChat&&view==='chat'&&!dlg.open&&!document.activeElement?.closest('[data-chat-compose]'))render();
- draftLastPull=Date.now();
 }
-async function syncDrafts(pull=true){
- if(!syncLink)return;
- if(draftRunning){
-  await draftRunning;
-  const pending=[...draftRows.values()].some(r=>r.dirty&&!r.conflict&&!r.error);
-  if((pull&&Date.now()-draftLastPull>1000)||pending)return syncDrafts(pull);
-  return;
- }
+async function transferDraft(key=null,remove=false){
+ if(!syncLink||draftRunning)return;
+ draftError='';
  draftRunning=(async()=>{
-  draftError='';
   try{
-   for(const [key] of [...draftRows]){
-    const row=draftRows.get(key);
-    if(row?.dirty&&!row.conflict){
-     try{await uploadDraft(key,row);}catch(err){
-      if(!err.message.includes('2 МиБ'))throw err;
-      if(row===draftRows.get(key))keepDraftRow(key,{...row,error:err.message});
-     }
-    }
-   }
-   if(pull)await pullDrafts();
+   if(key===null)return await pullDrafts();
+   const row=draftRows.get(key);
+   if(!row||!draftParts(key))return;
+   if(remove){
+    const remote=await draftRpc('save',{slot:JSON.stringify(draftParts(key)),base:row.base,content:null});
+    const latest=draftRows.get(key);
+    if(!latest)return;
+    if(remote.conflict)keepDraftRow(key,{...latest,conflict:remote});
+    else if(latest.change!==row.change)keepDraftRow(key,{...latest,base:null,dirty:true});
+    else acceptDraft(key,null);
+   }else await uploadDraft(key,row);
   }catch(err){
-   draftError=err.message.includes('drafts.sql')||err.message.includes('2 МиБ')?err.message:'Нет связи с черновиками. Повторим синхронизацию автоматически.';
+   draftError=err.message.includes('drafts.sql')||err.message.includes('2 МиБ')?err.message:'Не удалось связаться с облаком. Локальная версия сохранена, повторите вручную.';
   }
  })();
+ paintDraftCenter();
  try{await draftRunning;}finally{
   draftRunning=null;updateDraftIndicators();
   if(dlg.open&&dialogKind==='draft-center')paintDraftCenter();
  }
 }
 async function initDraftSync(){
- const keys=draftKeys();
- try{for(const k of Object.keys(sessionStorage))if(k.startsWith('dt-sync:dt-draft:1:'))keys.add(k.slice(8));}catch{}
- for(const key of keys){
+ for(const key of draftKeys()){
   const parts=draftParts(key);if(!parts||!Object.hasOwn(draftLabels,parts[1]))continue;
-  let row;try{row=JSON.parse(sessionStorage.getItem(draftMetaKey(key)));}catch{}
-  if(row&&(row.deleted||readDraft(key)))draftRows.set(key,row);
-  else if(readDraft(key))draftChanged(key,readDraft(key));
+  let row;try{row=JSON.parse(draftStored(draftMetaKey(key)));}catch{}
+  if(!readDraft(key))continue;
+  if(row&&!row.deleted)draftRows.set(key,row);
+  else draftChanged(key,readDraft(key));
  }
- if(!syncLink)return;
- dlg.addEventListener('close',()=>{
-  if([...draftRows.values()].some(row=>row.dirty&&!row.conflict&&!row.error))scheduleDraftUpload(0);
+ window.addEventListener('storage',ev=>{
+  if(!ev.key?.startsWith('dt-sync:dt-draft:1:'))return;
+  const key=ev.key.slice(8);if(!draftParts(key))return;
+  if(ev.newValue)draftRows.set(key,JSON.parse(ev.newValue));else draftRows.delete(key);
+  if(!draftInUse(key))chatDrafts.delete(key);
+  updateDraftIndicators();
+  if(dlg.open&&dialogKind==='draft-center')paintDraftCenter();
  });
- const resume=()=>{if(!document.hidden)syncDrafts();};
- window.addEventListener('online',resume);
- window.addEventListener('focus',resume);
- document.addEventListener('visibilitychange',()=>document.hidden?syncDrafts(false):resume());
- window.addEventListener('beforeunload',ev=>{
-  if([...draftRows.values()].some(r=>r.dirty)){
-   ev.preventDefault();ev.returnValue='';
-  }
- });
- setInterval(resume,30000);
- // A missing migration or slow connection must not block opening the workspace.
- await Promise.race([syncDrafts(),new Promise(resolve=>setTimeout(resolve,2000))]);
 }

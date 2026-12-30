@@ -1,18 +1,34 @@
 'use strict';
-// Private to the tab. Keep working even when Safari refuses a storage write.
+// Personal drafts are scoped by workspace, account, profile and project.
+function draftStored(key){
+ try{
+  const saved=localStorage.getItem(key);
+  if(saved!==null)return saved;
+ }catch{}
+ // Adopt a draft from a tab that was open before the local-only update.
+ try{
+  const old=sessionStorage.getItem(key);
+  if(old!==null){
+   try{localStorage.setItem(key,old);sessionStorage.removeItem(key);}catch{}
+  }
+  return old;
+ }catch{return null;}
+}
 const draftFallback=new Map();
 function draftKey(...parts){
  return 'dt-draft:1:'+JSON.stringify([syncLink?.owner||db.settings?.navigationScopeId||'local',syncLink?.user,currentUser,project?.id,...parts]);
 }
 function draftKeys(){
  const keys=new Set();
- try{for(const key of Object.keys(sessionStorage))if(key.startsWith('dt-draft:'))keys.add(key);}catch{}
+ for(const storage of ['localStorage','sessionStorage']){
+  try{for(const key of Object.keys(window[storage]))if(key.startsWith('dt-draft:'))keys.add(key);}catch{}
+ }
  for(const [key,value] of draftFallback)value?keys.add(key):keys.delete(key);
  return keys;
 }
 function readDraft(key){
  if(draftFallback.has(key))return draftFallback.get(key);
- try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
+ try{return JSON.parse(draftStored(key));}catch{return null;}
 }
 function writeDraft(key,value){
  const stored=cacheDraft(key,value);
@@ -21,13 +37,14 @@ function writeDraft(key,value){
 }
 function cacheDraft(key,value){
  try{
-  if(value==null)sessionStorage.removeItem(key);
-  else sessionStorage.setItem(key,JSON.stringify(value));
+  if(value==null)localStorage.removeItem(key);
+  else localStorage.setItem(key,JSON.stringify(value));
+  try{sessionStorage.removeItem(key);}catch{}
   draftFallback.delete(key);return true;
  }catch{
   if(value!=null&&!draftFallback.has(key))notify('Черновик останется в памяти до перезагрузки. Вкладку лучше не закрывать.');
   // Do not associate a stale body with the newer revision after a reload.
-  try{sessionStorage.removeItem(key);}catch{}
+  try{localStorage.removeItem(key);sessionStorage.removeItem(key);}catch{}
   draftFallback.set(key,value);return false;
  }
 }

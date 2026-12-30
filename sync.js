@@ -152,14 +152,33 @@ function syncDirty(){
  syncPending=true;
  if(!syncRunning)syncSchedule(1200);
 }
+let syncActivity=Date.now(),lastInboxFocus=0;
+function syncPollDelay(){
+ if(document.hidden)return 120000;
+ const idle=Date.now()-syncActivity;
+ return idle>=300000?60000:idle>=60000?30000:8000;
+}
 function syncSchedule(ms){
  clearTimeout(syncTimer);if(!syncStopped)syncTimer=setTimeout(syncRun,ms);
 }
 function syncStart(){
  document.addEventListener('click',ev=>{if(ev.target.closest('[data-inbox]'))showInbox();});
- refreshInboxCount();window.addEventListener('focus',refreshInboxCount);
- window.addEventListener('online',()=>syncSchedule(0));
- window.addEventListener('focus',()=>syncSchedule(100));
+ refreshInboxCount();lastInboxFocus=Date.now();
+ function active(force=false){
+  const idle=Date.now()-syncActivity;
+  syncActivity=Date.now();
+  if((force||idle>=60000)&&!syncRunning&&!syncConflict)syncSchedule(100);
+ }
+ for(const name of ['pointerdown','keydown','wheel'])window.addEventListener(name,()=>active(),{passive:true});
+ window.addEventListener('online',()=>active(true));
+ window.addEventListener('focus',()=>{
+  active(true);
+  if(Date.now()-lastInboxFocus>=60000){lastInboxFocus=Date.now();refreshInboxCount();}
+ });
+ document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)active(true);
+  else if(!syncRunning&&!syncConflict)syncSchedule(syncPending||workspaceRevision!==syncClean?0:syncPollDelay());
+ });
  workspaceStorage.subscribe(()=>syncSchedule(400));
  syncSchedule(0);
 }
@@ -170,7 +189,7 @@ async function syncRun(choices=null){
  if(syncStopped||syncRunning)return;
  if(syncConflict&&!choices){syncStatus('Конфликт · выбрать версию');return;}
  syncRunning=true;syncPending=false;
- let delay=document.hidden?45000:8000;
+ let delay=syncPollDelay();
  try{
   const run=()=>syncStep(choices);
   if(navigator.locks)await navigator.locks.request(syncStoreOptions(syncLink).databaseName,run);else await run();
@@ -191,7 +210,7 @@ async function syncRun(choices=null){
 async function syncStep(choices){
  if(!navigator.onLine)throw Error('Нет сети.');
  const rpc=syncRPC(syncLink);
- const head=await rpc('head',{expected:workspaceRevision===syncClean?syncRemote:0});
+ const head=await rpc('head',{expected:workspaceRevision===syncClean&&!syncPending?syncRemote:0});
  if(head.access!==syncLink.access){syncSwitch(null);return;}
  if(head.profile&&head.profile!==syncLink.profile)throw Error('Доступ отозван или изменён.');
  if(!head.revision)throw Error('Копия отсутствует.');

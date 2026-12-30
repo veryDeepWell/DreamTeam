@@ -10,8 +10,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex','proposals','drafts'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
- let deltaReads=0,deltaWrites=0;
+ for(const file of ['setup','team','mcp','invites','access','access-v2','sync-head','team-roster','codex','proposals','drafts'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ let deltaReads=0,deltaWrites=0,draftCalls=0;
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  phoneBrowser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):browser;
@@ -51,6 +51,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
     const x=req.postDataJSON(),params=[x.action,x.expected??0,x.keys||[],JSON.stringify(x.chunks||{})];
     const team=url.endsWith('dt_team');
     try{
+     if(url.endsWith('dt_drafts'))draftCalls++;
      json=await pg.transaction(async tx=>{
       await tx.exec(`set local role authenticated;set local request.jwt.claim.sub='${user.id}'`);
       if(url.endsWith('dt_drafts'))return (await tx.query('select public.dt_drafts($1,$2,$3,$4) v',[x.space,x.person,x.action,JSON.stringify(x.opts)])).rows[0].v;
@@ -65,6 +66,11 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    }
    await route.fulfill({status,json,headers:{'Access-Control-Allow-Origin':'*'}});
   });
+  if(online==='restore'){
+   await tab.goto(base+'/?online');
+   await tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady&&!!syncLink);
+   return;
+  }
   if(index||online){
    await tab.goto(base+'/?online');
    await tab.waitForSelector('#cloud-login');
@@ -89,7 +95,10 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('.top-actions [data-login-open]');
  await page.fill('#cloud-login [name=email]','user0@example.test');
  await page.fill('#cloud-login [name=password]','fake-browser-fixture');
+ await page.check('#cloud-login [name=remember]');
  await connect(page,'#cloud-login button.primary');
+ assert.ok(await page.evaluate(()=>localStorage.getItem(cloudAuthKey+'-saved')&&!sessionStorage.getItem(cloudAuthKey)));
+ assert.ok(await page.evaluate(()=>!Object.values(localStorage).some(x=>x.includes('fake-browser-fixture'))));
  assert.equal(await page.evaluate(()=>activeProfile('misha')),false);
  await page.fill('#account-profile [name=display]','Макс');await page.click('#account-profile button');
  await page.waitForFunction(()=>syncRemote===2);
@@ -99,10 +108,27 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.evaluate(()=>goPage('#/p/@/questions?question=q'));
  const reply='.qa-card textarea';
  await page.fill(reply,'Начало ответа');
- await page.waitForFunction(()=>draftItems().some(x=>!x.row.dirty));
+ await page.waitForFunction(()=>draftItems().some(x=>x.row.dirty));
+ const restored=await context.newPage();restored.setDefaultTimeout(15000);
+ await prepare(restored,0,'restore');
+ assert.equal(await restored.evaluate(()=>draftItems().length),1);
+ await restored.close();
+ await page.reload();await ready(page);
+ await page.waitForSelector(reply);
+ assert.equal(await page.inputValue(reply),'Начало ответа');
+ assert.equal(draftCalls,0);
+ await page.keyboard.press('Escape');await page.click('.draft-shortcut');
+ assert.equal(draftCalls,0);
+ await page.click('[data-draft-send]');
+ await page.waitForFunction(()=>!draftRunning&&draftItems().some(x=>!x.row.dirty));
+ assert.equal(draftCalls,1);
+ await page.click('.draft-card .primary');
  await prepare(phone,0,true);await connect(phone,'#cloud-login button.primary');
+ assert.ok(await phone.evaluate(()=>sessionStorage.getItem(cloudAuthKey)&&!localStorage.getItem(cloudAuthKey+'-saved')));
  await phone.click('.topbar [data-act=sidebar]');
  await phone.click('.sidebar [data-act=draft-center]');
+ assert.equal(await phone.locator('.draft-card').count(),0);
+ await phone.click('[data-draft-pull]');
  await phone.waitForSelector('.draft-card');
  assert.equal(await phone.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1),true);
  await phone.click('.draft-card .primary');
@@ -112,11 +138,13 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.ok(await phone.locator(reply).evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16));
  assert.equal(await phone.evaluate(()=>visualViewport.scale),scale);
  await phone.fill(reply,'Продолжение с телефона');
- await phone.evaluate(()=>syncDrafts(false));
+ await phone.keyboard.press('Escape');
+ await phone.click('.topbar [data-act=sidebar]');await phone.click('.sidebar [data-act=draft-center]');
+ await phone.click('[data-draft-send]');await phone.waitForFunction(()=>!draftRunning);
  await page.fill(reply,'Изменения с компьютера');
- await page.evaluate(()=>syncDrafts(false));
  await page.keyboard.press('Escape');
  await page.click('.draft-shortcut');
+ await page.click('[data-draft-send]');
  await page.waitForSelector('.draft-card strong');
  assert.match(await page.textContent('.draft-card'),/Продолжение с телефона/);
  assert.match(await page.textContent('.draft-card'),/Изменения с компьютера/);
@@ -125,23 +153,27 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.equal(await page.inputValue(reply),'Продолжение с телефона');
  await phone.keyboard.press('Escape');
  await page.keyboard.press('Escape');await page.click('.draft-shortcut');
- page.once('dialog',d=>d.accept());await page.click('.draft-card .btn:not(.primary)');
+ page.once('dialog',d=>d.accept());await page.click('[data-draft-delete]');
  await page.waitForFunction(()=>!draftRunning&&!draftRows.size);
  assert.equal((await pg.query('select count(*)::int as n from dt_private.personal_drafts')).rows[0].n,0);
  await page.keyboard.press('Escape');await page.evaluate(()=>goPage('#/p'));
  assert.equal(await page.evaluate(()=>syncRemote),2);
  await page.evaluate(()=>{history.pushState(null,'','#/p/a/canvas');paintRoute();editor('note','one');});
  await page.fill('#editor [name=body]','Описание заметки');
- await page.keyboard.press('Escape');await page.evaluate(()=>syncDrafts(false));
+ await page.keyboard.press('Escape');await page.click('.draft-shortcut');await page.click('[data-draft-send]');
+ await page.waitForFunction(()=>!draftRunning);await page.keyboard.press('Escape');
  await phone.reload();await ready(phone);
  await phone.click('.topbar [data-act=sidebar]');await phone.click('.sidebar [data-act=draft-center]');
+ await phone.click('[data-draft-pull]');await phone.waitForFunction(()=>!draftRunning);
  await phone.fill('.draft-actions input','заметки');
  await phone.click('.draft-card .primary');
  assert.equal(await phone.inputValue('#editor [name=body]'),'Описание заметки');
  phone.once('dialog',d=>d.accept());await phone.click('.draft-status button');
- await phone.evaluate(()=>syncDrafts(false));await phone.close();
- await page.evaluate(()=>syncDrafts());
- assert.equal(await page.evaluate(()=>draftItems().length),0);
+ await phone.close();
+ assert.equal(await page.evaluate(()=>draftItems().length),1);
+ await page.click('.draft-shortcut');
+ page.once('dialog',d=>d.accept());await page.click('[data-draft-delete]');
+ await page.waitForFunction(()=>!draftRunning&&!draftRows.size);await page.keyboard.press('Escape');
  await page.evaluate(()=>goPage('#/p'));
  await page.click('[data-cloud-open]');
  await page.click('[data-account-tab=team]');

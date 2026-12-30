@@ -47,10 +47,8 @@ function draftItems(){
 }
 function draftState(row){
  if(row?.conflict)return 'Две версии · выберите в черновиках';
- if(!syncLink)return 'В этой вкладке';
- if(row?.error)return row.error;
- if(row?.dirty)return draftError?'Ожидает отправки':'Сохраняем…';
- return 'В облаке';
+ if(!syncLink||!row?.base)return 'На этом устройстве';
+ return row.dirty?'Изменено на этом устройстве':'Копия в облаке';
 }
 function updateDraftIndicators(){
  const count=draftItems().length;
@@ -62,18 +60,20 @@ function updateDraftIndicators(){
 }
 function openDraftCenter(){
  mobileNav=false;document.querySelector('#app')?.classList.remove('nav-open');
- modal('draft-center','Мои черновики',`<div class="draft-actions"><input type="search" placeholder="Поиск по тексту и проекту" aria-label="Поиск черновиков">${syncLink?'<button class="btn" type="button">Обновить</button>':''}</div>
+ modal('draft-center','Мои черновики',`<div class="draft-actions"><input type="search" placeholder="Поиск по тексту и проекту" aria-label="Поиск черновиков">${syncLink?'<button class="btn" type="button" data-draft-pull>Получить из облака</button>':''}</div>
  <p class="muted" role="status"></p><div class="draft-list"></div>`,true);
  const search=dlg.querySelector('input');
  search.oninput=paintDraftCenter;
  const refresh=dlg.querySelector('.draft-actions button');
- if(refresh)refresh.onclick=()=>syncDrafts();
- paintDraftCenter();syncDrafts();
+ if(refresh)refresh.onclick=()=>transferDraft();
+ paintDraftCenter();
 }
 function paintDraftCenter(){
  const list=dlg.querySelector('.draft-list');if(!list)return;
  const query=dlg.querySelector('input').value.toLowerCase().trim();
- dlg.querySelector('[role=status]').textContent=draftError||(syncLink?'Личные черновики доступны на ваших устройствах. Отчёты сохраняются в проекте.':'Черновики этой вкладки и ваши отчёты в проекте.');
+ const pull=dlg.querySelector('[data-draft-pull]');
+ if(pull)pull.disabled=!!draftRunning;
+ dlg.querySelector('[role=status]').textContent=draftRunning?'Обмен с облаком…':draftError||(syncLink?'Личные черновики сохраняются в этом браузере. Чтобы продолжить на другом устройстве, отправьте нужный черновик, затем нажмите там «Получить из облака». Отчёты сохраняются в проекте.':'Черновики этого браузера и ваши отчёты в проекте.');
  list.replaceChildren();
  for(const item of draftItems()){
   const {key,title,row}=item,local=item.report?rpText(item.report,true):draftText(readDraft(key)),other=row.conflict;
@@ -85,7 +85,9 @@ function paintDraftCenter(){
    <pre>${e(other?local:local.slice(0,240))}</pre>
    ${other?`<strong>В облаке</strong><pre>${e(draftText(other.content?.value))}</pre>`:''}
    <div class="draft-actions"><button class="btn primary">${other?'Оставить местную версию':'Продолжить'}</button>
-   <button class="btn">${other?'Принять облачную':'Удалить'}</button></div>`;
+   <button class="btn">${other?'Принять облачную':'Удалить здесь'}</button>
+   ${syncLink&&!item.report&&!other&&row.dirty?'<button class="btn" data-draft-send>Отправить в облако</button>':''}
+   ${syncLink&&!item.report&&!other&&row.base?'<button class="btn" data-draft-delete>Удалить и из облака</button>':''}</div>`;
   const [resume,remove]=card.querySelectorAll('button');
   if(item.report){
    remove.remove();
@@ -94,17 +96,23 @@ function paintDraftCenter(){
    };
    list.append(card);continue;
   }
+  if(draftRunning)for(const button of card.querySelectorAll('button'))button.disabled=true;
+  const send=card.querySelector('[data-draft-send]'),erase=card.querySelector('[data-draft-delete]');
+  if(send)send.onclick=()=>transferDraft(key);
+  if(erase)erase.onclick=()=>{
+   if(confirm('Удалить черновик в этом браузере и его облачную копию?'))transferDraft(key,true);
+  };
   resume.onclick=()=>{
    if(!other)return resumeDraft(item);
    if(!confirm('Заменить облачную версию местной?'))return;
    keepDraftRow(key,{...row,base:other.revision,conflict:null,change:uid()});
-   paintDraftCenter();syncDrafts();
+   transferDraft(key);
   };
   remove.onclick=()=>{
-   if(!confirm(other?'Отказаться от местной версии?':'Удалить черновик со всех устройств?'))return;
+   if(!confirm(other?'Отказаться от местной версии?':'Удалить черновик только в этом браузере?'))return;
    if(other)acceptDraft(key,other);
    else{chatDrafts.delete(key);writeDraft(key,null);}
-   updateDraftIndicators();paintDraftCenter();syncDrafts();
+   updateDraftIndicators();paintDraftCenter();
   };
   list.append(card);
  }

@@ -11,12 +11,15 @@ const syncParts=(()=>{
  const limit=40*1024*1024,maximum=6144;
  const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
  function* split(bytes,storage=false){
-  const min=storage?65536:8192,max=storage?393216:65536,mask=storage?131071:16383;
+  const records=storage==='records';
+  const min=records?24576:storage?65536:8192,max=records?65536:storage?393216:65536,mask=records?16383:storage?131071:16383;
   let start=0,rolling=0;
   for(let i=0;i<bytes.length;i++){
    rolling=(rolling<<1)+gear[bytes[i]]|0;
    const length=i-start+1;
-   if(length<min||length<max&&(rolling&mask)!==0)continue;
+   // A record separator gives adjacent answers a stable boundary even in repetitive text.
+   const boundary=records&&bytes[i]===125&&bytes[i+1]===44&&bytes[i+2]===123;
+   if(length<min||length<max&&!boundary&&(rolling&mask)!==0)continue;
    // Never split a UTF-8 code point.
    let end=i+1;
    while(end<bytes.length&&(bytes[end]&192)===128)end--;
@@ -82,5 +85,10 @@ const syncParts=(()=>{
   }
   try{return JSON.parse(result.join('')+'}');}catch{throw Error('DT_INVALID');}
  }
- return {index,diff,apply,split,compact,expand};
+ // Questions, answers and other project tools are edited often. Give them
+ // smaller parts, but keep the bulk storage profile for binary attachments.
+ function storage(bytes,key){
+  return split(bytes,key==='projects'&&bytes.length<=16*1024*1024?'records':true);
+ }
+ return {index,diff,apply,split,compact,expand,storage};
 })();
