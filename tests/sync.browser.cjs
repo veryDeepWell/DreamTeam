@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  insert into auth.users values ('${users[0]}','user0@example.test',now()),('${users[1]}','user1@example.test',now());
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
- for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex','proposals'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex','proposals','drafts'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  phoneBrowser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):browser;
@@ -21,7 +21,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   if(process.env.DT_SCREEN)await peer.screenshot({path:path.join(os.tmpdir(),'dt-phone-'+label+'.png')});
   assert.ok(widths[0]<=widths[1]+1,label+' '+widths);
  }
- async function prepare(tab,index){
+ async function prepare(tab,index,online=false){
   const user={id:users[index],email:`user${index}@example.test`,aud:'authenticated'};
   if(index)tab.on('pageerror',err=>errors.push(err.message));
   await tab.route('https://*.supabase.co/**',async route=>{
@@ -50,6 +50,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
     try{
      json=await pg.transaction(async tx=>{
       await tx.exec(`set local role authenticated;set local request.jwt.claim.sub='${user.id}'`);
+      if(url.endsWith('dt_drafts'))return (await tx.query('select public.dt_drafts($1,$2,$3,$4) v',[x.space,x.person,x.action,JSON.stringify(x.opts)])).rows[0].v;
       if(url.endsWith('dt_team_roster'))return (await tx.query('select public.dt_team_roster($1) v',[x.space])).rows[0].v;
       if(url.endsWith('dt_invites'))return (await tx.query('select public.dt_invites($1,$2,$3,$4,$5) v',[x.action,x.ticket||null,x.address||'',x.person||'',x.title||''])).rows[0].v;
       if(url.endsWith('dt_mcp_read'))return (await tx.query('select public.dt_mcp_read($1) v',[x.token])).rows[0].v;
@@ -61,7 +62,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
    }
    await route.fulfill({status,json,headers:{'Access-Control-Allow-Origin':'*'}});
   });
-  if(index){
+  if(index||online){
    await tab.goto(base+'/?online');
    await tab.waitForSelector('#cloud-login');
    assert.equal(await tab.locator('[data-cloud-open],#editor,[data-storage-act]').count(),0);
@@ -89,6 +90,52 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.equal(await page.evaluate(()=>activeProfile('misha')),false);
  await page.fill('#account-profile [name=display]','Макс');await page.click('#account-profile button');
  await page.waitForFunction(()=>syncRemote===2);
+ // A second device belonging to the owner, separate from the invited account.
+ const phone=await (await phoneBrowser.newContext({viewport:{width:375,height:667},hasTouch:true,isMobile:true})).newPage();
+ phone.setDefaultTimeout(12000);phone.on('pageerror',err=>errors.push(err.message));
+ await page.evaluate(()=>goPage('#/p/@/questions?question=q'));
+ const reply='.qa-card textarea';
+ await page.fill(reply,'Начало ответа');
+ await page.waitForFunction(()=>draftItems().some(x=>!x.row.dirty));
+ await prepare(phone,0,true);await connect(phone,'#cloud-login button.primary');
+ await phone.click('.topbar [data-act=sidebar]');
+ await phone.click('.sidebar [data-act=draft-center]');
+ await phone.waitForSelector('.draft-card');
+ assert.equal(await phone.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1),true);
+ await phone.click('.draft-card .primary');
+ assert.equal(await phone.inputValue(reply),'Начало ответа');
+ await phone.fill(reply,'Продолжение с телефона');
+ await phone.evaluate(()=>syncDrafts(false));
+ await page.fill(reply,'Изменения с компьютера');
+ await page.evaluate(()=>syncDrafts(false));
+ await page.keyboard.press('Escape');
+ await page.click('.draft-shortcut');
+ await page.waitForSelector('.draft-card strong');
+ assert.match(await page.textContent('.draft-card'),/Продолжение с телефона/);
+ assert.match(await page.textContent('.draft-card'),/Изменения с компьютера/);
+ page.once('dialog',d=>d.accept());await page.click('.draft-card .btn:not(.primary)');
+ await page.click('.draft-card .primary');
+ assert.equal(await page.inputValue(reply),'Продолжение с телефона');
+ await phone.keyboard.press('Escape');
+ await page.keyboard.press('Escape');await page.click('.draft-shortcut');
+ page.once('dialog',d=>d.accept());await page.click('.draft-card .btn:not(.primary)');
+ await page.waitForFunction(()=>!draftRunning&&!draftRows.size);
+ assert.equal((await pg.query('select count(*)::int as n from dt_private.personal_drafts')).rows[0].n,0);
+ await page.keyboard.press('Escape');await page.evaluate(()=>goPage('#/p'));
+ assert.equal(await page.evaluate(()=>syncRemote),2);
+ await page.evaluate(()=>{history.pushState(null,'','#/p/a/canvas');paintRoute();editor('note','one');});
+ await page.fill('#editor [name=body]','Описание заметки');
+ await page.keyboard.press('Escape');await page.evaluate(()=>syncDrafts(false));
+ await phone.reload();await ready(phone);
+ await phone.click('.topbar [data-act=sidebar]');await phone.click('.sidebar [data-act=draft-center]');
+ await phone.fill('.draft-actions input','заметки');
+ await phone.click('.draft-card .primary');
+ assert.equal(await phone.inputValue('#editor [name=body]'),'Описание заметки');
+ phone.once('dialog',d=>d.accept());await phone.click('.draft-status button');
+ await phone.evaluate(()=>syncDrafts(false));await phone.close();
+ await page.evaluate(()=>syncDrafts());
+ assert.equal(await page.evaluate(()=>draftItems().length),0);
+ await page.evaluate(()=>goPage('#/p'));
  await page.click('[data-cloud-open]');
  await page.click('[data-account-tab=team]');
  await page.fill('#sync-grant [name=account]','user1@example.test');await page.click('.invite-existing summary');await page.selectOption('#sync-grant select','misha');await page.check('#sync-grant input[type=checkbox]');await page.click('#sync-grant button');await page.waitForSelector('[data-cancel-invite]');
@@ -104,6 +151,20 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  }),/DT_DENIED/);
  await prepare(peer,1);await phoneCheck('login');await peer.click('#cloud-login button.primary');await connect(peer,'[data-accept]');
  assert.equal(await peer.evaluate(()=>currentUser),'misha');
+ // Even members sharing a workspace cannot read or overwrite each other's drafts.
+ const personal=(i,person,action,opts)=>pg.transaction(async tx=>{
+  await tx.exec("set local role authenticated;set local request.jwt.claim.sub='"+users[i]+"'");
+  return (await tx.query('select public.dt_drafts($1,$2,$3,$4) v',[users[0],person,action,JSON.stringify(opts)])).rows[0].v;
+ });
+ const slot='["p","question-reply","q"]',body={slot,base:null,content:{value:{body:'private'},info:{at:1}}};
+ const first=await personal(1,'misha','save',body);
+ assert.ok(first.revision);
+ assert.deepEqual(await personal(0,'self','list',{}),{});
+ await assert.rejects(personal(0,'misha','list',{}),/DT_DENIED/);
+ await assert.rejects(personal(1,'self','save',body),/DT_DENIED/);
+ assert.equal((await personal(1,'misha','save',body)).revision,first.revision);
+ assert.equal((await personal(1,'misha','save',{slot,base:null,content:null})).conflict,true);
+ await personal(1,'misha','save',{slot,base:first.revision,content:null});
  assert.equal(await peer.evaluate(()=>typeof ReadableStream.prototype[Symbol.asyncIterator]),'undefined');
  assert.equal(await peer.evaluate(()=>syncLabel),'Синхронизировано');
  assert.ok(await peer.evaluate(()=>teamProfiles.has('misha')));

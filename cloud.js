@@ -142,12 +142,16 @@ async function cloudRpc(owner,action,args={},team=false){
  const {data:{session},error}=await cloudClient().getSession();
  if(error||!session||session.user.id!==owner)throw Error('Сеанс изменился. Войдите заново.');
  const keyRequest=action==='mcp-key';
- const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(action==='roster'?'dt_team_roster':keyRequest?'dt_mcp_key':team==='invites'?'dt_invites':team?'dt_team':'dt_workspace'),{
+ const res=await fetch(cloudUrl+'/rest/v1/rpc/'+(team==='drafts'?'dt_drafts':action==='roster'?'dt_team_roster':keyRequest?'dt_mcp_key':team==='invites'?'dt_invites':team?'dt_team':'dt_workspace'),{
   method:'POST',headers:{apikey:cloudPublicKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
   body:JSON.stringify(keyRequest||action==='roster'?args:{action,...args}),signal:AbortSignal.timeout(60000)
  });
  if(!res.ok){
   const detail=await res.json().catch(()=>({}));
+  if(team==='drafts'){
+   if(detail.code==='PGRST202'||res.status===404)throw Error('Для синхронизации черновиков выполните supabase/drafts.sql.');
+   if(detail.message==='DT_DRAFT_SIZE')throw Error('Черновик больше 2 МиБ. Сократите его для синхронизации.');
+  }
   if(team==='invites'){
    if(detail.code==='PGRST202'||res.status===404)throw Error('Для приглашений выполните supabase/invites.sql.');
    if(detail.code==='23505')throw Error('Этот адрес или профиль уже связан с командой или приглашением.');

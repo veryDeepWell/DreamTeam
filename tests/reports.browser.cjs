@@ -22,6 +22,9 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.locator('[data-rp=fill]').last().click();
  await page.fill('#report-form [name=title]','A test');
  await page.waitForFunction(()=>folder.reports?.length===1);
+ await page.keyboard.press('Escape');await page.click('.draft-shortcut');
+ await page.click('.draft-card:has-text("Отчёт в проекте") button.primary');
+ assert.equal(await page.inputValue('#report-form [name=title]'),'A test');
  await page.click('#report-form button.primary');await wait('#rp-errors button');
  await page.fill('#report-form input[type=number]','0');await page.click('#report-form button.primary');
  await wait('[data-rp=process]');const url=page.url();assert.match(url,/report=/);

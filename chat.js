@@ -2,9 +2,21 @@
 let chatRepository;const chatStates=new Map(),chatDrafts=new Map();let chatRestoreFocus=null;
 function chatStateKey(folderId=folder.id,actor=currentUser){return actor+'/'+folderId;}
 function chatState(){const key=chatStateKey();if(!chatStates.has(key))chatStates.set(key,{channelId:'general',threadId:'',query:'',mode:'all',author:'',extraIds:[],threadExtra:[],focusId:'',focusObject:'',scrollMain:null,scrollThread:null,scrolledFocus:''});const s=chatStates.get(key);if(!chatChannels(folder).some(c=>c.id===s.channelId))s.channelId='general';return s;}
-function chatDraftKey(thread=''){return 'dt-chat-draft/'+(typeof syncLink!=='undefined'&&syncLink?syncLink.owner+'/'+syncLink.user+'/':'')+chatStateKey()+'/'+chatState().channelId+'/'+(thread||'main');}
-function chatDraft(thread=''){const key=chatDraftKey(thread);if(!chatDrafts.has(key)){let saved;try{const raw=sessionStorage.getItem(key);if(raw&&raw.length<40000)saved=JSON.parse(raw);}catch{}chatDrafts.set(key,saved&&typeof saved.body==='string'&&saved.body.length<=10000&&Array.isArray(saved.attachments)&&saved.attachments.length<=10&&saved.attachments.every(a=>a&&chatId(a.fileId)&&typeof a.versionId==='string')&&chatId(saved.id)&&chatId(saved.operationId)?{...saved,state:saved.state==='saving'?'failed':saved.state||'draft'}:{body:'',attachments:[],id:uid(),operationId:uid(),state:'draft',error:''});}return chatDrafts.get(key);}
-function persistChatDraft(thread='',key=chatDraftKey(thread),value=chatDraft(thread)){try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}}
+function chatDraftKey(thread=''){return draftKey('chat',folder.id,chatState().channelId,thread);}
+function legacyChatKey(thread=''){return 'dt-chat-draft/'+(typeof syncLink!=='undefined'&&syncLink?syncLink.owner+'/'+syncLink.user+'/':'')+chatStateKey()+'/'+chatState().channelId+'/'+(thread||'main');}
+function chatDraft(thread=''){const key=chatDraftKey(thread);if(!chatDrafts.has(key)){let saved=readDraft(key);
+ try{
+  const old=legacyChatKey(thread),raw=sessionStorage.getItem(old);
+  if(!saved&&raw&&raw.length<40000){
+   saved=JSON.parse(raw);
+   if(saved?.body||saved?.attachments?.length)writeDraft(key,saved);
+  }
+  if(raw)sessionStorage.removeItem(old);
+ }catch{}chatDrafts.set(key,saved&&typeof saved.body==='string'&&saved.body.length<=10000&&Array.isArray(saved.attachments)&&saved.attachments.length<=10&&saved.attachments.every(a=>a&&chatId(a.fileId)&&typeof a.versionId==='string')&&chatId(saved.id)&&chatId(saved.operationId)?{...saved,state:saved.state==='saving'?'failed':saved.state||'draft'}:{body:'',attachments:[],id:uid(),operationId:uid(),state:'draft',error:''});}return chatDrafts.get(key);}
+function persistChatDraft(thread='',key=chatDraftKey(thread),value=chatDraft(thread)){
+ if(value.state==='saving'||value.state==='uploading')return;
+ writeDraft(key,value.body||value.attachments.length?{...value,state:'draft',error:''}:null);
+}
 function resetChatOperation(draft){if(draft.state!=='draft'){draft.id=uid();draft.operationId=uid();draft.state='draft';draft.error='';}}
 function chatButton(action,label,data='',cls=''){return `<button type="button" class="btn ${cls}" data-chat-act="${action}" ${data}>${e(label)}</button>`;}
 function chatBodyHtml(body){let html='',at=0;for(const m of body.matchAll(/@\[([^\]\n]{1,100})\]\(([-a-zA-Z0-9_]{1,100})\)/g)){html+=e(body.slice(at,m.index));const p=db.people.find(p=>p.id===m[2]);html+=p?`<span class="chat-mention ${p.id===currentUser?'mine':''}" data-mention="${e(p.id)}">@${e(p.name)}</span>`:e(m[0]);at=m.index+m[0].length;}return html+e(body.slice(at));}

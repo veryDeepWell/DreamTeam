@@ -15,12 +15,19 @@ function readDraft(key){
  try{return JSON.parse(sessionStorage.getItem(key));}catch{return null;}
 }
 function writeDraft(key,value){
+ const stored=cacheDraft(key,value);
+ draftChanged(key,value);
+ return stored;
+}
+function cacheDraft(key,value){
  try{
   if(value==null)sessionStorage.removeItem(key);
   else sessionStorage.setItem(key,JSON.stringify(value));
   draftFallback.delete(key);return true;
  }catch{
   if(value!=null&&!draftFallback.has(key))notify('Черновик останется в памяти до перезагрузки. Вкладку лучше не закрывать.');
+  // Do not associate a stale body with the newer revision after a reload.
+  try{sessionStorage.removeItem(key);}catch{}
   draftFallback.set(key,value);return false;
  }
 }
@@ -38,6 +45,7 @@ function submittingDraft(){
 function bindDraft(form,parts,links,repaint,extra={}){
  if(!form||form.draftTicket)return;
  const key=draftKey(...parts),controls=new Map();
+ form.dataset.draftKey=key;
  for(const el of form.elements){
   if(el.closest('[data-step],#rp-fields,#rp-preview')||el.name==='pin'||!el.name||(el.disabled&&form.id!=='calendar-event-form')||!el.matches('textarea,select,input[type=text],input:not([type]),input[type=url],input[type=date],input[type=time],input[type=number],input[type=datetime-local],input[type=checkbox],input[type=radio]'))continue;
   const toggle=['checkbox','radio'].includes(el.type);
@@ -53,6 +61,8 @@ function bindDraft(form,parts,links,repaint,extra={}){
  const status=document.createElement('div');
  status.className='draft-status';status.hidden=true;
  status.innerHTML='<small></small><button type="button" class="btn">Сбросить черновик</button>';
+ const state=document.createElement('span');
+ state.dataset.draftState=key;status.firstChild.after(state);
  form.after(status);
  let conflict=false;
  const prior=readDraft(key);
@@ -70,7 +80,7 @@ function bindDraft(form,parts,links,repaint,extra={}){
    if(!equal(value,c.base))fields[name]={base:c.base,value};
   }
   const dirty=Object.keys(fields).length>0;
-  const stored=writeDraft(key,dirty?{fields,conflict,version:uid()}:null);
+  const stored=restored||writeDraft(key,dirty?{fields,conflict,version:uid()}:null);
   status.hidden=!dirty;
   if(parts[0]==='question-reply'){
    const marker=document.querySelector('#qa-results [data-q="'+CSS.escape(parts[1])+'"] [data-draft-marker]');
@@ -81,7 +91,8 @@ function bindDraft(form,parts,links,repaint,extra={}){
    if(button)button.textContent=dirty?'Продолжить вопрос':'Задать вопрос';
   }
   status.firstChild.textContent=conflict?'Исходные данные изменились. Проверьте черновик перед сохранением.':
-   !stored?'Черновик до перезагрузки':restored?'Черновик восстановлен':'Черновик в этой вкладке';
+   !stored?'Черновик до перезагрузки':restored?'Черновик восстановлен':'Черновик';
+  if(restored)updateDraftIndicators();
  }
  if(prior)save(true);
  form.addEventListener('submit',ev=>{

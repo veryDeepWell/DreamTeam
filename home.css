@@ -1,3 +1,12 @@
+.draft-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.draft-actions input{flex:1;min-width:120px}
+.draft-list{display:grid;gap:12px}
+.draft-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:12px;min-width:0;overflow-wrap:anywhere}
+.draft-card small,.draft-status span{color:var(--lime);font-size:12px}
+.draft-card pre{margin:0;white-space:pre-wrap;overflow:auto;max-height:24vh;font:inherit;line-height:1.55}
+.draft-shortcut{position:relative}
+.draft-shortcut small:not(:empty){position:absolute;right:-4px;top:-3px;background:var(--lime);color:#182013;padding:1px 4px;border-radius:8px;font-size:10px}
+@media(max-width:820px){.top-actions .draft-shortcut{display:none}}
 .tabs .directory-open{align-self:center;flex:none;font-size:12px}
 .draft-status:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--accent)}
 .draft-status .btn{font-size:12px;padding:5px 9px}

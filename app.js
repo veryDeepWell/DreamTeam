@@ -123,7 +123,7 @@ function sidebar(){
  }).join('');
  return `<aside class="sidebar"><button class="brand" data-act="person-home" title="Моя страница"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></button>
  <div class="side-scroll"><div class="side-label section-label">Проекты${tool('container-project-order','list','Порядок проектов')}${syncLink?.access&&syncLink.user!==syncLink.owner?'':tool('newproject','plus','Создать проект')}</div>${tree}</div>
- <div class="side-bottom"><button class="nav-item" data-cloud-open>${icon('exchange',16)}<span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button><div class="utility-row">
+ <div class="side-bottom"><button class="nav-item" data-act="draft-center">${icon('edit',16)}<span>Черновики</span><small data-draft-count>${draftItems().length||''}</small></button><button class="nav-item" data-cloud-open>${icon('exchange',16)}<span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button><div class="utility-row">
  <button class="tool" data-navigation-list="favorites" aria-label="Избранное" title="Избранное">${icon('star',16)}</button>
  <button class="tool" data-navigation-list="recent" aria-label="Недавние переходы" title="Недавние переходы">${icon('recent',16)}</button>
  <button class="tool" data-life-act="manager" aria-label="Архив и корзина" title="Архив и корзина">${icon('trash',16)}</button>
@@ -145,7 +145,7 @@ function projectHeader(){
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
  const directory=btn('directory','grid','Все разделы','directory-open');
  const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${directory}${btn('modules','edit','Настроить','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div>${directory}</nav>`:'';
- return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
+ return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}<button class="tool draft-shortcut" data-act="draft-center" aria-label="Мои черновики" title="Мои черновики">${icon('edit',16)}<small data-draft-count>${draftItems().length||''}</small></button>${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
 function render(){
@@ -397,6 +397,7 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-act]');if(!b)return;
  const a=b.dataset.act,id=b.dataset.id;
  switch(a){
+ case 'draft-center':openDraftCenter();break;
  case 'directory':modal('directory',project.title,projectDirectory(projectStats(project).folders),true);break;
  case 'modules':moduleSettings(id?db.folders.find(f=>f.project===project.id&&f.id===id):folder);break;
  case 'project-tool':openProjectTool(b.dataset.tool);break;
@@ -620,6 +621,7 @@ async function startApplication(){
   return;
  }
  try{currentUser=person(syncLink?.profile||sessionStorage.getItem('dt-profile')).id;}catch{}
+ await initDraftSync();
  initGraph();initCanvas();initCanvasElements();initCanvasTools();initCanvasExchange();initCanvasGroups();initCanvasFrames();initCanvasDrawing();initCanvasTransform();initCanvasLayout();initCanvasAlignment();initCanvasAutoLayout();initCanvasSpacing();initCanvasSnap();initCanvasTree();initCanvasSelection();initCanvasCommands();initTransfer();initWorkspaceStorageUi();initWorkspaceImport();initPersonalNavigation();initDocuments();initLifecycle();initFolderMoves();initContainerOrder();initCalendar();initFiles();initChat();initBoards();paintRoute();reminders();setInterval(reminders,30000);cleanupTrash();setInterval(cleanupTrash,3600000);
  workspaceReady=true;
  if(syncLink&&!damaged){syncStart();if(person(currentUser).name==='Я'&&!dlg.open)syncPanel();}
