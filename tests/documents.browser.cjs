@@ -18,8 +18,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   const base='http://127.0.0.1:'+server.address().port;
   const state=()=>page.evaluate(async()=>upgradeWorkspace((await workspaceStorage.read()).payload));
   await page.goto(base);await page.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);await page.evaluate(async d=>{await workspaceStorage.replace(packWorkspace(upgradeWorkspace(d,true)));},fixture);await page.goto(base+'/#/project/design/kanban');await page.reload();
-  assert.equal(await page.locator('.tab[data-view="documents"]').count(),0,'module stays hidden until enabled');
-  await page.locator('[data-act="modules"]').click();await page.locator('[name="module_documents"]').check();await page.locator('#modules-form [type="submit"]').click();await page.locator('.tab[data-view="documents"]').click();
+  assert.equal(await page.locator('.section-folder[open] [data-view="documents"]').count(),0,'module stays hidden until enabled');
+  await page.locator('[data-act="modules"]').click();await page.locator('[name="module_documents"]').check();await page.locator('#modules-form [type="submit"]').click();await page.click('.section-menu:nth-child(2)>summary');await page.click('.section-folder[open] [data-view=documents]');
   await page.locator('[data-doc-act="new"]').click();await page.locator('#document-editor [name="title"]').fill('Монетизация');await page.locator('#document-editor [name="tags"]').fill('экономика, монетизация');
   let first=page.locator('.document-block-editor').first();await first.locator('[data-block-kind]').selectOption('h2');await first.locator('textarea').fill('Точки дохода');
   await page.locator('[data-doc-act="add-block"]').click();await page.locator('.document-block-editor').last().locator('textarea').fill('Покупки и **косметика**. ![[task|Витрина]] [[missing|Неизвестная идея]] <img src=x onerror="window.pwned=1"> [bad](javascript:alert(1))');

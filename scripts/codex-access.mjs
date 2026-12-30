@@ -19,7 +19,7 @@ async function codexAction(actor,input,ctx,all,call,credential,review=null){
  const bot=asRole(p,role);
  if(action==='codex-issue')return broker('issue',{suggest:input.suggest===true});
  const rpc=(action,args={})=>call(action,{epoch,...args});
- const {head,db}=review||await accessLoad(rpc,(await rpc('head')).revision);
+ const {head,db}=review||await accessLoad(rpc,(await rpc('head')).revision,null,space);
  const mine=DTAccess.projectView(db,[p],actor);
  const view=DTAccess.projectView(mine,[bot],'codex');
  const visible=view.projects.find(x=>x.id===project&&isActive(x));

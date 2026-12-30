@@ -1,3 +1,9 @@
+.variable-preview,.variable-links,.variable-info .related{overflow-wrap:anywhere;min-width:0}
+.variable-preview summary{cursor:pointer;color:var(--lime)}
+.variable-preview article{margin:12px 0}
+.variable-preview del,.variable-preview ins{display:block;white-space:pre-wrap;padding:5px 8px;border-radius:5px;margin-top:3px}
+.variable-preview del{background:#e466661a;color:#ffbdbd}
+.variable-preview ins{background:#a2e66f16;color:var(--lime);text-decoration:none}
 .registry-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
 .registry-tools .search-input{display:flex;align-items:center;gap:8px;flex:1 1 270px;min-width:0}
 .registry-tools input,.registry-tools select{min-width:0}

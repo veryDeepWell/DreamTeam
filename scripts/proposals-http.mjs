@@ -21,7 +21,7 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
   const rows=await broker('get-many',{tickets});
   requireRight(rows.length===tickets.length&&rows.every(r=>r.account!==actor||r.source==='codex'));
   if(action==='proposal-reject')return broker('decide-many',{tickets,status:'rejected'});
-  const loaded=await accessLoad(rpc,(await rpc('head')).revision);
+  const loaded=await accessLoad(rpc,(await rpc('head')).revision,null,input.space);
   const patches=[],groups=[],seen=new Set();
   for(const [i,r] of rows.entries()){
    const part=await prepareRow(r,loaded);
@@ -56,7 +56,7 @@ async function proposalAction(actor,input,ctx,all,accounts,call){
  const accept=action==='proposal-accept'||action==='codex-approve';
  requireRight(submit||action==='proposal-preview'||accept&&review&&(bot||author!==actor));
  if(row.epoch!==epoch||!row.patch||!Object.hasOwn(accounts,author))throw Error('DT_CONFLICT');
- const {db,head}=loaded||await accessLoad(rpc,(await rpc('head')).revision);
+ const {db,head}=loaded||await accessLoad(rpc,(await rpc('head')).revision,null,input.space);
  requireRight(db.projects.some(x=>x.id===project&&isActive(x)));
  const view=DTAccess.projectView(db,all,author);
  let merged,patch;

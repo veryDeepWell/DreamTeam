@@ -13,16 +13,20 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('#variable-form button.primary');await page.waitForSelector('[data-variable]');
  await page.reload();await ready(page);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
- await page.click('[data-variable]');
+ await page.click('[data-variable]');await page.waitForSelector('dialog[open] .variable-info');
  assert.equal(await page.locator('.variable-info .related').count(),5);
  await page.click('#variable-edit');await page.fill('#variable-form [name=key]','game');
+ await page.click('.variable-preview summary');
  await page.fill('#variable-form [name=value]','<img src=x> $game');
+ assert.equal(await page.textContent('.variable-preview del'),'Проект p');
+ assert.equal(await page.textContent('.variable-preview ins'),'<img src=x> $game');
+ assert.equal(await page.locator('.variable-preview img').count(),0);
  await page.click('#variable-form button.primary');await page.waitForSelector('#variable-form',{state:'hidden'});
- await page.click('[data-variable]');
+ await page.click('[data-variable]');await page.waitForSelector('dialog[open] .variable-info');
  assert.equal(await page.locator('.variable-info article').count(),2);
  page.once('dialog',d=>d.accept());await page.click('#variable-toggle');
  await page.waitForSelector('[data-variable]',{state:'hidden'});
- await page.check('#variable-removed');await page.click('[data-variable]');await page.click('#variable-toggle');
+ await page.check('#variable-removed');await page.click('[data-variable]');await page.waitForSelector('dialog[open] .variable-info');await page.click('#variable-toggle');
  await page.waitForSelector('#variable-toggle',{state:'hidden'});
  await page.goto(base+'/#/p/a/canvas');await page.waitForSelector('.sticky p');
  assert.equal(await page.textContent('.sticky p'),'<img src=x> $game');
@@ -38,6 +42,22 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   try{buildWorkspaceImport(db,makeWorkspaceImportPlan(db,incoming,'update'));return false;}
   catch(err){return err.message.includes('Конфликт переменной');}
  }));
+ await page.goto(base+'/#/p/@/glossary');
+ await page.click('[data-term-action=new]');
+ await page.fill('#term-form [name=title]','Версия');
+ await page.fill('#term-form [name=definition]','Игра $ga');await page.click('.variable-suggest button');
+ await page.click('#term-form button.primary');await page.waitForSelector('.term-info');
+ assert.equal(await page.textContent('.term-info h3'),'Игра <img src=x> $game');
+ assert.equal(await page.locator('.term-info img').count(),0);
+ await page.click('.term-info .variable-links a');await page.waitForSelector('.variable-info');
+ await page.reload();await ready(page);await page.waitForSelector('.variable-info');
+ assert.equal(await page.locator('.variable-info .related').count(),6);
+ await page.click('.variable-info [data-impact-start]');
+ await page.waitForSelector('.impact-results [data-target]');
+ assert.equal(await page.locator('.impact-results [data-target]:checked').count(),6);
+ await page.click('[data-open-source]');await page.waitForSelector('.variable-info');
+ await page.click('.variable-info a.related');await page.waitForSelector('.term-info');
+ await page.goto(base+'/#/p/a/canvas');await page.waitForSelector('.sticky p');
  await page.evaluate(()=>editor('note','note-a'));
  const body=page.locator('#editor [name=body]');
  await body.fill('$ga');await page.click('.variable-suggest button');

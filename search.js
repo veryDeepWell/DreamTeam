@@ -35,6 +35,7 @@ function searchIndex(source){
      {id:q.id,archived:q.archivedAt,subtitle:questionStatus(q)});
    }
    for(const d of p.decisions||[])add('decision',p,d.title,[d.body,d.reason,d.options,d.revisit,d.context].join(' '),'check',()=>decisionGo(p.id,d.id),{id:d.id});
+   for(const v of p.variables||[])if(!v.removed)add('variable',p,'$'+v.key,[v.description,...v.history.map(h=>h.key)].join(' '),'hash',()=>variableGo(p.id,v.id),{id:v.id});
    for(const t of p.glossary||[])add('term',p,t.title,[t.domain,t.definition,t.body,...t.aliases,...t.tags].join(' '),'file',()=>termGo(p.id,t.id),{id:t.id});
    for(const r of p.assessments||[])add('assessment',p,r.title,[r.body,r.method,r.condition,r.evidence,r.result,r.source,...(r.trials||[]).flatMap(t=>[t.metric,t.build,t.variant,t.environment])].join(' '),'review',()=>assessmentGo(p.id,r.id),{id:r.id});
   }
@@ -66,7 +67,7 @@ function searchIndex(source){
 }
 function searchModal(source=''){
  const index=searchIndex(source);
- const types=source?typeLabel:{action:'Действия',section:'Разделы',question:'Вопросы',...typeLabel,node:'Вершины графа',decision:'Решения',term:'Термины',assessment:'Тесты и риски',report:'Отчёты'};
+ const types=source?typeLabel:{action:'Действия',section:'Разделы',question:'Вопросы',...typeLabel,node:'Вершины графа',decision:'Решения',term:'Термины',variable:'Переменные',assessment:'Тесты и риски',report:'Отчёты'};
  modal(source?'link':'search',source?'Связать с объектом':'Быстрый поиск',`<section class="search-panel">
  <label class="search-input">${icon('search',18)}<input id="query" aria-label="Поисковый запрос" placeholder="${source?'Название, текст или DT-номер':'Текст, DT-номер, раздел или действие'}" autocomplete="off"></label>
  <div class="search-scopes">

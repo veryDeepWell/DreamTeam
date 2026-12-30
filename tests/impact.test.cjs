@@ -6,6 +6,26 @@ const ctx=vm.createContext({structuredClone});
 for(const f of ['model','review-model','impact-model']){
  vm.runInContext(fs.readFileSync(path.resolve(__dirname,'..',f+'.js'),'utf8'),ctx);
 }
+test('variables propagate through terms and documents but skip pins, code and other projects',()=>{
+ const d=example(),p=d.projects[0];
+ p.variables=[{id:'v',key:'price',value:'20',history:[{key:'old',value:'10'}]}];
+ p.glossary=[{id:'t',title:'Цена',definition:'$old ${price} {{var:v}}'}];
+ p.questions=[{id:'q',answers:[{text:'$price'}]}];
+ d.messages.push({id:'m',folder:'f',body:'$price'});
+ d.notes.push({id:'pinned',folder:'f',body:'{{var:v:1}}'},{id:'private',folder:'hidden',body:'$price'});
+ d.documents.push({id:'doc',folder:'f',blocks:[{text:'{{term:t}}'},{kind:'code',text:'$price'},{text:'`$price` \\$price [link](https://site/$price)'}]});
+ const index=ctx.impactIndex(d,'p'),trace=ctx.impactTrace(index,'variable:p:v');
+ assert.equal(index.edges.get('variable:p:v').length,3);
+ assert.equal(trace.paths.size,4);
+ assert.equal(trace.paths.get('document::doc').length,2);
+ assert.equal(trace.paths.get('term:p:t').length,1);
+ assert.equal(trace.paths.get('question:p:q').length,1);
+ assert.equal(trace.paths.get('message::m').length,1);
+ p.variables[0].removed=true;
+ assert.equal(ctx.impactTrace(ctx.impactIndex(d,'p'),'variable:p:v'),null);
+ delete p.variables;
+ assert.ok(!ctx.impactIndex(d,'p').records.has('variable:p:v'));
+});
 function example(){
  const d=ctx.seed();
  d.projects.push({id:'p',title:'A'},{id:'other',title:'B'});

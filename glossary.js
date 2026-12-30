@@ -18,7 +18,7 @@ function termInline(text,folderId,used){
   if(!match[1])continue;
   const t=p?.glossary?.find(t=>t.id===match[1]);if(!t)continue;
   used?.add(t.id);
-  html+=e(variableTextFor(text.slice(last,match.index),folderId))+`<button type="button" class="doc-wikilink term-ref" data-term-action="open" data-project="${pid}" data-term="${t.id}" title="${e(t.definition)}" aria-label="${e(t.title+' — '+t.definition)}">${e(t.title)}</button>`;
+  html+=e(variableTextFor(text.slice(last,match.index),folderId))+`<button type="button" class="doc-wikilink term-ref" data-term-action="open" data-project="${pid}" data-term="${t.id}" title="${e(variableDisplay(t.definition,p))}" aria-label="${e(t.title+' — '+variableDisplay(t.definition,p))}">${e(t.title)}</button>`;
   last=match.index+match[0].length;
  }
  return html+e(variableTextFor(text.slice(last),folderId));
@@ -51,7 +51,7 @@ function termList(){
   state.search=search.value;state.domain=domain.value;termViews.set(scope,state);
   const query=search.value.trim().toLocaleLowerCase('ru');
   const rows=terms.filter(t=>(!domain.value||(t.domain||'Общее')===domain.value)&&
-   [t.title,t.domain,t.definition,t.body,...t.aliases,...t.tags].some(x=>x.toLocaleLowerCase('ru').includes(query)))
+   [t.title,t.domain,t.definition,t.body,variableDisplay(t.definition),variableDisplay(t.body),...t.aliases,...t.tags].some(x=>x.toLocaleLowerCase('ru').includes(query)))
    .sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}));
   $('#term-count').textContent=rows.length+' / '+terms.length;
   $('#term-results').innerHTML=rows.map(t=>`<button type="button" class="registry-row term-grid" data-term-action="open" data-project="${project.id}" data-term="${t.id}">
@@ -75,13 +75,14 @@ function openTermRoute(){
  const uses=termUses(project,id),stamp=v=>e(person(v.actor).name)+' · '+new Date(v.at).toLocaleString('ru-RU');
  const versions=[...t.history,t];
  modal('glossary-detail',t.title,` <section class="detail-section term-info"><small>${e(t.domain||'Общее значение')} · Владелец — ${e(person(t.owner).name)}</small>
- <h3>${e(t.definition)}</h3><p class="description">${e(t.body)}</p>
+ <h3>${e(variableDisplay(t.definition))}</h3><p class="description">${e(variableDisplay(t.body))}</p>
  ${t.aliases.length?`<p>Синонимы и сокращения — ${e(t.aliases.join(', '))}</p>`:''}
  ${e(t.tags.map(x=>'#'+x).join(' '))}
 <div class="detail-tools"><button class="btn" data-term-action="list">Словарь</button>${reviewWatchButton(reviewKey('term',t.id,project.id))}
  <button class="btn" data-term-action="edit" data-term="${id}">Изменить</button>
  <button class="btn" data-term-action="url" data-term="${id}">Скопировать ссылку</button>
  <button class="btn" data-term-action="token" data-term="${id}">Для вставки в текст</button></div>
+ ${variableBacklinks('term',t)}
  <h3>Связи</h3>${linksHtml(t.links)||'Нет связей'}
  <h3>Употребления в документах и заметках</h3>${linksHtml(uses)||'<small>Скопируйте обозначение кнопкой «Для вставки в текст» и вставьте в документ или заметку.</small>'}
  <details><summary>История · ${versions.length}</summary>${versions.map((v,i)=>`<article><small>${stamp(v)}</small><p>${e(v.title)} · ${e(v.domain)}</p>${i&&versions[i-1].definition!==v.definition?`<del>${e(versions[i-1].definition)}</del> → `:''}${e(v.definition)}<p>${e(v.body)}</p><small>${e([...v.aliases,...v.tags].join(', '))} · ${e(person(v.owner).name)}</small>${linksHtml(v.links)}</article>`).reverse().join('')}</details></section>`,true);
@@ -96,6 +97,7 @@ function termEditor(id){
  for(const [type,key] of Object.entries(collections))for(const item of db[key])if(folders.has(item.folder)&&isActive(item))options.set(item.id,typeLabel[type]+' · '+labelOf(item));
  modal('glossary-editor',id?'Изменить термин':'Новый термин',`<form id="term-form">
  ${input('title','Термин',t?.title,'text',true)}
+ ${project.variables?.some(v=>!v.removed)?'<small>Введите $ в определении или описании и выберите переменную. Связь появится в обоих разделах.</small>':''}
  <label>Краткое определение<textarea name="definition" maxlength="500" required>${e(t?.definition)}</textarea></label>
  <label>Подробное описание<textarea name="body" maxlength="8000">${e(t?.body)}</textarea></label>
  <div class="qa-filters">${input('domain','Область значения',t?.domain)}${select('owner','Владелец',db.people.map(x=>[x.id,x.name]),t?.owner||actor)}</div>

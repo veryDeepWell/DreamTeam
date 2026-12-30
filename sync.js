@@ -110,7 +110,11 @@ async function syncStartup(){
   const head=await syncRPC(syncLink)('head');
   if(head.access!==syncLink.access||(head.profile||'self')!==syncLink.profile){syncSwitch(null);throw Error('Права изменились.');}
   await refreshTeamProfiles();
-  if(head.access)accessMine=await accessCall(syncLink,'mine');
+  if(head.access){
+   const mine=await accessCall(syncLink,'mine',{transfer:1});
+   accessIncremental=mine.transfer===1&&!!globalThis.crypto?.subtle;
+   accessMine=mine.policy||mine;
+  }
  }
  const base=await workspaceStorage.syncBase(),record=await workspaceStorage.read();
  if(!base)throw Error('Не найдена точка синхронизации.');
@@ -206,7 +210,7 @@ async function syncStep(choices){
   syncClean=base.clean;syncRemote=base.revision;syncStatus('Синхронизировано');return;
  }
  const local=unpackWorkspace(record.payload),prior=unpackWorkspace(base.payload);
- const remote=head.revision===base.revision?prior:head.access?await accessRead(syncLink,head):await cloudRead(head,rpc,()=>{},(await cloudParts(base.payload)).chunks);
+ const remote=head.revision===base.revision?prior:head.access?await accessRead(syncLink,head,prior):await cloudRead(head,rpc,()=>{},(await cloudParts(base.payload)).chunks);
  const canResolve=choices&&syncConflict?.local===record.revision&&syncConflict?.remote===head.revision;
  const result=syncMerge(prior,local,remote,canResolve?choices:{});
  if(result.conflicts.length){
@@ -218,7 +222,7 @@ async function syncStep(choices){
  const payload=packWorkspace(result.model);
  if(syncStopped||syncBusyEditor()||workspaceRevision!==record.revision)throw Error('DT_LOCAL_CHANGED');
  const uploaded=!syncEqual(result.model,remote)&&(head.access?
-  await accessCall(syncLink,'write',{revision:head.revision,model:result.model}):await cloudUpload(payload,head,rpc,()=>{}));
+  await accessWrite(syncLink,head.revision,remote,result.model):await cloudUpload(payload,head,rpc,()=>{}));
  const revision=head.revision+(uploaded?1:0);
  if(syncEqual(local,result.model)){
   await workspaceStorage.confirmSync({revision,payload,clean:record.revision});

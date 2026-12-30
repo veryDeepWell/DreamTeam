@@ -2163,7 +2163,6 @@ audio,.pdf {
 .field-row [data-act="field-up"] svg,.field-row [data-act="field-down"] svg { transform:rotate(90deg); }
 .card-open h3:only-child { margin:4px 0; }
 @media(max-width:560px){.section-title+.actions{flex-wrap:wrap}.field-row{gap:2px}.field-row .tool{width:23px}}
-.tabs-scroll {position:relative;display:flex;gap:inherit;min-width:0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#495048 transparent}
 .tabs .module-settings {align-self:center;flex:none;margin-left:auto;min-height:26px;font-size:11px}
 .module-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .project-tool-settings {border-top:1px solid var(--line);padding-top:12px}

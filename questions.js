@@ -106,7 +106,7 @@ function openQuestionRoute(){
  const archived=!!q.archivedAt;
  modal('questions-detail','Вопрос',`<div class="detail-tools"><button class="btn" data-qa="list">Все вопросы</button>${reviewWatchButton(reviewKey('question',q.id,project.id))}${copy('')}<button class="btn" data-question-archive="${archived?'restore':'archive'}">${archived?'Вернуть из архива':'В архив'}</button></div>
  <div class="qa-card"><small>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · ${questionDate(q)} ${q.due?'· до '+q.due:''}</small>
- <h3>${e(variableDisplay(q.title))}</h3><p>${e(variableDisplay(q.body))}</p>${linksHtml(q.links)}${decisionQuestionTools(q)}
+ <h3>${e(variableDisplay(q.title))}</h3><p>${e(variableDisplay(q.body))}</p>${linksHtml(q.links)}${variableBacklinks('question',q)}${decisionQuestionTools(q)}
  ${answers.map(a=>`<article id="qa-${a.id}" class="${a.id===selected?'chosen':''} ${a.id===focus?'focused':''}">
  <b>${a.id===selected?'✓ Решение · ':''}${e(person(a.owner).name)}</b> <small>${questionDate(a)}</small><p>${e(variableDisplay(a.text))}</p>
  <div class="detail-tools">${copy(a.id)}${!archived&&currentUser===q.owner?`<button class="btn" data-choose="${a.id===selected?'':a.id}">${a.id===selected?'Снять выбор':'Выбрать ответ'}</button>`:''}</div></article>`).join('')}

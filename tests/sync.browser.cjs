@@ -11,6 +11,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;
  grant usage on schema auth to authenticated;`);
  for(const file of ['setup','team','mcp','invites','access','access-v2','team-roster','codex','proposals','drafts'])await pg.exec(fs.readFileSync(path.join(root,'supabase',file+'.sql'),'utf8'));
+ let deltaReads=0,deltaWrites=0;
  const src=require('../scripts/build-access.cjs').replace('Deno.serve(accessRequest);','export {accessAction};');
  const {accessAction}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
  phoneBrowser=process.env.DT_WEBKIT?await webkit.launch({headless:true}):browser;
@@ -42,6 +43,8 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
       if(['codex','proposals'].includes(action))return (await tx.query('select public.dt_'+action+'($1,$2,$3,$4) v',[user.id,input.space,a.op,JSON.stringify(a.opts)])).rows[0].v;
       return (await tx.query('select public.dt_access_gateway($1,$2,$3,$4,$5,$6,$7,$8) v',[user.id,input.space,action,a.epoch||0,a.expected||0,a.keys||[],JSON.stringify(a.chunks||{}),JSON.stringify(a.policy||null)])).rows[0].v;
      }),true,credential);
+     if(input.action==='view'&&json.patch&&!json.model&&input.known?.length)deltaReads++;
+     if(input.action==='write'&&input.patch&&!input.model&&typeof json==='number')deltaWrites++;
     }catch(error){status=403;json={code:error.message};console.log('access',error.message);}
    }
    else if(url.includes('/rpc/')){
@@ -357,6 +360,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await peer.click('[data-cloud-open]:visible');await peer.click('[data-sync-out]');
  await peer.waitForSelector('#cloud-login');
  assert.equal(await peer.locator('#editor').count(),0);
+ assert.ok(deltaReads>0&&deltaWrites>0,'Expected incremental transfers in both directions: '+JSON.stringify({deltaReads,deltaWrites}));
  assert.deepEqual(errors,[]);await pg.close();console.log('PASS team: local PostgreSQL, two browser contexts, membership, auto push, merge, conflict resolution, revocation');
 
 }finally{if(phoneBrowser!==browser)await phoneBrowser?.close();await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

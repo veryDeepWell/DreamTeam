@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  }
  await page.click('.module-settings');
  for(const key of tools)await page.check('[name=tool_'+key+']');
- await page.click('#modules-form .primary');await page.waitForSelector('.tabs [data-tool=review]');
+ await page.click('#modules-form .primary');await page.waitForSelector('.folder-module-list [data-tool=review]',{state:'attached'});
  await page.reload();await ready(page);
  assert.equal(await page.locator('.folder-module-list [data-tool]').count(),tools.length);
  assert.equal(await page.locator('.tabs [data-tool]').count(),tools.length);
@@ -23,16 +23,25 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  for(const [width,height] of [[1920,933],[1366,768]]){
   await page.setViewportSize({width,height});
   for(const key of ['kanban','canvas','calendar','chat','files','graph','documents']){
-   await page.click('.tabs [data-view='+key+']');await page.waitForFunction(k=>view===k,key);await checkHeight();
+   await page.click('.section-menu:nth-child(2)>summary');await page.click('.tabs [data-home-folder=a][data-view='+key+']');await page.waitForFunction(k=>view===k,key);await checkHeight();
+   assert.ok(await page.evaluate(()=>$('.section-nav').scrollWidth<=$('.section-nav').clientWidth&&$('.section-current').innerText.trim()===moduleNames[view]));
   }
   for(const key of tools){
-   await page.click('.tabs [data-tool='+key+']');await page.waitForFunction(k=>view===k&&!dlg.open,key);
+   await page.click('.section-menu:first-child>summary');await page.click('.tabs [data-tool='+key+']');await page.waitForFunction(k=>view===k&&!dlg.open,key);
    await page.waitForSelector('#tool-page h1');await checkHeight();
   }
   const rect=await page.locator('.module-settings').boundingBox();assert.ok(rect.x>=0&&rect.x+rect.width<=width);
  }
  await page.click('.module-settings');await page.uncheck('[name=tool_questions]');await page.click('#modules-form .primary');
- await page.waitForSelector('.tabs [data-tool=questions]',{state:'detached'});
+ await page.waitForSelector('.folder-module-list [data-tool=questions]',{state:'detached'});
+ await page.click('.section-menu:first-child>summary');
+ assert.ok(await page.isVisible('.tabs [data-tool=questions]'));
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('.section-menu[open]').count(),0);
+ await page.click('.section-menu:first-child>summary');await page.click('.section-menu:nth-child(2)>summary');
+ assert.equal(await page.locator('.section-menu[open]').count(),1);
+ await page.click('.section-current');
+ assert.equal(await page.locator('.section-menu[open]').count(),0);
  await page.click('.directory-open');
  await page.fill('dialog .directory-filter input','вопр');
  assert.equal(await page.locator('dialog .home-path:visible').count(),0);
@@ -79,5 +88,5 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.waitForSelector('.tabs .module-settings');
  assert.equal(await page.locator('.mobile-sections:visible').count(),0);
  assert.equal(await page.locator('.sidebar [data-qa=list],footer,.workspace').count(),0);
- assert.deepEqual(errors,[]);console.log('PASS sections: seven tools, settings, per-folder tabs, reload and no page overflow across seven views on desktop/mobile.');
+ assert.deepEqual(errors,[]);console.log('PASS sections: seven tools, settings, folder and project menus, reload and no page overflow across seven views on desktop/mobile.');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

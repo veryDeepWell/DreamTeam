@@ -3,8 +3,8 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{PGlite}=requir
 const source=require('../scripts/build-access.cjs');
 (async()=>{
  assert.equal(fs.readFileSync('supabase/functions/dreamteam-access/index.ts','utf8').replaceAll('\r\n','\n'),source);
- const script=source.replace('Deno.serve(accessRequest);','export {DTAccess,accessAction,accessLoad,seed,validModel};');
- const {DTAccess:A,accessAction,accessLoad,seed,validModel}=await import('data:text/javascript;base64,'+Buffer.from(script).toString('base64'));
+ const script=source.replace('Deno.serve(accessRequest);','export {DTAccess,accessAction,accessLoad,seed,validModel,syncParts,accessDigest};');
+ const {DTAccess:A,accessAction,accessLoad,seed,validModel,syncParts:S,accessDigest:hashPart}=await import('data:text/javascript;base64,'+Buffer.from(script).toString('base64'));
  const db=new PGlite(),owner='11111111-1111-1111-1111-111111111111',peer='22222222-2222-2222-2222-222222222222';
  try{
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
@@ -48,11 +48,35 @@ const source=require('../scripts/build-access.cjs');
  assert.equal(emptyMcp.model.projects.length,0);
  const {model:view}=await run(peer,{action:'view',version:1,revision:1});
  assert.deepEqual(view.projects.map(x=>x.id),['a']);
+ // Cache hits still require the current head. Never use another workspace's cached parts.
+ const loads=[];
+ const counted=(action,a)=>{loads.push(action);return rpc(peer)(action,{...a,epoch:1});};
+ await accessLoad(counted,1,null,owner);
+ assert.deepEqual(loads,['head']);
+ await assert.rejects(accessLoad((action)=>action==='head'?{revision:1,parts:[hash]}:{},1,null,peer),/DT_CONFLICT/);
+ await assert.rejects(accessLoad(counted,2,null,owner),/DT_CONFLICT/);
  const write=model=>run(peer,{action:'write',version:1,revision:1,model});
  await assert.rejects(write(model));
  const forged=structuredClone(view);forged.projects[0].title='No';await assert.rejects(write(forged));
+ {
+ const base=await S.index(view,hashPart),hidden=await S.index(model,hashPart);
+ const patchFor=async next=>S.diff(await S.index(next,hashPart),base.keys);
+ const send=patch=>run(peer,{action:'write',version:1,revision:1,patch,transfer:1});
+ await assert.rejects(send(await patchFor(forged)),/Нет разрешения/);
+ const impossible=hidden.keys.find(key=>!base.chunks.has(key));
+ assert.deepEqual(await send({keys:[impossible],parts:[]}),{missing:[impossible]});
+ const unchanged=await run(peer,{action:'view',version:1,revision:1,transfer:1,known:base.keys});
+ assert.deepEqual(S.expand(unchanged.patch,base.keys),{keys:base.keys,parts:[]});
+ assert.ok(!JSON.stringify(unchanged).includes(impossible));
  view.notes[0].body='Edited';
- assert.equal(await write(view),2);
+ const patch=await patchFor(view);
+ assert.equal(patch.parts.length,1);
+ assert.equal(await send(patch),2);
+ await assert.rejects(send(patch),/CONFLICT/);
+ const delta=await run(peer,{action:'view',version:1,revision:2,transfer:1,known:base.keys});
+ assert.ok(!JSON.stringify(delta).includes('Content b'));
+ assert.deepEqual(await S.apply(base,S.expand(delta.patch,base.keys),hashPart),view);
+ }
  const full=await accessLoad((action,a)=>rpc(peer)(action,{...a,epoch:1}),2);
  assert.deepEqual(full.db.notes.map(x=>x.body),['Edited','Content b']);
  const act=(actor,action,version,extra={})=>accessAction(actor,{action,version,project:'a',space:owner,...extra},rpc(actor),true);

@@ -12,6 +12,29 @@ dialog .home-directory .home-modules{display:inline-flex}
 .draft-shortcut{position:relative}
 .draft-shortcut small:not(:empty){position:absolute;right:-4px;top:-3px;background:var(--lime);color:#182013;padding:1px 4px;border-radius:8px;font-size:10px}
 @media(max-width:820px){.top-actions .draft-shortcut{display:none}}
+.tabs.section-nav{align-items:center;gap:8px;overflow:visible;position:relative;z-index:60;padding-block:6px}
+.section-menu{position:relative;flex:none}
+.section-menu summary,.section-dropdown button,.section-current{display:flex;align-items:center;gap:9px;font-size:14px;line-height:1.35}
+.section-menu summary,.section-dropdown button{padding:9px 12px;border-radius:7px;cursor:pointer;list-style:none;color:var(--text);text-align:left}
+.section-menu summary::-webkit-details-marker{display:none}
+.section-menu summary:hover,.section-dropdown button:hover,.section-menu[open]>summary{background:var(--card)}
+.section-menu summary svg:last-child{margin-left:auto;color:var(--muted)}
+.section-menu details[open]>summary svg:last-child,.section-menu[open]>summary svg:last-child{transform:rotate(180deg)}
+.section-menu[open]>summary,.section-dropdown button[aria-current=page]{color:var(--lime);background:#c3ed8912}
+.section-dropdown{position:absolute;top:calc(100% + 5px);left:0;min-width:255px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 12px 32px #0005;max-height:min(65dvh,580px);overflow:auto;overscroll-behavior:contain}
+.section-dropdown button{width:100%;border:0;background:transparent}
+.section-menu:nth-child(2) .section-dropdown{width:min(360px,40vw)}
+.section-folder summary span{overflow-wrap:anywhere;min-width:0}
+.section-folder>button{padding-left:37px}
+.section-folder+.section-folder{border-top:1px solid var(--line-soft);margin-top:4px;padding-top:4px}
+.section-current{font-weight:600;min-width:0;border-left:1px solid var(--line);padding-left:18px;margin:0 auto 0 7px;color:var(--lime)}
+.section-current span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.section-nav .module-settings{margin-left:0}
+@media(min-width:821px) and (max-width:1080px){
+ .tabs.section-nav{padding-inline:10px;gap:4px}
+ .section-nav .directory-open,.section-nav .module-settings{font-size:0;gap:0;padding:8px}
+ .section-menu>summary{padding-inline:7px}
+}
 .tabs .directory-open{align-self:center;flex:none;font-size:12px}
 .draft-status:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--accent)}
 .draft-status .btn{font-size:12px;padding:5px 9px}

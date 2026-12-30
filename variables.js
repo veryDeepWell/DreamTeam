@@ -7,7 +7,7 @@ function closeVariableMenu(){
 document.addEventListener('input',ev=>{
  closeVariableMenu();
  const el=ev.target;
- if(!el.matches('#editor:is([data-type=task],[data-type=note]) :is([name=title],[name=body]),[data-question-form] :is([name=title],[name=body],[name=text]),[data-block-text],#document-editor [name=title],#calendar-event-form :is([name=title],[name=body])'))return;
+ if(!el.matches('#term-form :is([name=definition],[name=body]),[data-chat-compose] textarea,#chat-edit-form textarea,#editor:is([data-type=task],[data-type=note]) :is([name=title],[name=body]),[data-question-form] :is([name=title],[name=body],[name=text]),[data-block-text],#document-editor [name=title],#calendar-event-form :is([name=title],[name=body])'))return;
  if(ev.isComposing||el.closest('[data-block-id]')?.querySelector('[data-block-kind]')?.value==='code'||!project?.variables?.length)return;
  const end=el.selectionStart,match=el.value.slice(0,end).match(/(?:^|[^\\])\$([a-zA-Z_][\w]*|)$/);
  if(!match||end!==el.selectionEnd)return;
@@ -83,22 +83,49 @@ function variableList(){
  search.oninput=kind.onchange=removed.onchange=paint;paint();
  $('#tool-page').onclick=ev=>{
   const b=ev.target.closest('[data-variable],[data-variable-new]');if(!b)return;
-  if(b.dataset.variable)variableDetail(b.dataset.variable);else variableEditor('',b.dataset.variableNew);
+  if(b.dataset.variable)variableGo(project.id,b.dataset.variable);else variableEditor('',b.dataset.variableNew);
  };
 }
+function variableUrl(pid,id){
+ return '#/'+pid+'/@/variables?variable='+encodeURIComponent(id);
+}
+function variableGo(pid,id){
+ goPage(toolRecordUrl('variables',pid,variableUrl(pid,id)));
+}
+function openVariableRoute(){
+ if(view!=='variables'||objectId||!project)return false;
+ const id=new URLSearchParams(location.hash.split('?')[1]).get('variable');
+ if(!id)return false;
+ if(!variableAllowed('variables.read')||!project.variables?.some(v=>v.id===id))
+  modal('variable-missing','Переменная недоступна','Проверьте ссылку и права доступа.');
+ else variableDetail(id);
+ return true;
+}
+function variableBacklinks(type,item){
+ const refs=variableReferences(type,item,projectValues(project));
+ if(!refs.size)return '';
+ return `<section class="detail-section variable-links"><h3>Переменные</h3>${[...refs.values()].map(({v,rev})=>{
+  const version=rev?v.history[Number(rev)-1]||v:v;
+  return `<a class="related" href="${variableUrl(project.id,v.id)}">${icon('hash',14)}<span>$${e(v.key)}${rev?' · редакция '+rev:''} · ${version.removed?'удалена':e(version.value.slice(0,100))||'Пусто'}</span>${icon('chevron',13)}</a>`;
+ }).join('')}</section>`;
+}
 function variableUses(p,id){
- const folders=new Set(db.folders.filter(f=>f.project===p.id).map(f=>f.id)),ids=[],questions=[];
- function uses(parts){
-  let found=false;
-  for(const text of parts)variableText(text,projectValues(p),(v,rev)=>{if(v.id===id&&!rev)found=true;});
-  return found;
+ const vars=projectValues(p),links=[],pinned=[],examples=[];
+ for(const {pid,type,item} of reviewObjects(db).values()){
+  if(pid!==p.id||!isActive(item))continue;
+  const refs=variableReferences(type,item,vars);
+  const versions=[...refs.values()].filter(r=>r.v.id===id&&r.rev).map(r=>r.rev);
+  const live=refs.has(id+':');
+  if(!live&&!versions.length)continue;
+  const url=type==='term'?termUrl(pid,item.id):type==='question'?questionHash(pid,item.id):'';
+  const link=url?`<a class="related" href="${e(url)}">${icon(type==='term'?'file':'chat',14)}<span>${reviewTypes[type]} · ${e(item.title)}</span></a>`:linksHtml([item.id]);
+  if(live){
+   links.push(link);
+   if(examples.length<8)examples.push({title:reviewTypes[type]+' · '+labelOf(item),text:refs.get(id+':').text});
+  }
+  if(versions.length)pinned.push(link+'<small>Редакции · '+versions.join(', ')+'</small>');
  }
- for(const item of [...db.tasks,...db.documents,...db.notes,...db.events]){
-  if(!folders.has(item.folder)||!isActive(item))continue;
-  if(uses([item.title,item.body,...(item.blocks||[]).filter(b=>b.kind!=='code').map(b=>b.text)]))ids.push(item.id);
- }
- for(const q of p.questions||[])if(isActive(q)&&uses([q.title,q.body,...q.answers.map(a=>a.text)]))questions.push(q);
- return {count:ids.length+questions.length,html:linksHtml(ids)+questions.map(q=>`<a class="related" href="${e(questionHash(p.id,q.id))}">${e(q.title)}</a>`).join('')};
+ return {examples,count:links.length,html:links.join(''),pinned:pinned.length?`<details><summary>Закреплённые версии · ${pinned.length}</summary><p>Значения останутся прежними при изменении переменной.</p>${pinned.join('')}</details>`:''};
 }
 function variableDetail(id){
  const v=project.variables?.find(x=>x.id===id);if(!v||!variableAllowed('variables.read'))return;
@@ -107,9 +134,12 @@ function variableDetail(id){
  modal('variable-detail','$'+v.key,`<section class="detail-section variable-info">
  <small>${variableKinds[v.kind]} · Редакция ${v.history.length+1}</small><pre>${e(v.value)||'Пустое значение'}</pre>
  <p>${e(v.description)}</p>${names.length?'<p>Прежние ключи работают · '+names.map(k=>'$'+e(k)).join(', ')+'</p>':''}
- <div class="detail-tools">${!v.removed?`<button class="btn" data-token="$${v.key}">Копировать ключ</button>${edit?'<button class="btn primary" id="variable-edit">Изменить</button>':''}`:''}
+ <div class="detail-tools">${!v.removed?impactButton(reviewKey('variable',id,pid)):''}
+ <button class="btn" data-token="${e(new URL(variableUrl(pid,id),location.href).href)}">Ссылка на переменную</button>
+ ${!v.removed?`<button class="btn" data-token="$${v.key}">Копировать ключ</button>${edit?'<button class="btn primary" id="variable-edit">Изменить</button>':''}`:''}
  ${edit&&variableAllowed('item.delete')?`<button class="btn" id="variable-toggle">${v.removed?'Восстановить':'Удалить'}</button>`:''}</div>
  <h3>Зависят от значения · ${uses.count}</h3>${uses.html||'<small>В доступных материалах ссылок нет</small>'}
+ ${uses.pinned}
  <details><summary>История и закрепление версии</summary><p>Скопируйте ссылку на редакцию, чтобы сохранить её значение при следующих изменениях.</p>
  ${[...v.history,v].map((h,i)=>`<article><small>№${i+1} · ${e(person(h.actor).name)} · ${new Date(h.at).toLocaleString('ru-RU')}</small>
  <p>$${e(h.key)} · ${variableKinds[h.kind]} · ${e(h.description)}</p>${h.removed?'Удалена':`<pre>${e(h.value)}</pre><button class="btn" data-token="{{var:${id}:${i+1}}}">Копировать ссылку на редакцию</button>`}</article>`).reverse().join('')}</details></section>`);
@@ -121,28 +151,52 @@ function variableDetail(id){
   if(!v.removed&&!confirm('Удалить $'+v.key+'? В доступных материалах вместо значения появится заполнитель. Затронуто объектов — '+uses.count+'.'))return;
   const b=ev.currentTarget;b.disabled=true;
   const ok=await alter(d=>changeVariable(d,pid,actor,id,v.history.length,{removed:!v.removed}));
-  b.disabled=false;if(ok&&b.isConnected){closeDialog();render();}
+  b.disabled=false;if(ok&&b.isConnected){dismiss();render();}
  };
+}
+function variablePreview(form,v,examples){
+ const panel=form.querySelector('.variable-preview');
+ if(!panel)return;
+ const field=form.elements.value,output=panel.querySelector('div'),vars=projectValues(project);
+ function update(){
+  if(!panel.open)return;
+  if(field.value===v.value){output.textContent='Значение не изменилось.';return;}
+  const proposed={...v,value:field.value,history:[...v.history,v]};
+  const next={ids:new Map(vars.ids),keys:new Map(vars.keys)};
+  next.ids.set(v.id,proposed);
+  for(const [name,item] of vars.keys)if(item.id===v.id)next.keys.set(name,proposed);
+  output.innerHTML=examples.map(({title,text})=>{
+   const before=variableText(text,vars),after=variableText(text,next);
+   let pos=0;
+   while(pos<before.length&&before[pos]===after[pos])pos++;
+   const excerpt=s=>(pos>55?'…':'')+s.slice(Math.max(0,pos-55),pos+110)+(s.length>pos+110?'…':'');
+   return `<article><small>${e(title)}</small><del>${e(excerpt(before))||'Пусто'}</del><ins>${e(excerpt(after))||'Пусто'}</ins></article>`;
+  }).join('');
+ }
+ panel.ontoggle=update;field.addEventListener('input',update);
 }
 function variableEditor(id='',sample=''){
  const v=project.variables?.find(x=>x.id===id),pid=project.id,actor=currentUser;
  if(id&&(!v||v.removed)||!variableAllowed('variables.edit')||!variableAllowed('variables.read')||!id&&!variableAllowed('item.create'))return notify('Переменная недоступна');
  const kind=sample==='uiFont'?'font':sample==='githubUrl'?'url':'text';
+ const uses=v&&variableUses(project,id);
  const initial=sample==='pName'?project.title:sample==='uiFont'?'Inter':'';
  modal('variable-editor',id?'Изменить переменную':'Новая переменная',`<form id="variable-form">
  <label>Ключ без $<input name="key" maxlength="80" required placeholder="pName" autocapitalize="off" spellcheck="false" value="${e(v?.key||sample)}"></label>
  ${select('kind','Тип',Object.entries(variableKinds),v?.kind||kind)}
  <label>Значение<textarea name="value" maxlength="8000">${e(v?.value??initial)}</textarea><small id="variable-hint"></small></label>
  <label>Описание<input name="description" maxlength="1000" value="${e(v?.description||'')}"></label>
- <small>${v?'Зависят от значения — '+variableUses(project,id).count+'. ':''}Значения и история видны участникам с правом чтения. Не храните здесь пароли и токены.</small>
+ ${uses?.count?`<details class="variable-preview"><summary>Как изменится текст · ${uses.examples.length} из ${uses.count}</summary><div></div></details>`:''}
+ <small>${v?'Зависят от значения — '+uses.count+'. ':''}Значения и история видны участникам с правом чтения. Не храните здесь пароли и токены.</small>
  <button class="btn primary">Сохранить</button></form>`);
  const form=$('#variable-form'),type=form.elements.kind;
  type.onchange=()=>$('#variable-hint').textContent=({boolean:'true или false',number:'Например, 3.14',date:'ГГГГ-ММ-ДД',url:'https:// или http://',color:'#RGB, #RRGGBB или #RRGGBBAA',font:variableFonts.join(', '),text:'Одна строка'})[type.value]||'';
  bindDraft(form,['variable',id]);type.onchange();
+ if(uses?.count)variablePreview(form,v,uses.examples);
  form.onsubmit=async ev=>{
   ev.preventDefault();if(form.dataset.busy)return;
   const data=Object.fromEntries(new FormData(form));data.key=data.key.trim();form.dataset.busy='1';
   const ok=await alter(d=>changeVariable(d,pid,actor,id,v?.history.length,data));
-  delete form.dataset.busy;if(ok&&form.isConnected){closeDialog();render();}
+  delete form.dataset.busy;if(ok&&form.isConnected){dismiss();render();}
  };
 }

@@ -10,7 +10,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  page.on('pageerror',err=>console.error(err.message));
  const click=key=>page.click(`[data-rp="${key}"]`),wait=sel=>page.waitForSelector(sel);
  await page.click('.module-settings');await page.check('[name=module_reports]');await page.click('#modules-form button.primary');
- await page.click('.tab[data-view=reports]');await click('forms');await click('bug');await click('preview');await wait('#rp-preview h3');
+ await page.click('.section-menu:nth-child(2)>summary');await page.click('.section-folder[open] [data-view=reports]');await click('forms');await click('bug');await click('preview');await wait('#rp-preview h3');
  await click('publish');await wait('[data-rp=fill]');
  await click('design');await page.fill('#report-form [name=title]','Survey');
  await page.fill('#rp-fields [name=label]','Value');await page.selectOption('#rp-fields [name=kind]','number');await page.check('#rp-fields [name=required]');

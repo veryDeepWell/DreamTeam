@@ -1,5 +1,5 @@
 'use strict';
-const impactTypes={...reviewTypes,node:'Вершина графа',report:'Отчёт'};
+const impactTypes={...reviewTypes,variable:'Переменная',node:'Вершина графа',report:'Отчёт'};
 function impactUrl(pid,key=''){return '#/'+pid+'?impact='+encodeURIComponent(key);}
 function impactButton(key=''){
  return `<button class="btn" type="button" data-impact-start="${e(key)}">${icon('graph',15)}Последствия</button>`;
@@ -22,6 +22,7 @@ function impactOpen(r){
  if(type==='report')return goPage(rpUrl(db.folders.find(f=>f.id===t.folder),t.id));
  if(type==='question')return goPage(questionHash(pid,t.id,'',true));
  if(type==='decision')return decisionGo(pid,t.id);
+ if(type==='variable')return variableGo(pid,t.id);
  if(type==='term')return termGo(pid,t.id);
  if(type==='risk'||type==='assumption')return assessmentGo(pid,t.id);
  openObject(t.id);
@@ -61,7 +62,7 @@ function initImpactPage(){
    ${select('depth','Глубина обхода',[['1','Только прямые связи'],['2','2 шага'],['3','3 шага'],['4','4 шага'],['5','5 шагов']],'3')}
    <label>Выводы и причины исключений<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
   </form></details>
-  <details class="impact-help"><summary>Как считается влияние</summary><p>Если А зависит от Б, изменение Б затронет А. Поток данных идёт от отправителя к получателю. Встраивание, использование термина и решение по вопросу тоже задают направление. Ссылки без указанного смысла показаны отдельно. Общие теги не учитываются.</p>
+  <details class="impact-help"><summary>Как считается влияние</summary><p>Если А зависит от Б, изменение Б затронет А. Поток данных идёт от отправителя к получателю. Переменная влияет на материалы с текущим значением. Закреплённые редакции пропускаются. Встраивание, использование термина и решение по вопросу тоже задают направление. Ссылки без указанного смысла показаны отдельно. Общие теги не учитываются.</p>
   <p>Проверяются доступные активные объекты этого проекта. Для блока учитываются ссылки на него и на документ целиком. Показывается кратчайший известный путь. Текст изменения служит пояснением для команды.</p></details>
  </div><div class="impact-main">
  <div class="impact-stats"></div>

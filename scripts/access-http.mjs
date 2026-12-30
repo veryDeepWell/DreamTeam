@@ -2,33 +2,55 @@ import {Buffer as accessBuffer} from 'node:buffer';
 import {gzipSync as zipPart,gunzipSync as unzipPart} from 'node:zlib';
 import {createHash as accessHash} from 'node:crypto';
 const accessDigest=s=>accessHash('sha256').update(s).digest('hex');
-async function accessLoad(rpc,revision){
- const head=await rpc('head');
+// Only compressed, verified storage parts are reused. The gateway must
+// authorize a fresh head before any cache lookup, never a client manifest.
+const accessPartCache=new Map();
+let accessPartBytes=0;
+function accessRemember(key,text){
+ if(accessPartCache.has(key))return;
+ accessPartCache.set(key,text);accessPartBytes+=text.length;
+ while(accessPartBytes>8*1024*1024){
+  const first=accessPartCache.keys().next().value;
+  accessPartBytes-=accessPartCache.get(first).length;accessPartCache.delete(first);
+ }
+}
+async function accessLoad(rpc,revision,current,space){
+ const head=current||await rpc('head');
  if(head.revision!==revision)throw Error('DT_CONFLICT');
  const bytes=[];
  let size=0;
- for(let i=0;i<head.parts.length;i+=3){
-  const keys=head.parts.slice(i,i+3),parts=await rpc('read',{keys});
+ const cached=new Map(),missing=[];
+ for(const key of new Set(head.parts)){
+  if(space&&accessPartCache.has(space+':'+key))cached.set(key,accessPartCache.get(space+':'+key));
+  else missing.push(key);
+ }
+ for(let i=0;i<missing.length;i+=3){
+  const keys=missing.slice(i,i+3),parts=await rpc('read',{keys});
   for(const key of keys){
    const text=parts[key];
    if(!text||accessDigest(text)!==key)throw Error('DT_CONFLICT');
-   const part=unzipPart(accessBuffer.from(text,'base64'),{maxOutputLength:393216});
+   if(space)accessRemember(space+':'+key,text);
+   cached.set(key,text);
+  }
+ }
+ for(const key of head.parts){
+   const part=unzipPart(accessBuffer.from(cached.get(key),'base64'),{maxOutputLength:393216});
    size+=part.length;
    if(size>40*1024*1024)throw Error('DT_SIZE');
    bytes.push(part);
-  }
  }
  return {head,db:JSON.parse(accessBuffer.concat(bytes).toString('utf8'))};
 }
-async function accessPublish(db,head,rpc){
+async function accessPublish(db,head,rpc,space){
  const keys=[],known=new Set(head.parts);
  let pending={},size=0;
  for(const [k,v] of [...Object.entries(db),[null,null]]){
   const bytes=accessBuffer.from(k===null?'}':(keys.length?',':'{')+JSON.stringify(k)+':'+JSON.stringify(v));
   size+=bytes.length;
   if(size>40*1024*1024)throw Error('DT_SIZE');
-  for(let offset=0;offset<bytes.length;offset+=393216){
-   const text=zipPart(bytes.subarray(offset,offset+393216)).toString('base64'),key=accessDigest(text);
+  for(const piece of syncParts.split(bytes,true)){
+   const text=zipPart(piece).toString('base64'),key=accessDigest(text);
+   if(space)accessRemember(space+':'+key,text);
    keys.push(key);
    if(!known.has(key))pending[key]=text;
    if(Object.keys(pending).length===3){await rpc('put',{expected:head.revision,chunks:pending});pending={};}
@@ -53,7 +75,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
   if(actor===space&&ctx.version&&['codex-list','codex-issue'].includes(action)){
    const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
    const head=await rpc('head');
-   const {db}=await accessLoad(rpc,head.revision);
+   const {db}=await accessLoad(rpc,head.revision,head,space);
    for(const p of db.projects.filter(isActive))if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space});
   }else if(actor===space&&ctx.version&&!all.some(r=>r.id===input.project)){
    all.push({...DTAccess.defaults(input.project),ownerId:space});
@@ -64,7 +86,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  if(actor===space&&ctx.guarded&&['settings','mine','view','write','mcp','save'].includes(action)){
   const rpc=(op,args={})=>call(op,{epoch:ctx.version,...args});
   const head=await rpc('head');
-  loaded=await accessLoad(rpc,head.revision);const {db}=loaded;
+  loaded=await accessLoad(rpc,head.revision,head,space);const {db}=loaded;
   for(const p of db.projects)if(!all.some(r=>r.id===p.id))all.push({...DTAccess.defaults(p.id),ownerId:space,createdBy:space});
  }
  if(action==='settings'){
@@ -75,7 +97,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
  if(action==='shared'&&ctx.version){
   const read=(op,args={})=>call(op,{epoch:ctx.version,...args});
   const head=await read('head');
-  const {db}=await accessLoad(read,head.revision);
+  const {db}=await accessLoad(read,head.revision,head,space);
   const doc=db.documents.find(d=>d.id===input.id&&!d.deletedAt&&!d.archivedAt);
   if(!doc)throw Error('DT_DENIED');
   const view=DTAccess.projectView(db,all,actor);
@@ -90,7 +112,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
   return rpc('audit',{policy:{project:input.project}});
  }
  if(action==='create'&&ctx.guarded&&actor===space){
-  const {db,head}=await accessLoad(rpc,revision);
+  const {db,head}=await accessLoad(rpc,revision,null,space);
   const {title,description,firstFolder,tone}=input;
   if(typeof title!=='string'||!title.trim()||title.length>200||typeof firstFolder!=='string'||!firstFolder.trim()||firstFolder.length>200||typeof description!=='string'||description.length>10000)throw Error('DT_INVALID');
   const id=crypto.randomUUID();
@@ -98,7 +120,7 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
   db.folders.push({id:crypto.randomUUID(),title:firstFolder,project:id,sprint:'Канбан'});
   const normalized=unpackWorkspace(packWorkspace(db));
   if(!validModel(normalized))throw Error('DT_INVALID');
-  await accessPublish(normalized,head,rpc);
+  await accessPublish(normalized,head,rpc,space);
   return {id};
  }
  if(['offer','accept','cancel'].includes(action)){
@@ -128,9 +150,12 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
   return rpc('save',{policy});
  }
  const policy=DTAccess.personal(all,actor);
- if(version&&action==='mine')return policy.map(p=>({...p,tags:p.tags?.filter(t=>DTAccess.can(p,actor,'tag.access',['tag:'+t.id]))}));
+ if(version&&action==='mine'){
+  const mine=policy.map(p=>({...p,tags:p.tags?.filter(t=>DTAccess.can(p,actor,'tag.access',['tag:'+t.id]))}));
+  return input.transfer===1?{transfer:1,policy:mine}:mine;
+ }
  if(!version||!['view','write','guest','mcp'].includes(action))throw Error('DT_DENIED');
- const {db,head}=loaded||await accessLoad(rpc,revision);
+ const {db,head}=loaded||await accessLoad(rpc,revision,null,space);
  if(head.revision!==revision)throw Error('DT_CONFLICT');
  if(action==='guest')return DTAccess.guestDocs(db,all,actor);
  const view=DTAccess.projectView(db,action==='mcp'?policy.filter(p=>DTAccess.can(p,actor,'project.mcp')):policy,actor);
@@ -145,14 +170,30 @@ async function accessAction(actor,input,call,fresh=false,credential=null){
   view.teamName='Общие документы';
   delete view.settings;
  }
- if(action==='view')return {model:view};
- const next=input.model;
+ // Never diff, or resolve client-provided hashes, against the unfiltered DB.
+ if(action==='view'){
+  if(input.transfer===1&&Array.isArray(input.known)){
+   const current=await syncParts.index(view,accessDigest);
+   return {transfer:1,patch:syncParts.compact(current,input.known)};
+  }
+  return {model:view};
+ }
+ let next=input.model;
+ if(input.transfer===1){
+  const base=await syncParts.index(view,accessDigest);
+  try{next=await syncParts.apply(base,input.patch,accessDigest);}
+  catch(err){
+   if(err.message!=='DT_BASE_MISS')throw err;
+   const supplied=new Set(input.patch.parts.map(([key])=>key));
+   return {missing:[...new Set(input.patch.keys)].filter(key=>!supplied.has(key)&&!base.chunks.has(key))};
+  }
+ }
  if(!validModel(next)||next.version!==2)throw Error('DT_INVALID');
  if(DTAccess.check(view,next,policy,actor,ctx.profile,actor===space).length)throw Error('DT_DENIED');
  DTAccess.checkMoves(view,next,all,Object.keys(accounts));
  const merged=DTAccess.merge(db,view,next);
  if(!validModel(merged))throw Error('DT_INVALID');
- return accessPublish(merged,head,rpc);
+ return accessPublish(merged,head,rpc,space);
 }
 async function accessRequest(req){
  const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
@@ -201,7 +242,7 @@ async function accessRequest(req){
   };
   return reply(await accessAction(actor,input,call,fresh,credential));
  }catch(err){
-  const code=['DT_CONFLICT','DT_SIZE','DT_INVALID'].includes(err.message)?err.message:'DT_DENIED';
+  const code=['DT_CONFLICT','DT_SIZE','DT_INVALID','DT_BASE_MISS'].includes(err.message)?err.message:'DT_DENIED';
   return reply({code},code==='DT_CONFLICT'?409:403);
  }
 }

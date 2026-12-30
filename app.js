@@ -93,7 +93,7 @@ function closeDialog(){closeFileViewer();if(dlg.open)dlg.close();dialogKind='';i
 function dismiss(){
  if(objectId&&['fields','field-form'].includes(dialogKind)){detail(objectId);return;}
  if(view==='project'&&location.hash.includes('?assessment='))history.replaceState(null,'','#/'+project.id);
- if(Object.hasOwn(projectToolLabels,view)&&/[?](term|assessment|decision|question)=/.test(location.hash)){
+ if(Object.hasOwn(projectToolLabels,view)&&/[?](term|variable|assessment|decision|question)=/.test(location.hash)){
   const hash='#/'+project.id+'/'+(folder?.id||'@')+'/'+view;
   history.replaceState(null,'',hash);
  }
@@ -110,7 +110,7 @@ function modal(kind,title,content,wide=false){
  const body=dlg.querySelector('.dialog-body');
  queueMicrotask(()=>{if(dlg.open&&body.isConnected)bindDialogDrafts(body);});
 }
-function paintRoute(){closeDialog();readRoute();render();if(openAssessmentRoute()||openDecisionRoute()||openTermRoute()||openQuestionRoute())return;if(objectId){if(view==='canvas')canvasFocusFrame(objectId);detail(objectId);}else if(project&&location.hash.split('?')[0].split('/')[4])modal('missing-object','Объект недоступен','<p class="muted">Объект удалён окончательно или отсутствует в этой копии пространства.</p>');const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}
+function paintRoute(){closeDialog();readRoute();render();if(openAssessmentRoute()||openDecisionRoute()||openTermRoute()||openVariableRoute()||openQuestionRoute())return;if(objectId){if(view==='canvas')canvasFocusFrame(objectId);detail(objectId);}else if(project&&location.hash.split('?')[0].split('/')[4])modal('missing-object','Объект недоступен','<p class="muted">Объект удалён окончательно или отсутствует в этой копии пространства.</p>');const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}
 function localStatus(){return damaged?'Ошибка хранилища':'Локальная БД';}
 function navButton(v,name=moduleNames[v],tree=false){return `<button class="nav-item ${v===view?'selected':''} ${tree?'tree-item':''}" data-act="nav" data-view="${v}" ${v===view?'aria-current="page"':''}>${icon(viewIcons[v],16)}<span>${e(name)}</span>${v==='mine'?`<small>${db.tasks.filter(t=>isActive(t)&&t.owner===currentUser&&t.folder===folder.id).length}</small>`:''}</button>`;}
 function sidebar(){
@@ -138,13 +138,48 @@ function cloudEntry(first=false){
  if(syncLink)return first?'':'<button class="btn inbox-open" data-inbox title="Приглашения" aria-label="Приглашения">'+icon('bell',16)+'<span data-inbox-count>'+(inboxCount||'')+'</span></button><button class="btn" data-cloud-open>Настройки</button>';
  return '<button type="button" class="btn primary" data-login-open>'+(first?'Войти и открыть проекты':'Войти в облако')+'</button>';
 }
+function sectionNavigation(isTool){
+ const current=view==='mine'?'kanban':view;
+ const title=isTool?projectToolLabels[view]:moduleNames[view];
+ const tools=Object.entries(projectToolLabels).map(([key,name])=>
+  `<button data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}${name}</button>`).join('');
+ const folders=folderTreeRows(db,project.id).map(({folder:f})=>{
+  const here=f.id===folder?.id;
+  return `<details class="section-folder" ${here?'open':''}>
+   <summary>${icon('folder',16)}<span>${e(folderPathLabel(db,f.id))}</span>${icon('down',14)}</summary>
+   ${visibleModules(f).map(key=>`<button data-home-folder="${f.id}" data-view="${key}" ${here&&current===key?'aria-current="page"':''}>${icon(viewIcons[key],16)}${moduleNames[key]}</button>`).join('')}
+  </details>`;
+ }).join('');
+ const menu=(name,body)=>`<details class="section-menu" name="project-sections">
+  <summary>${icon('burger',17)}${name}${icon('down',13)}</summary>
+  <div class="section-dropdown">${body}</div></details>`;
+ return `<nav class="tabs section-nav" aria-label="Разделы проекта">
+  ${menu('Общие инструменты',tools)}
+  ${menu('Папки',folders||'<p class="muted">Папок пока нет</p>')}
+  <span class="section-current" aria-current="page">${icon(isTool?projectToolIcons[view]:viewIcons[view],17)}<span>${e(title)}</span></span>
+  ${btn('directory','grid','Все разделы','directory-open')}
+  ${folder?btn('modules','edit','Настроить','module-settings'):''}
+ </nav>`;
+}
+function closeSectionMenus(ev){
+ for(const menu of document.querySelectorAll('.section-menu[open]')){
+  if(menu.contains(ev.target)&&(ev.type!=='click'||!ev.target.closest('button')))continue;
+  menu.open=false;
+ }
+}
+document.addEventListener('click',closeSectionMenus,true);
+document.addEventListener('focusin',closeSectionMenus);
+document.addEventListener('keydown',ev=>{
+ if(ev.key!=='Escape')return;
+ const menu=document.querySelector('.section-menu[open]');
+ if(menu){ev.preventDefault();ev.stopImmediatePropagation();menu.open=false;menu.querySelector('summary').focus();}
+},true);
 function projectHeader(){
  const personal=view==='person',home=view==='project',isTool=Object.hasOwn(projectToolLabels,view);
  const back=folder||isTool?`<span class="mobile-sections">${icon('back',19)}Разделы</span>`:'';
  const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${back}<span>${e(project.title)}</span></button>`;
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
- const directory=btn('directory','grid','Все разделы','directory-open');
- const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${directory}${btn('modules','edit','Настроить','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div>${directory}</nav>`:'';
+ const tabs=folder||isTool?sectionNavigation(isTool):'';
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}<button class="tool draft-shortcut" data-act="draft-center" aria-label="Мои черновики" title="Мои черновики">${icon('edit',16)}<small data-draft-count>${draftItems().length||''}</small></button>${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
@@ -175,8 +210,6 @@ function render(){
  $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
  if(Object.hasOwn(projectToolLabels,view))renderToolPage();
  if($('#impact-page'))initImpactPage();
- const tabs=$('.tabs-scroll'),activeTab=tabs?.querySelector('.tab.active');
- if(activeTab&&activeTab.offsetLeft+activeTab.offsetWidth>tabs.clientWidth)tabs.scrollLeft=activeTab.offsetLeft-(tabs.clientWidth-activeTab.offsetWidth)/2;
  const position=viewScroll.get(renderedView);
  if(position){$('#content').scrollTop=position.top;$('#content').scrollLeft=position.left;}
  $('.side-scroll').scrollTop=sidebarScroll;
@@ -277,7 +310,7 @@ function detail(id){
  const back=[];for(const key of Object.values(collections))for(const x of db[key])if(!x.deletedAt&&x.id!==id&&objectLinks(db,x).includes(id))back.push(x.id);
  content+=`<div class="detail-tools">${reviewWatchButton(reviewKey(type,t.id))}${navigationPinButton({kind:'object',id:t.id})}${fieldsButton()}${type==='task'&&isActive(t)?'<button type="button" class="btn" data-board-act="copy" '+did(id)+'>Копировать</button>':''}${isActive(t)&&(type!=='message'||t.owner===currentUser)?btn('edit','edit',type==='event'&&t.recurrence?'Изменить серию':'Изменить','',did(id)):''}${btn('copylink','link','Скопировать ссылку','',did(id))}${lifeObjectTools(id)}</div>`;
  if(type==='task'&&hasField(type,'checks'))content+=`<section class="detail-section"><h3>Чек-лист</h3>${t.checks.map((c,i)=>`<label class="check"><input type="checkbox" data-act="check" ${did(id)} data-index="${i}" ${c.done?'checked':''}>${e(c.text)}</label>`).join('')}<form class="inline-form" data-extra="check" ${did(id)}><input name="text" required maxlength="250" aria-label="Новый пункт" placeholder="Новый пункт"><button class="btn">${icon('plus',14)}</button></form></section>`;
- content+=reportContext(t)+assessmentBacklinks(t)+decisionBacklinks(t)+termBacklinks(t)+questionBacklinks(t)+`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
+ content+=variableBacklinks(type,t)+reportContext(t)+assessmentBacklinks(t)+decisionBacklinks(t)+termBacklinks(t)+questionBacklinks(t)+`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
  if(type==='task'&&hasField(type,'comments'))content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${e(person(c.owner).name)}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
  modal('detail',type==='file'?t.title:variableTextFor(type==='event'&&eventOccurrence?calendarOccurrence(t,eventOccurrence)?.title||t.title:t.title||'Сообщение',t.folder),content,type==='file'||type==='document'||type==='event');
  if(type==='file'){mountFileViewer(t,fileVersionId);if(!fileVersionId||fileVersionId===fileSnapshot(t).id){$('#file-preview').insertAdjacentHTML('beforeend',(isActive(t)&&editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'')+(/\.md$/i.test(t.title)&&typeof t.base64==='string'?`<button class="btn" data-doc-act="from-file" ${did(t.id)}>Создать документ из Markdown</button>`:''));}}

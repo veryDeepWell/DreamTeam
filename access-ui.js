@@ -1,5 +1,5 @@
 'use strict';
-let accessMine=[];
+let accessMine=[],accessIncremental=false;
 async function accessCall(link,action,args={}){
  const {data:{session}}=await cloudClient().getSession();
  if(!session||session.user.id!==link.user)throw Error('Повторите вход.');
@@ -16,8 +16,34 @@ async function accessCall(link,action,args={}){
  }
  return response.json();
 }
-async function accessRead(link,head){
- const {model}=await accessCall(link,'view',{revision:head.revision});
+async function accessWrite(link,revision,remote,model){
+ if(!accessIncremental)return accessCall(link,'write',{revision,model});
+ const current=await syncParts.index(model,cloudHash);
+ const base=await syncParts.index(remote,cloudHash);
+ const patch=syncParts.diff(current,[...base.chunks.keys()]);
+ const send=()=>accessCall(link,'write',{revision,transfer:1,patch});
+ let result=await send();
+ if(result?.missing){
+  const missing=new Set(result.missing);
+  patch.parts=[...current.chunks].filter(([key])=>missing.has(key)||!base.chunks.has(key));
+  result=await send();
+ }
+ if(result!==revision+1)throw Error('Не удалось подтвердить новую редакцию. Повторите синхронизацию.');
+ return result;
+}
+async function accessRead(link,head,prior){
+ const base=prior&&accessIncremental?await syncParts.index(prior,cloudHash):null;
+ const known=base&&[...base.chunks.keys()];
+ const result=await accessCall(link,'view',{revision:head.revision,...(base?{transfer:1,known}:{})});
+ let model=result.model;
+ if(base&&result.transfer===1){
+  try{model=await syncParts.apply(base,syncParts.expand(result.patch,known),cloudHash);}
+  catch(err){
+   if(!['DT_BASE_MISS','DT_INVALID'].includes(err.message))throw err;
+   // Refetch the same authorized revision, never replace local edits on failure.
+   ({model}=await accessCall(link,'view',{revision:head.revision}));
+  }
+ }
  if(!validModel(model))throw Error('Не удалось открыть доступные проекты. Проверьте связи между проектами.');
  return model;
 }

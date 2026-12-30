@@ -13,7 +13,7 @@ function toolRecordUrl(key,pid,url){
 function readHomeRoute(p,f,v,id,query){
  if(id)return false;
  const params=new URLSearchParams(query);
- const detail=params.has('question')?'questions':params.has('term')?'glossary':params.has('decision')?'decisions':params.has('assessment')?'assessments':'';
+ const detail=params.has('variable')?'variables':params.has('question')?'questions':params.has('term')?'glossary':params.has('decision')?'decisions':params.has('assessment')?'assessments':'';
  if(p==='@person'||!p){
   view='person';profilePageId=person(f&&activeProfile(f)?f:currentUser).id;folder=null;objectId='';return true;
  }

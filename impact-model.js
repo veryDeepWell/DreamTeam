@@ -1,5 +1,28 @@
 'use strict';
 
+// Keep direct backlinks and transitive analysis on the same set of editable fields.
+function variableReferences(type,t,lookup){
+ const refs=new Map();
+ if(!lookup.ids.size)return refs;
+ function scan(text){
+  if(typeof text!=='string')return;
+  variableText(text,lookup,(v,rev)=>{
+   if(rev&&(!v.history[Number(rev)-1]&&Number(rev)!==v.history.length+1))return;
+   refs.set(v.id+':'+(rev||''),{v,rev,text});
+  });
+ }
+ if(type==='term'){scan(t.definition);scan(t.body);}
+ if(type==='question'){scan(t.title);scan(t.body);for(const a of t.answers||[])scan(a.text);}
+ if(['task','note','event'].includes(type)){scan(t.title);scan(t.body);}
+ if(type==='message')scan(t.body?.replace(/@\[[^\]\n]+\]\([-\w]+\)/g,' '));
+ if(type==='document'){
+  scan(t.title);
+  for(const block of t.blocks||[])if(block.kind!=='code')
+   scan(block.text?.replace(/!?\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^\s)]+\)/g,' '));
+ }
+ return refs;
+}
+
 // Edges point from the changed object to the object that needs review.
 // Plain links are kept outside the traversable graph.
 function impactIndex(d,pid){
@@ -13,6 +36,11 @@ function impactIndex(d,pid){
    version:item.revision||item.fileRevision||item.contentRevision||item.rev||
     (['question','decision','risk','assumption','term'].includes(type)?item.history?.length:0)||null});
   if(Object.hasOwn(collections,type))plain.set(item.id,key);
+ }
+ const vars=variableLookup(d.projects.find(p=>p.id===pid));
+ for(const item of vars.ids.values())if(!item.removed){
+  const key=reviewKey('variable',item.id,pid);
+  records.set(key,{type:'variable',key,item,pid,title:'$'+item.key,version:item.history.length+1});
  }
  for(const r of reviewObjects(d).values())add(r);
  for(const f of folders){
@@ -39,6 +67,9 @@ function impactIndex(d,pid){
   }
  }
  for(const {key,item:t,type} of records.values()){
+  for(const {v,rev} of variableReferences(type,t,vars).values()){
+   if(!rev)depends(reviewKey('variable',v.id,pid),key,'использует $'+v.key);
+  }
   for(const id of t.links||[])relate(key,plain.get(id),'связанные объекты');
   if(type==='decision'){
    if(t.question)depends(reviewKey('question',t.question,pid),key,'основано на вопросе');
