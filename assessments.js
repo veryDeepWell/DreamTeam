@@ -133,6 +133,23 @@ function assessmentEditor(action,id){
   paintPin();
  };
  paint();paintPin();
+ const extra={
+  pin:{read:()=>pin,write:value=>{pin=value;paintPin();}}
+ };
+ if(kind==='assumption')extra.steps={
+  read:()=>Array.from(form.querySelectorAll('[data-step]'),row=>({
+   id:row.dataset.step,
+   ...Object.fromEntries(['action','expected','note','attachment'].map(k=>[k,row.querySelector('[name='+k+']').value])),
+   files:Array.from(row.querySelectorAll('[data-ref]:checked'),x=>({fileId:x.dataset.ref,versionId:x.dataset.ver}))
+  })),
+  write:steps=>{
+   const box=form.querySelector('#qa-steps');
+   box.innerHTML=steps.map(qaStep).join('');
+   if(steps.length)box.closest('details').open=true;
+  }
+ };
+ bindDraft(form,['assessment',action,id],linked,()=>{paint();paintPin();updateKind();},extra);
+ updateKind();
  form.onsubmit=async ev=>{
   ev.preventDefault();if(form.dataset.busy)return;
   const data={kind:kindNow(),links:[...linked],pin,rating:null};
@@ -140,7 +157,7 @@ function assessmentEditor(action,id){
   if(kind==='assumption'){data.mode=els.mode.value;data.spec=qaRead(form);}
   if(action==='flag'&&!linked.has(id)){notify('Оставьте связь с исходным объектом.');return;}
   if(data.kind==='risk')data.rating=changed&&!els.rescore.checked?r.rating:{scales,probability:Number(els.probability.value),impact:Number(els.impact.value)};
-  form.dataset.busy='1';let saved;
+  form.dataset.busy='1';let saved;const ticket=form.draftTicket();
   const added=[];
   try{
    if(data.spec){
@@ -149,7 +166,7 @@ function assessmentEditor(action,id){
     for(const [i,s] of data.spec.steps.entries())s.files=await qaReadFiles(steps[i],added,actor);
    }
   }catch(err){delete form.dataset.busy;notify(err.message);return;}
-  const ok=await alter(d=>{qaStoreFiles(d,target.project,added);saved=saveAssessment(d,target,actor,data,r?.id,r?.history.length);});
+  const ok=await alter(d=>{qaStoreFiles(d,target.project,added);saved=saveAssessment(d,target,actor,data,r?.id,r?.history.length);},false,false,ticket);
   delete form.dataset.busy;
   if(ok&&form.isConnected&&dlg.open){render();assessmentGo(target.project,saved.id);}
  };

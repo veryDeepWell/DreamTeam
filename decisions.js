@@ -69,6 +69,7 @@ function decisionEditor(action,id){
   list.innerHTML=matches.slice(0,selected.size+50).map(([key,name])=>`<label class="check"><input type="checkbox" value="${key}" ${selected.has(key)?'checked':''} ${source.object===key?'disabled':''}>${e(name)}</label>`).join('')+(matches.length>selected.size+50?'Уточните поиск для остальных объектов':'');
  }
  search.oninput=paint;list.onchange=({target:x})=>x.checked?selected.add(x.value):selected.delete(x.value);paint();
+ bindDraft(form,['decision',action,id],selected,paint);
  form.onsubmit=async ev=>{
   ev.preventDefault();if(form.dataset.busy)return;
   const data=new FormData(form),fields={members:data.getAll('member'),links:items.map(x=>x[0]).filter(key=>selected.has(key))};
@@ -101,6 +102,7 @@ function openDecisionRoute(){
  ${state==='accepted'?decisionButton('replace','Предложить замену',id):''}
  ${['accepted','proposed'].includes(state)?'<details><summary>Отменить решение</summary><form id="decision-cancel"><label>Причина отмены<textarea name="note" required maxlength="1000"></textarea></label><button class="btn">Подтвердить отмену</button></form></details>':''}</section>`,true);
  const card=$('#decision-state');
+ bindDraft($('#decision-cancel'),['decision-cancel',id]);
  async function transition(to,note){
   if(card.dataset.busy)return;
   card.dataset.busy='1';

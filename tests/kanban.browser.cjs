@@ -56,6 +56,9 @@ const server = http.createServer((req,res)=>{
   await page.locator('.lane').last().locator('.lane-add').click();
   assert.equal(await page.locator('#editor [name="stage"]').inputValue(),customId);
   await page.locator('#editor [name="title"]').fill('Задача в новом столбце');
+  await page.keyboard.press('Escape');
+  await page.locator('.lane').last().locator('.lane-add').click();
+  assert.equal(await page.inputValue('#editor [name="title"]'),'Задача в новом столбце');
   await page.locator('#editor button[type="submit"]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.task').length===91);
   assert.equal(await page.locator(`[data-lane="${customId}"] .task`).count(),1);
@@ -99,7 +102,8 @@ const server = http.createServer((req,res)=>{
   assert.deepEqual(await scroll(),historyPosition,'Вперёд сохраняет прокрутку');
   await page.keyboard.press('Escape');
 
-  await page.locator('[data-act="nav"][data-view="mine"]').click();
+  await page.locator('.brand[data-act="person-home"]').click();
+  await page.locator('[data-home-folder="board"][data-view="mine"]').click();
   await page.waitForURL('**/mine');
   const mineId=await visibleCard(), minePosition=await scroll();
   assert.ok(mineId);

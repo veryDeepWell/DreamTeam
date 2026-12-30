@@ -13,7 +13,8 @@ function questionSidebar(){
  return `<button class="nav-item" data-qa="list">${icon('chat',16)}<span>Вопросы</span>${count?`<small>${count}</small>`:''}</button>`;
 }
 function questionRows(rows){
- return rows.map(q=>`<button class="result" data-qa="show" data-q="${q.id}"><span><b>${questionUnread(q)?'● ':''}${e(q.title)}</b><small>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · Ответов ${q.answers.length}${q.due?' · до '+q.due:''}</small></span></button>`).join('');
+ const drafts=draftKeys();
+ return rows.map(q=>`<button class="result" data-qa="show" data-q="${q.id}"><span><b>${questionUnread(q)?'● ':''}${e(q.title)}</b><small><span data-draft-marker ${drafts.has(draftKey('question-reply',q.id))?'':'hidden'}>✎ Черновик · </span>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · Ответов ${q.answers.length}${q.due?' · до '+q.due:''}</small></span></button>`).join('');
 }
 function questionBacklinks(t){
  const rows=db.projects.flatMap(p=>(p.questions||[]).filter(q=>q.links.includes(t.id)).map(q=>`<div data-qp="${p.id}">${questionRows([q])}</div>`)).join('');
@@ -23,14 +24,13 @@ function questionOptions(){
  return [['project','По проекту'],['team','Вся команда'],...db.people.filter(p=>activeProfile(p.id)).map(p=>['@'+p.id,p.name])];
 }
 // Keep searches in the current tab, separate from the shared project and persistent sort order.
-const questionFilters=new Map();
 function questionList(){
  const rows=project.questions||[],people=db.people.map(p=>[p.id,p.name]);
  const orderKey=['dt.questionOrder',syncLink?.owner||db.settings?.navigationScopeId||'local',project.id,currentUser].join('.');
  let order='reverse';
  try{if(localStorage.getItem(orderKey)==='direct')order='direct';}catch{}
  const links=[...new Set(rows.flatMap(q=>q.links))].map(id=>[id,questionLabel(id)]);
- mountTool(`<div class="detail-tools"><button class="btn primary" data-qa="new">Задать вопрос</button><button type="button" class="btn" data-clear-questions hidden>Сбросить фильтры</button></div>
+ mountTool(`<div class="detail-tools"><button class="btn primary" data-qa="new">${readDraft(draftKey('question-create',''))?'Продолжить вопрос':'Задать вопрос'}</button><button type="button" class="btn" data-clear-questions hidden>Сбросить фильтры</button></div>
  <div class="qa-filters"><label>Поиск<input name="query" type="search" placeholder="Вопрос или ответ"></label>
  ${select('status','Статус',[['','Все активные'],...['Открыт','Есть ответ','Решён','Архив'].map(x=>[x,x])],'')}
  ${select('target','Адресат',[['','Все'],['mine','Мне'],...questionOptions()],'')}
@@ -40,7 +40,7 @@ function questionList(){
  const filters=$('#tool-page .qa-filters');
  const clear=$('#tool-page [data-clear-questions]');
  const fields=Array.from(filters.querySelectorAll('input,select:not([name=order])'));
- const saved=questionFilters.get(orderKey);
+ const filterKey=draftKey('question-filters'),saved=readDraft(filterKey);
  for(const field of fields){
   field.value=saved?.[field.name]||'';
   if(field.selectedIndex===-1)field.selectedIndex=0;
@@ -51,7 +51,7 @@ function questionList(){
   const {query,status,target,author,object}=values;
   const term=query.trim().toLowerCase();
   clear.hidden=!Object.values(values).some(Boolean);
-  if(clear.hidden)questionFilters.delete(orderKey);else questionFilters.set(orderKey,values);
+  writeDraft(filterKey,clear.hidden?null:values);
   const matches=rows.filter(q=>(status?questionStatus(q)===status:isActive(q))&&(!author||q.owner===author)&&(!object||q.links.includes(object))&&
    (!target||(target==='mine'?q.to===currentUser:target===(q.to?'@'+q.to:q.audience)))&&
    (!term||q.title.toLowerCase().includes(term)||q.body.toLowerCase().includes(term)||q.answers.some(a=>a.text.toLowerCase().includes(term))));
@@ -82,6 +82,7 @@ function questionNew(link){
   list.innerHTML=matches.slice(0,checked.size+60).map(([id,label])=>`<label class="check"><input type="checkbox" value="${id}" ${checked.has(id)?'checked':''}>${e(label)}</label>`).join('')+(matches.length>checked.size+60?'<small>Уточните поиск для остальных объектов</small>':'');
  }
  search.oninput=paint;list.onchange=({target:x})=>x.checked?checked.add(x.value):checked.delete(x.value);paint();
+ bindDraft(form,['question-create',link||''],checked,paint);
  form.onsubmit=ev=>{
   ev.preventDefault();const data=new FormData(form),value=data.get('target');
   questionSave(form,target,'create',{title:data.get('title').trim(),body:data.get('body').trim(),due:data.get('due'),audience:value.startsWith('@')?'person':value,to:value.startsWith('@')?value.slice(1):'',links:[...checked]});
@@ -123,6 +124,7 @@ function openQuestionRoute(){
   if(ok&&toggle.isConnected&&dlg.open){render();openQuestionRoute();}
  };
  const form=dlg.querySelector('form');
+ bindDraft(form,['question-reply',id]);
  if(form)form.onsubmit=ev=>{ev.preventDefault();questionSave(form,target,'reply',{id,text:form.elements.text.value});};
  for(const b of dlg.querySelectorAll('[data-choose]'))b.onclick=()=>questionSave(form,target,'choose',{id,answer:b.dataset.choose,revision:q.history.length});
  if(focus)document.getElementById('qa-'+focus).scrollIntoView({block:'center'});

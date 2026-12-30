@@ -10,6 +10,11 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  const submit=async()=>{await page.click('#assessment-form button.primary');await page.waitForSelector('[data-assess=edit]');};
  await page.click('[data-assess=from]');await page.selectOption('#assessment-form [name=mode]','ab');await page.fill('[name=title]','Guard sees player');await page.fill('[name=method]','Test in lobby');
  await page.click('details:has(#qa-steps) > summary');await page.click('[data-checkrun=add]');await page.fill('[data-step] [name=action]','Walk');await page.fill('[data-step] [name=expected]','Seen');
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>openObject('note-a'));await page.click('[data-assess=from]');
+ assert.equal(await page.inputValue('[data-step] [name=action]'),'Walk');
+ assert.equal(await page.inputValue('[data-step] [name=expected]'),'Seen');
+ assert.equal(await page.inputValue('#assessment-form [name=mode]'),'ab');
  await page.setInputFiles('[data-step] [data-upload]',{name:'example.txt',mimeType:'text/plain',buffer:Buffer.from('case')});
  await page.selectOption('#assessment-form [name=owner]','alex');await page.selectOption('[name=pin]','@note-a');await page.fill('[name=due]','2020-01-01');await submit();
  await page.click('[data-assess=trial]');

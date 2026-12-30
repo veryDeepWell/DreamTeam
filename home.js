@@ -85,15 +85,23 @@ function projectStats(p){
  count.graph=folders.reduce((sum,f)=>sum+folderGraph(f).nodes.filter(isActive).length,0);
  return {folders,done,count,tasks:contents.kanban};
 }
+function projectDirectory(folders,records={}){
+ const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]??"→"}</b></button>`).join('');
+ const paths=folders.map(f=>`<section class="home-path"><header><b>${icon('folder',15)} ${e(folderPathLabel(db,f.id))}</b><button class="btn home-modules" data-act="modules" ${did(f.id)} aria-label="Настроить разделы папки ${e(f.title)}">${icon('grid',15)}Настроить</button></header><div>${visibleModules(f).map(k=>`<button class="btn" data-home-folder="${f.id}" data-view="${k}">${icon(viewIcons[k],14)}${moduleNames[k]}</button>`).join('')}</div></section>`).join('');
+ return `<nav class="home-directory" aria-label="Инструменты и папки проекта">
+ <h2>Инструменты проекта</h2><div class="home-tools">${tools}</div>
+ <div class="home-heading"><h2>Папки и разделы</h2>${btn('newfolder','plus','Новая папка')}</div>
+ ${paths||'<p class="empty-project">В проекте пока нет папок.</p>'}</nav>`;
+}
 function projectHome(){
  const p=project,{folders,done,count,tasks}=projectStats(p),people=projectParticipants(p,reviewObjects(db));
  const since=new Date(nearDay(-6)+'T00:00:00').getTime();
  const changes=reviewRows(db,reviewJournal,currentUser,p.id).filter(r=>r.event.at>=since&&!r.muted);
  const records={proposals:'→',review:changes.length,questions:p.questions?.filter(isActive).length||0,glossary:p.glossary?.length||0,assessments:p.assessments?.filter(r=>r.kind==='assumption').length||0,decisions:p.decisions?.length||0};
  const recent=changes.slice(0,6).map(r=>`<button class="home-change" data-home-event="${r.event.id}">${avatar(r.event.actor,true)}<span><b>${e(labelOf(r.item))}</b><small>${e(person(r.event.actor).name)} · ${e(r.event.changes.join(' · '))}</small></span><time>${e(dayName(r.event.at))}</time></button>`).join('');
- const tools=Object.keys(projectToolLabels).map(k=>`<button class="home-tile" data-act="project-tool" data-tool="${k}">${icon(projectToolIcons[k],18)}<span>${projectToolLabels[k]}</span><b>${records[k]}</b></button>`).join('');
+
  const totals=moduleKeys.filter(k=>count[k]||folders.some(f=>activeModules(f).includes(k))).map(k=>`<div><small>${moduleNames[k]}</small><b>${count[k]}</b></div>`).join('');
- const paths=folders.map(f=>`<section class="home-path"><header><b>${icon('folder',15)} ${e(folderPathLabel(db,f.id))}</b><button class="btn home-modules" data-act="modules" ${did(f.id)} aria-label="Настроить разделы папки ${e(f.title)}">${icon('grid',15)}Настроить</button></header><div>${visibleModules(f).map(k=>`<button class="btn" data-home-folder="${f.id}" data-view="${k}">${icon(viewIcons[k],14)}${moduleNames[k]}</button>`).join('')}</div></section>`).join('');
+
  return `<div class="home-page project-home"><div class="page-title"><span class="home-icon">${icon('box',25)}</span><div><small>Проект</small><h1>${e(p.title)}</h1></div>${tool('project-settings','edit','Описание и команда')}${syncLink?btn('access-settings','','Права'):''}</div>
  <p class="home-description">${e(p.description||'Добавьте краткое описание проекта.')}</p>
  <div class="home-stats">${totals}</div>
@@ -102,10 +110,7 @@ function projectHome(){
  <section class="home-panel"><div class="home-heading"><h2>Участники · ${people.length}</h2>${tool('project-settings','edit','Изменить состав')}</div>
  ${p.participantIds?'':'<p class="muted">По назначениям и авторству в проекте</p>'}${people.map(homeMember).join('')||'<p class="muted">Участники пока не указаны.</p>'}</section></div>
  ${projectDiagnostics(p)}
- <nav class="home-directory" aria-label="Инструменты и папки проекта">
- <h2>Инструменты проекта</h2><div class="home-tools">${tools}</div>
- <div class="home-heading"><h2>Папки и разделы</h2>${btn('newfolder','plus','Новая папка')}</div>
- ${paths||'<p class="empty-project">В проекте пока нет папок.</p>'}</nav></div>`;
+ ${projectDirectory(folders,records)}</div>`;
 }
 function personHome(){
  const who=person(profilePageId),objects=reviewObjects(db);

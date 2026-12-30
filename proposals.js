@@ -16,13 +16,14 @@ const proposalKinds={qaCatalog:'Каталог тестов',testRuns:'Прог�
 function proposalLabel(c){
  return proposalKinds[c.key]+' · '+(c.order?'Порядок':(c.before?.title||c.after?.title||c.id));
 }
-async function sendProposal({link,project,patch}){
+async function sendProposal({link,project,patch},savedDraft){
  if(!patch.length)return false;
  const subject=prompt('Отправить на проверку? До принятия проект останется без изменений.\n\n'+patch.slice(0,5).map(proposalLabel).join('\n')+(patch.length>5?'\nЕщё '+(patch.length-5):'')+'\n\nНазвание для автора и ответственных (до 140 символов)',proposalKinds[patch[0].key]+' · изменений: '+patch.length);
  if(subject===null)return false;
  try{
   if(new TextEncoder().encode(JSON.stringify(patch)).length>524288)throw Error('Предложение превышает 512 КиБ. Разделите изменения.');
   await accessCall(link,'proposal-submit',{project,patch,subject});
+  savedDraft?.();
   if(link===syncLink){
    if(dlg.open)dismiss();
    render();

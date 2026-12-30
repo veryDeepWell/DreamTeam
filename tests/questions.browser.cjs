@@ -8,6 +8,12 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
  await page.evaluate(async()=>{await alter(d=>d.people.push({id:'alex',name:'Alex',initials:'A',tone:'lime'}));openObject('note-a');});
  await page.click('[data-qa=new]');await page.fill('[name=title]','Where?');await page.selectOption('[name=target]','@alex');
+ await page.fill('[data-question-form=create] [name=body]','Draft body');
+ await page.mouse.click(2,2);
+ await page.waitForSelector('dialog',{state:'hidden'});
+ await page.evaluate(()=>openObject('note-a'));await page.click('[data-qa=new]');
+ assert.equal(await page.inputValue('[data-question-form=create] [name=body]'),'Draft body');
+ assert.equal(await page.inputValue('[data-question-form=create] [name=target]'),'@alex');
  await page.click('[data-question-form=create] button.primary');await page.waitForSelector('.qa-card');
  const url=page.url();assert.match(url,/question=/);
  await page.evaluate(()=>sessionStorage.setItem('dt-profile','alex'));await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
@@ -34,9 +40,32 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('[data-qa=show]');await page.waitForSelector('.qa-card');await verifyFilters();
  await page.click('[data-qa=list]');await page.waitForSelector('.qa-card',{state:'hidden'});await verifyFilters();
  await page.click('[data-qa=show]');
+ const reply=page.locator('.qa-card textarea');
+ await reply.fill('Не потерять ответ');
+ const rect=await reply.boundingBox();
+ await page.mouse.move(rect.x+15,rect.y+14);await page.mouse.down();
+ await page.mouse.move(2,2,{steps:10});await page.mouse.up();
+ assert.equal(await reply.isVisible(),true);
+ await page.click('.qa-card .related');await page.waitForSelector('[data-qa=show]');
+ await page.goBack();await reply.waitFor();
+ assert.equal(await reply.inputValue(),'Не потерять ответ');
+ await page.evaluate(()=>{damaged=true;});
+ await page.click('.qa-card button.primary');
+ await page.waitForSelector('.dialog-notice');
+ await page.evaluate(()=>sessionStorage.setItem('dt-profile','self'));
+ await page.reload();await ready(page);await reply.waitFor();
+ assert.equal(await reply.inputValue(),'');
+ await page.evaluate(()=>sessionStorage.setItem('dt-profile','alex'));
+ await page.reload();await ready(page);await reply.waitFor();
+ assert.equal(await reply.inputValue(),'Не потерять ответ');
+ page.once('dialog',d=>d.accept());await page.click('.draft-status button');
+ assert.equal(await reply.inputValue(),'');
  for(const text of ['South','North']){
-  await page.fill('.qa-card textarea',text);await page.click('.qa-card button.primary');await page.waitForSelector('article.focused:has-text("'+text+'")');
+  await reply.fill(text);
+  if(text==='South')await reply.press('Control+Enter');else await page.click('.qa-card button.primary');
+  await page.waitForSelector('article.focused:has-text("'+text+'")');
  }
+ assert.equal(await reply.inputValue(),'');
  await verifyFilters();
  assert.equal(await page.locator('#qa-results [data-q]').count(),0);
  const answer=page.url();assert.equal(await page.locator('[data-choose]').count(),0);

@@ -128,7 +128,9 @@ function qaBug(run,indices){
   if(selected.length)data.body+='\n\nВложения\n'+selected.map(ref=>fileVersion(db.files.find(x=>x.id===ref.fileId),ref.versionId).title).join('\n');
   if(await alter(d=>qaLinkBug(d,pid,run.id,run.revision,indices,{...data,actor,files:selected,links:selected.map(x=>x.fileId)}))){render();qaRun(run.id);}
  },'Сохранить связь');
+ bindDraft(form,['qa-bug',run.id,indices]);
  form.elements.existing.onchange=()=>form.querySelector('fieldset').disabled=!!form.elements.existing.value;
+ form.onDraftReset=form.elements.existing.onchange;form.onDraftReset();
 }
 function qaBugBacklinks(item){
  if(!project)return '';
@@ -168,7 +170,9 @@ function qaBindSteps(form){
    case 'remove':row.remove();break;
    case 'up':if(row.previousElementSibling)row.previousElementSibling.before(row);break;
    case 'down':if(row.nextElementSibling)row.nextElementSibling.after(row);break;
+   default:return;
   }
+  form.dispatchEvent(new Event('input'));
  });
 }
 function qaRead(form){
@@ -199,7 +203,7 @@ function qaForm(title,html,submit,label){
 function qaPrepare(old,id){
  const pid=project.id,actor=currentUser,list=(project.assessments||[]).filter(r=>r.kind==='assumption');
  if(!list.length)return notify('Сначала создайте тест.');
- qaForm('Пакетный прогон',`${input('title','Название',old?.title||list.find(r=>r.id===id)?.title,'text',true)}
+ const batch=qaForm('Пакетный прогон',`${input('title','Название',old?.title||list.find(r=>r.id===id)?.title,'text',true)}
  <div class="qa-filters">${input('build','Сборка',old?.build,'text',true)}${input('environment','Окружение',old?.environment,'text',true)}
  ${select('owner','Исполнитель',db.people.map(x=>[x.id,x.name]),old?.owner||actor)}${input('due','Срок',old?.due,'date')}</div>
  ${list.map(r=>{
@@ -215,6 +219,7 @@ function qaPrepare(old,id){
    (p.testRuns??=[]).push(run);
   })){render();qaRun(run.id);}
  },'Подготовить');
+ bindDraft(batch,['qa-batch',old?.id,id]);
 }
 function qaRun(id){
  const run=project.testRuns.find(x=>x.id===id),running=run.state==='running';
@@ -235,8 +240,8 @@ function qaRun(id){
  ${s.attempts.map((a,k)=>qaAttempt(a,i,j,k,run.id)).join('')}
  ${running?qaButton('record',s.attempts.length?'Новая попытка':'Результат',i+'-'+j):''}</li>`).join('')}</ol></details>`).join('')}</div>`,true);
  const actor=currentUser,pid=project.id;
- async function save(action,data,added=[]){
-  if(await alter(d=>{qaStoreFiles(d,pid,added);qaChange(d.projects.find(p=>p.id===pid),id,run.revision,actor,action,data);})){render();qaRun(id);}
+ async function save(action,data,added=[],ticket=submittingDraft()){
+  if(await alter(d=>{qaStoreFiles(d,pid,added);qaChange(d.projects.find(p=>p.id===pid),id,run.revision,actor,action,data);},false,false,ticket)){render();qaRun(id);}
  }
  dlg.querySelector('.qa-card').onclick=ev=>{
   const b=ev.target.closest('[data-checkrun]');if(!b)return;
@@ -245,14 +250,16 @@ function qaRun(id){
   if(action==='repeat')return qaPrepare(run);
   if(action==='override'){
    const index=Number(b.dataset.id);
-   qaForm('Ручной итог',select('status','Результат',Object.entries(qaOutcomes).slice(1),qaOutcome(cases[index]))+input('comment','Обоснование','','text',true),data=>save(action,{...data,index}),'Сохранить итог');
+   const outcomeForm=qaForm('Ручной итог',select('status','Результат',Object.entries(qaOutcomes).slice(1),qaOutcome(cases[index]))+input('comment','Обоснование','','text',true),data=>save(action,{...data,index}),'Сохранить итог');
+   bindDraft(outcomeForm,['qa-outcome',id,index]);
   }else if(action==='record'){
    const [index,step]=b.dataset.id.split('-').map(Number);
    const f=qaForm('Результат шага',qaInstruction(cases[index].steps[step])+select('status','Результат',Object.entries(qaOutcomes).slice(1),'pass')+
    input('comment','Факт или причина')+input('evidence','Доказательство или ссылка на баг')+qaFileFields(),async(data,form)=>{
-    const added=[],files=await qaReadFiles(form,added,actor);
-    await save(action,{index,step,status:data.status,comment:data.comment,evidence:data.evidence,files},added);
+    const ticket=form.draftTicket(),added=[],files=await qaReadFiles(form,added,actor);
+    await save(action,{index,step,status:data.status,comment:data.comment,evidence:data.evidence,files},added,ticket);
    },'Записать');
+   bindDraft(f,['qa-step',id,index,step]);
    f.elements.status.onchange=()=>f.elements.comment.required=['blocked','skip','na'].includes(f.elements.status.value);
   }else if(action==='cancel'||action==='finish'){
    qaForm(action==='cancel'?'Отменить прогон?':'Завершить прогон?',`<p>Шагов без результата · ${steps.length-done}</p>`+(action==='finish'&&done<steps.length?input('reason','Причина досрочного завершения','','text',true):''),data=>save(action,data),'Подтвердить');

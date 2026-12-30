@@ -33,6 +33,12 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  }
  await page.click('.module-settings');await page.uncheck('[name=tool_questions]');await page.click('#modules-form .primary');
  await page.waitForSelector('.tabs [data-tool=questions]',{state:'detached'});
+ await page.click('.directory-open');
+ await page.click('dialog .home-tile[data-tool=questions]');
+ await page.waitForFunction(()=>view==='questions'&&!dlg.open);
+ await page.click('.directory-open');
+ await page.click('dialog [data-home-folder=a][data-view=canvas]');
+ await page.waitForFunction(()=>view==='canvas'&&folder.id==='a'&&!dlg.open);
  await page.setViewportSize({width:375,height:667});
  const back=async()=>{
   assert.equal(await page.locator('main>.tabs:visible').count(),0);

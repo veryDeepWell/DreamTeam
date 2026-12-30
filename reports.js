@@ -112,7 +112,7 @@ function rpDesigner(record,initial,destination=folder){
   read();
   const action=b.dataset.rp,i=Number(b.closest('[data-index]')?.dataset.index),f=fields[i];
   if(['publish','draft'].includes(action)){
-   if(await alter(d=>reportSaveForm(d,target,id,record?.rev||0,schema,action==='publish'))){closeDialog();goPage(rpUrl(destination)+'?forms');}
+   if(await alter(d=>reportSaveForm(d,target,id,record?.rev||0,schema,action==='publish'),false,false,form.draftTicket())){closeDialog();goPage(rpUrl(destination)+'?forms');}
    return;
   }
   if(['preview','mobile'].includes(action)){
@@ -140,6 +140,15 @@ function rpDesigner(record,initial,destination=folder){
   draw(f?.id);
  };
  draw(fields[0]?.id);
+ bindDraft(form,['report-builder',destination.id,record?.id||initial?.title||''],null,null,{
+  fields:{
+   read:()=>{read();return fields;},
+   write:value=>{fields.splice(0,fields.length,...structuredClone(value));draw(fields[0]?.id);}
+  }
+ });
+ form.addEventListener('click',ev=>{
+  if(['add','remove','up','down','option','optRemove','optUp'].includes(ev.target.closest('[data-rp]')?.dataset.rp))form.dispatchEvent(new Event('input'));
+ });
 }
 
 function rpValue(f,values){
@@ -212,7 +221,7 @@ function rpFill(dest,old,formDef,context='',test=null,upgrade=false){
  }
  async function save(mode){
   if(finished)return;
-  const next=read(),added=[];
+  const next=read(),added=[],ticket=form.draftTicket?.();
   for(const box of form.querySelectorAll('[data-field]')){
    const field=schema.fields.find(f=>f.id===box.dataset.field);
    if(!['files','images'].includes(field.kind))continue;
@@ -234,7 +243,7 @@ function rpFill(dest,old,formDef,context='',test=null,upgrade=false){
   const ok=await alter(d=>{
    qaStoreFiles(d,dest.project,added);
    saved=reportCommit(d,target,next,r.rev||0,actor,mode==='auto'?'':upgrade?'Обновлена схема':r.draft?'Заполнение':'Изменения');
-  });
+  },false,false,ticket);
   if(!ok){status.textContent='Не сохранено';return;}
   r=saved;
   for(const box of form.querySelectorAll('[data-field]')){
@@ -264,6 +273,15 @@ function rpFill(dest,old,formDef,context='',test=null,upgrade=false){
   if(!form.isConnected||!dlg.open){observer.disconnect();if(dirty&&!finished)request('auto');}
  });
  observer.observe(dlg,{attributes:true,childList:true});
+ if(!r.draft||upgrade){
+  const blocks={};
+  for(const box of form.querySelectorAll('[data-field]')){
+   const rich=box.querySelector('[data-blocks]');
+   if(rich)blocks[box.dataset.field]={read:()=>rpReadBlocks(box),write:rows=>{rich.innerHTML=rows.map(rpRichBlock).join('');}};
+  }
+  bindDraft(form,['report-edit',dest.id,r.id,r.version],null,null,blocks);
+  form.onDraftReset=read;
+ }
  read();
 }
 
@@ -376,6 +394,7 @@ document.addEventListener('click',async ev=>{
     if(r.status==='Закрыт'&&data.status!==r.status&&!data.comment.trim())throw Error('Укажите причину возврата.');
     return commit(data.status+' · '+data.comment,x=>{x.status=data.status;x.outcome=data.status==='Закрыт'?data.outcome:'';});
    },'Сохранить');
+   bindDraft(form,['report-process',r.id]);
    form.elements.outcome.setAttribute('list','rp-outcomes');
    form.insertAdjacentHTML('beforeend','<datalist id="rp-outcomes"><option>Исправлен</option><option>Дубликат</option><option>Не воспроизводится</option><option>Отклонён</option></datalist>');
   }

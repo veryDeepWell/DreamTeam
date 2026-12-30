@@ -14,6 +14,10 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await click('publish');await wait('[data-rp=fill]');
  await click('design');await page.fill('#report-form [name=title]','Survey');
  await page.fill('#rp-fields [name=label]','Value');await page.selectOption('#rp-fields [name=kind]','number');await page.check('#rp-fields [name=required]');
+ await page.keyboard.press('Escape');await click('design');
+ assert.equal(await page.inputValue('#report-form [name=title]'),'Survey');
+ assert.equal(await page.inputValue('#rp-fields [name=label]'),'Value');
+ assert.ok(await page.isChecked('#rp-fields [name=required]'));
  await click('publish');await page.waitForFunction(()=>folder.reportForms.length===2);
  await page.locator('[data-rp=fill]').last().click();
  await page.fill('#report-form [name=title]','A test');

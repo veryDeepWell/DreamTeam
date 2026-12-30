@@ -88,6 +88,7 @@ function termEditor(id){
   list.innerHTML=matches.slice(0,linked.size+50).map(([key,name])=>`<label class="check"><input type="checkbox" value="${key}" ${linked.has(key)?'checked':''}>${e(name)}</label>`).join('')+(matches.length>linked.size+50?'Уточните поиск для остальных объектов':'');
  };
  search.oninput();list.onchange=({target:x})=>x.checked?linked.add(x.value):linked.delete(x.value);
+ bindDraft(form,['term',id],linked,search.oninput);
  form.onsubmit=async ev=>{
   ev.preventDefault();if(form.dataset.busy)return;
   const data=Object.fromEntries(new FormData(form));

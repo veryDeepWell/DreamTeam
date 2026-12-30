@@ -57,6 +57,7 @@ function trialEditor(r){
  <label>Вывод и источник данных<textarea name="comment" maxlength="8000"></textarea></label>
  <div class="detail-tools">${assessmentButton('open','К тесту',r.id)}<button class="btn primary">Сохранить прогон</button></div></form>`,true);
  const form=$('#trial-form');
+ bindDraft(form,['trial',r.id]);
  form.onsubmit=async ev=>{
   ev.preventDefault();if(form.dataset.busy)return;
   const data=Object.fromEntries(new FormData(form));

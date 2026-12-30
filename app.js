@@ -41,7 +41,7 @@ function notify(msg) {
  clearTimeout(toastTimer);
  toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
 }
-async function alter(fn,replacement=false,reviewOnly=false){
+async function alter(fn,replacement=false,reviewOnly=false,savedDraft=submittingDraft()){
  try{
   if(syncLink&&replacement)throw Error('Для полной замены переключитесь в локальный режим. В облаке доступны добавление и обновление.');
   if(damaged&&!replacement)throw Error('Сохранение заблокировано: импортируйте исправную копию пространства.');
@@ -55,10 +55,11 @@ async function alter(fn,replacement=false,reviewOnly=false){
     if(restricted.length)stageProposal(guarded,next,restricted);
    }if(prior)reviewCommit(info,prior,next,actor);return packWorkspace(next);
   },{allowDamaged:replacement});
+  savedDraft?.();
   if(syncLink)syncDirty();
   if(record.revision>=workspaceRevision){db=next;reviewJournal=record.review;workspaceRevision=record.revision;damaged=false;workspaceStorageError='';readRoute();window.dispatchEvent(new CustomEvent('dreamteam-workspace-change'));}return true;
  }catch(error){
-  if(error.proposal)return sendProposal(error.proposal);
+  if(error.proposal)return sendProposal(error.proposal,savedDraft);
   notify(error.name==='QuotaExceededError'?'Недостаточно места в локальной базе браузера. Изменение не сохранено; экспортируйте JSON или освободите место на устройстве.':error.message);return false;}
 }
 function readRoute(){
@@ -104,8 +105,10 @@ function modal(kind,title,content,wide=false){
  lastFocus=dlg.open?lastFocus:document.activeElement;
  if(dlg.open)dlg.close();if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}
  dialogKind=kind;dlg.className=wide?'wide':'';
- dlg.innerHTML=`<div class="dialog-top"><h2>${e(title)}</h2>${tool('dismiss','close','Закрыть')}</div><div class="dialog-body">${content}</div>`;
+ dlg.innerHTML=`<div class="dialog-top"><h2 id="dialog-title">${e(title)}</h2>${tool('dismiss','close','Закрыть')}</div><div class="dialog-body">${content}</div>`;
  dlg.showModal();
+ const body=dlg.querySelector('.dialog-body');
+ queueMicrotask(()=>{if(dlg.open&&body.isConnected)bindDialogDrafts(body);});
 }
 function paintRoute(){closeDialog();readRoute();render();if(openAssessmentRoute()||openDecisionRoute()||openTermRoute()||openQuestionRoute())return;if(objectId){if(view==='canvas')canvasFocusFrame(objectId);detail(objectId);}else if(project&&location.hash.split('?')[0].split('/')[4])modal('missing-object','Объект недоступен','<p class="muted">Объект удалён окончательно или отсутствует в этой копии пространства.</p>');const recent=navigationCurrentRef();if(recent)navigationScheduleRecent(recent);}
 function localStatus(){return damaged?'Ошибка хранилища':'Локальная БД';}
@@ -140,7 +143,8 @@ function projectHeader(){
  const back=folder||isTool?`<span class="mobile-sections">${icon('back',19)}Разделы</span>`:'';
  const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${back}<span>${e(project.title)}</span></button>`;
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
- const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
+ const directory=btn('directory','grid','Все разделы','directory-open');
+ const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${directory}${btn('modules','edit','Настроить','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div>${directory}</nav>`:'';
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
  ${tabs}<div class="content" id="content">${personal?personHome():home?projectHome():isTool?'<section id="tool-page" class="tool-page"></section>':bodyView()}</div>`;
 }
@@ -159,6 +163,7 @@ function render(){
   }
   $('#app').className='start-screen';
   $('#app').innerHTML=`<section class="first-project"><div class="brand"><img src="./assets/mark.svg" alt=""><b>DreamTeam</b></div>${cloudEntry(true)}<h1>${syncLink?"Мои проекты":"Новый локальный проект"}</h1>${syncLink?'<p class="auth-hint">У вас пока нет проектов.</p><button class="btn" data-inbox>Приглашения</button><details class="first-create"><summary class="btn primary">Создать проект</summary>':''}<form id="editor" data-type="project"><label>Название проекта<input name="title" maxlength="200" required autocomplete="off"></label>${syncLink?projectSetupFields():''}<button type="submit" class="btn primary">Создать проект</button></form>${syncLink?'</details>':''}${btn('transfer','exchange','Импорт и экспорт')}${syncLink?'':'<button type="button" class="btn" data-storage-act="info">Хранилище пространства</button>'}<button type="button" class="btn" data-cloud-open><span data-sync-status>${e(syncLink?syncLabel:'Облако и вход')}</span></button></section>`;
+  bindDraft($('#editor'),['first-project']);
   document.title='DreamTeam';return;
  }
  currentUser=person(currentUser).id;
@@ -320,8 +325,9 @@ async function recordAction(type,data,id,form){
  if(type==='project'&&syncLink?.access){
   if(syncLink.user!==syncLink.owner||syncRunning||workspaceRevision!==syncClean)return notify('Проекты создаёт владелец после синхронизации.');
   try{
+   const savedDraft=form.draftTicket?.();
    const created=await accessCall(syncLink,'create',{revision:syncRemote,title:data.title,description:data.description||'',firstFolder:data.firstFolder||'Общее',tone:data.tone,participants:new FormData(form).getAll('participant')});
-   history.replaceState(null,'','#/'+created.id);location.reload();
+   savedDraft?.();history.replaceState(null,'','#/'+created.id);location.reload();
   }catch(err){notify(cloudMessage(err));}
   return;
  }
@@ -391,6 +397,7 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-act]');if(!b)return;
  const a=b.dataset.act,id=b.dataset.id;
  switch(a){
+ case 'directory':modal('directory',project.title,projectDirectory(projectStats(project).folders),true);break;
  case 'modules':moduleSettings(id?db.folders.find(f=>f.project===project.id&&f.id===id):folder);break;
  case 'project-tool':openProjectTool(b.dataset.tool);break;
  case 'fields':case 'new-field':case 'field-edit':case 'field-reset':case 'field-visible':case 'field-up':case 'field-down':case 'field-off':await fieldAction(a,id);break;
@@ -515,7 +522,23 @@ document.addEventListener('keydown',ev=>{
  if(project&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='k'){ev.preventDefault();searchModal();}
 });
 dlg.addEventListener('cancel',ev=>{ev.preventDefault();dismiss();});
-dlg.addEventListener('click',ev=>{if(ev.target===dlg){const r=dlg.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)dismiss();}});
+function onBackdrop(ev){
+ const r=dlg.getBoundingClientRect();
+ return ev.target===dlg&&(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom);
+}
+let backdropPointer=null;
+dlg.addEventListener('pointerdown',ev=>{
+ backdropPointer=ev.button===0&&onBackdrop(ev)?ev.pointerId:null;
+},true);
+dlg.addEventListener('pointercancel',()=>{backdropPointer=null;});
+dlg.addEventListener('pointerup',ev=>{
+ if(ev.pointerId!==backdropPointer||!onBackdrop(ev))backdropPointer=null;
+},true);
+dlg.addEventListener('click',ev=>{
+ const close=backdropPointer!==null&&onBackdrop(ev);
+ backdropPointer=null;
+ if(close)dismiss();
+});
 let dragPoint=null, dragFrame=0, dragTime=0;
 function stopDragScroll(){cancelAnimationFrame(dragFrame);dragFrame=0;dragTime=0;dragPoint=null;}
 function clearDrops(){document.querySelectorAll('.drop-target,.drop-top,.drop-before,.drop-after,.dragging').forEach(el=>el.classList.remove('drop-target','drop-top','drop-before','drop-after','dragging'));}

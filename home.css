@@ -1,3 +1,7 @@
+.tabs .directory-open{align-self:center;flex:none;font-size:12px}
+.draft-status:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;color:var(--accent)}
+.draft-status .btn{font-size:12px;padding:5px 9px}
+dialog .home-directory{display:grid;gap:12px}
 .utility-row,.account-row,.home-heading,.page-title,.home-member,.home-change,.home-project,.home-progress,.home-tile,.home-path b{display:flex;align-items:center;gap:12px}
 .top-actions{display:flex;align-items:center;gap:8px}
 .utility-row,.account-row,.home-heading{justify-content:space-between}
