@@ -1612,6 +1612,21 @@ dialog::backdrop {
   color:#bdd6aa;
 }
 
+.search-scopes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.search-scopes select{width:100%;min-width:0;text-overflow:ellipsis}
+.search-summary{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted)}
+.search-panel .result>span{min-width:0;flex:1;overflow-wrap:anywhere}
+.search-panel .result>svg{flex:none}
+.search-panel .result.highlighted{background:#36452b;color:var(--lime)}
+.search-panel mark{background:#465837;color:var(--lime);border-radius:3px}
+.search-panel .search-excerpt{white-space:normal;line-height:1.45}
+.search-more{width:100%;justify-content:center;margin-top:8px}
+.search-panel #results{overscroll-behavior:contain}
+@media(max-width:600px){
+ .search-panel #results{max-height:46dvh}
+ .search-panel .result{min-height:48px}
+ .search-panel input#query{font-size:16px}
+}
 .search-input {
   display:flex!important;
   align-items:center;
@@ -2043,8 +2058,12 @@ audio,.pdf {
 .graph-list-item small {font-size:10px;color:var(--muted);overflow-wrap:anywhere;}
 .graph-list-dot {width:6px;height:6px;flex:none;background:var(--lime);border-radius:50%;margin-top:5px;}
 .graph-map {position:relative;min-width:0;overflow:hidden;min-height:480px;}
-#graph-svg {width:100%;height:100%;display:block;position:absolute;inset:0;touch-action:none;user-select:none;cursor:grab;}
-#graph-svg:active {cursor:grabbing;}
+#graph-svg {width:100%;height:100%;display:block;position:absolute;inset:0;touch-action:none;user-select:none;cursor:default;}
+.graph-marquee{fill:#c3ed8922;stroke:var(--lime);vector-effect:non-scaling-stroke;pointer-events:none}
+#graph-svg.graph-pan,#graph-svg.graph-pan .graph-node {cursor:grab}
+#graph-svg.graph-drag,#graph-svg.graph-drag .graph-node {cursor:grabbing}
+.graph-zoom button[aria-pressed=true]{color:var(--lime);background:#34422d}
+.graph-map .graph-zoom button{min-height:36px;min-width:36px}
 .graph-node {cursor:pointer;outline:none;}
 .node-dot {fill:#222c21;stroke:var(--node-color);stroke-width:2;}
 .node-halo {fill:#c3ed8910;stroke:#c3ed8950;stroke-width:1;}
@@ -2851,6 +2870,13 @@ dialog.wide:has([data-settings=access]:not([hidden])) {width:min(920px,calc(100%
 .account-screen .show-password {padding:4px 0}
 .account-screen .show-password input {width:17px;height:17px;margin:0}
 .account-screen input::-ms-reveal {display:none}
+/* Keep the rendered input size at 16px on phones, including landscape. */
+@media (max-width:720px), (pointer:coarse) and (max-width:960px){
+ textarea,select,[contenteditable="true"],
+ input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=button],[type=submit],[type=reset]){
+  font-size:calc(16px / var(--ui-scale)) !important;
+ }
+}
 @media(max-width:720px){
  :root {--ui-scale:1}
  #app.start-screen {padding:14px}

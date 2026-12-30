@@ -25,7 +25,11 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.reload();await ready(page);await page.waitForSelector('.term-info');assert.equal(await page.locator('.term-info > .related').count(),2);
  await page.locator('.term-info .related').first().click();await page.waitForSelector('.term-ref');assert.equal(await page.textContent('.term-ref'),'North Hall');
  await page.click('.term-ref');await page.waitForSelector('.term-info');
- await page.setViewportSize({width:390,height:844});await page.click('dialog [data-term-action=list]');await page.fill('#term-search','gate');await page.click('#term-results button');
+ await page.setViewportSize({width:390,height:844});await page.click('dialog [data-term-action=list]');await page.fill('#term-search','gate');
+ assert.equal(await page.locator('#term-results .term-grid').count(),1);
+ assert.ok(!(await page.textContent('#term-results')).includes('New corridor'));
+ assert.ok(await page.evaluate(()=>$('#tool-page').scrollWidth<=$('#tool-page').clientWidth+1));
+ await page.click('#term-results button');
  await page.waitForSelector('.term-info');assert.ok(await page.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1));
  assert.deepEqual(errors,[]);console.log('PASS glossary');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -20,7 +20,7 @@ function documentsView(){
 }
 function documentListHtml(){
  const items=scoped('documents').filter(d=>(!documentTag||d.tags.includes(documentTag))&&objectText(d).toLocaleLowerCase('ru').includes(documentQuery.trim().toLocaleLowerCase('ru'))).sort((a,b)=>b.updatedAt-a.updatedAt);
- return items.length?`<div class="document-grid">${items.map(d=>`<button class="document-tile" data-act="open" ${did(d.id)}><span class="document-tile-icon">${icon('file',25)}</span><strong>${e(d.title)}</strong><p>${e(d.blocks.filter(b=>b.kind!=='code'&&b.kind!=='divider').map(b=>b.text).join(' ').slice(0,160))||'Пустой документ'}</p><span class="graph-tags">${d.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</span>${fieldSummary('document',d)}</button>`).join('')}</div>`:empty('file',scoped('documents').length?'Документы не найдены':'Документы проекта','Создайте документ или импортируйте Markdown.');
+ return items.length?`<div class="document-grid">${items.map(d=>`<button class="document-tile" data-act="open" ${did(d.id)}><span class="document-tile-icon">${icon('file',25)}</span><strong>${e(variableTextFor(d.title,d.folder))}</strong><p>${e(variableTextFor(d.blocks.filter(b=>b.kind!=='code'&&b.kind!=='divider').map(b=>b.text).join(' '),d.folder).slice(0,160))||'Пустой документ'}</p><span class="graph-tags">${d.tags.map(t=>`<span>#${e(t)}</span>`).join('')}</span>${fieldSummary('document',d)}</button>`).join('')}</div>`:empty('file',scoped('documents').length?'Документы не найдены':'Документы проекта','Создайте документ или импортируйте Markdown.');
 }
 function documentInline(text,doc,depth=0,used){
  if(depth>4)return e(text);

@@ -10,6 +10,7 @@ const DTAccess=(()=>{
   'folder.read':'Видеть папки и их содержимое','task.read':'Читать задачи','file.read':'Читать файлы и версии',
   'message.read':'Читать чат','canvas.read':'Видеть объекты доски','event.read':'Читать события',
   'questions.read':'Читать вопросы и ответы','decisions.read':'Читать журнал решений',
+  'variables.read':'Читать переменные проекта','variables.edit':'Изменять переменные проекта',
   'glossary.read':'Читать терминологию','assessments.read':'Читать тесты и риски',
   'folder.edit':'Настраивать папки, поля и модули','graph.edit':'Изменять граф',
   'task.edit':'Редактировать задачи','task.move':'Перемещать задачи между колонками',
@@ -20,7 +21,7 @@ const DTAccess=(()=>{
   'item.create':'Создавать материалы','item.move':'Переносить между папками проекта','item.archive':'Архивировать и возвращать','item.delete':'Удалять и восстанавливать материалы'
  };
  const types={tasks:'task',documents:'document',notes:'canvas',messages:'message',events:'event',files:'file'};
- const projectTools=['questions','decisions','assessments','glossary','qaCatalog','testRuns'];
+ const projectTools=['questions','decisions','assessments','glossary','variables','qaCatalog','testRuns'];
  const toolRight=tool=>['qaCatalog','testRuns'].includes(tool)?'assessments':tool;
  const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(x);
  const requireRule=(ok,why='Недостаточно прав для этого изменения.')=>{if(!ok)throw Error(why);};
@@ -182,6 +183,10 @@ const DTAccess=(()=>{
     if(projectTools.includes(k)){
      need(get(x.id),toolRight(k)+'.read');
      need(get(x.id),toolRight(k)+'.edit');
+     if(k==='variables'){
+      const prior=new Map((x.variables||[]).map(v=>[v.id,v]));
+      if((y.variables||[]).some(v=>Boolean(prior.get(v.id)?.removed)!==Boolean(v.removed)))need(get(x.id),'item.delete');
+     }
      if(k==='questions'){
       const prior=new Map((x.questions||[]).map(q=>[q.id,q]));
       for(const q of y.questions||[]){

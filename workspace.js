@@ -43,7 +43,7 @@ function unpackWorkspace(document){
  }
  return d;
 }
-function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,sections=[...Object.keys(workspaceSections),'graph','questions','glossary','decisions','assessments','reports'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
+function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,sections=[...Object.keys(workspaceSections),'graph','questions','glossary','variables','decisions','assessments','reports'],includeLinked=true,includeArchived=true,includeDeleted=true}={}){
  const selectedProjects=new Set(projectIds??(folderIds.length===model.folders.length&&model.folders.every(f=>folderIds.includes(f.id))?model.projects.map(p=>p.id):[]));
  const selectedFolders=new Set(folderIds),selectedSections=new Set(sections),included=new Set(),records=new Map();
  for(const key of Object.values(collections))for(const item of model[key])records.set(item.id,{key,item});
@@ -109,6 +109,7 @@ function selectWorkspace(model,{folderIds=model.folders.map(f=>f.id),projectIds,
   r.links=r.links.filter(id=>included.has(id));
   if(!withQuestions(p)){r.question='';r.answer='';}
  }
+ for(const p of d.projects)if(!selectedSections.has('variables')||!selectedProjects.has(p.id))delete p.variables;
  for(const p of d.projects)if(!withGlossary(p))delete p.glossary;else for(const t of p.glossary||[])for(const v of [t,...t.history])v.links=v.links.filter(id=>included.has(id));
  for(const p of d.projects)if(!withQuestions(p))delete p.questions;else for(const q of p.questions||[])q.links=q.links.filter(id=>included.has(id));
  const projects=new Set(d.folders.map(f=>f.project));d.projects=d.projects.filter(p=>projects.has(p.id)||selectedProjects.has(p.id)&&!model.folders.some(f=>f.project===p.id));

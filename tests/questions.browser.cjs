@@ -22,6 +22,15 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
   project.questions=Array.from({length:1049},(_,i)=>({...sample,id:'test-'+i,title:'Question '+i}));
   questionList();
  });
+ await page.keyboard.press('Control+k');
+ await page.selectOption('#search-kind','question');
+ await page.fill('#query','Question');
+ assert.match(await page.textContent('.search-summary small'),/1049/);
+ await page.click('.search-more');assert.equal(await page.locator('#results .result').count(),100);
+ await page.fill('#query','Question 1048');
+ await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+ await page.waitForURL(/question=test-1048/);
+ await page.waitForSelector('.qa-card');await page.keyboard.press('Escape');
  const first=()=>page.locator('#qa-results [data-q]').first().getAttribute('data-q');
  assert.equal(await first(),'test-1048');
  await page.selectOption('[name=order]','direct');

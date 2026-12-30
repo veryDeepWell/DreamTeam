@@ -104,6 +104,10 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.equal(await phone.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1),true);
  await phone.click('.draft-card .primary');
  assert.equal(await phone.inputValue(reply),'Начало ответа');
+ const scale=await phone.evaluate(()=>visualViewport.scale);
+ await phone.tap(reply);
+ assert.ok(await phone.locator(reply).evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16));
+ assert.equal(await phone.evaluate(()=>visualViewport.scale),scale);
  await phone.fill(reply,'Продолжение с телефона');
  await phone.evaluate(()=>syncDrafts(false));
  await page.fill(reply,'Изменения с компьютера');

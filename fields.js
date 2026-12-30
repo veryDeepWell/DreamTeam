@@ -20,8 +20,8 @@ function visibleModules(f){
  const shown=enabled.filter(key=>!hidden.has(key));
  return shown.length?shown:enabled.slice(0,1);
 }
-const projectToolLabels={proposals:'Предложения',review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',assessments:'Тесты'};
-const projectToolIcons={proposals:'exchange',review:'list',questions:'chat',decisions:'check',glossary:'file',assessments:'review'};
+const projectToolLabels={proposals:'Предложения',review:'Что изменилось',questions:'Вопросы',decisions:'Журнал решений',glossary:'Словарь',variables:'Переменные',assessments:'Тесты'};
+const projectToolIcons={proposals:'exchange',review:'list',questions:'chat',decisions:'check',glossary:'file',variables:'list',assessments:'review'};
 function projectToolButtons(f,tree=false){
  const hidden=f?.id?hiddenSections(f):new Set();
  return (f?.projectTools||[]).filter(key=>!hidden.has(key)).map(key=>`<button type="button" class="${tree?'nav-item tree-item':'tab'} ${view===key?(tree?'selected':'active'):''}" data-act="project-tool" data-tool="${key}" ${view===key?'aria-current="page"':''}>${icon(projectToolIcons[key],16)}<span>${projectToolLabels[key]}</span></button>`).join('');
@@ -138,7 +138,7 @@ function fieldSummary(type,t,overview=true){
   if(!value)continue;
   const display=d.kind==='url'&&!overview
    ? `<a href="${e(value)}" target="_blank" rel="noopener noreferrer">${e(value)}</a>`
-   : `<span>${e(value)}</span>`;
+   : `<span>${e(d.id==='body'?variableTextFor(value,t.folder):value)}</span>`;
   parts.push(`<span class="property"><small>${e(d.name)}</small>${display}</span>`);
  }
  return parts.length?`<span class="properties">${parts.join('')}</span>`:'';

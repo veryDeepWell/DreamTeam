@@ -14,7 +14,7 @@ function questionSidebar(){
 }
 function questionRows(rows){
  const drafts=draftKeys();
- return rows.map(q=>`<button class="result" data-qa="show" data-q="${q.id}"><span><b>${questionUnread(q)?'● ':''}${e(q.title)}</b><small><span data-draft-marker ${drafts.has(draftKey('question-reply',q.id))?'':'hidden'}>✎ Черновик · </span>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · Ответов ${q.answers.length}${q.due?' · до '+q.due:''}</small></span></button>`).join('');
+ return rows.map(q=>`<button class="result" data-qa="show" data-q="${q.id}"><span><b>${questionUnread(q)?'● ':''}${e(variableDisplay(q.title))}</b><small><span data-draft-marker ${drafts.has(draftKey('question-reply',q.id))?'':'hidden'}>✎ Черновик · </span>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · Ответов ${q.answers.length}${q.due?' · до '+q.due:''}</small></span></button>`).join('');
 }
 function questionBacklinks(t){
  const rows=db.projects.flatMap(p=>(p.questions||[]).filter(q=>q.links.includes(t.id)).map(q=>`<div data-qp="${p.id}">${questionRows([q])}</div>`)).join('');
@@ -106,9 +106,9 @@ function openQuestionRoute(){
  const archived=!!q.archivedAt;
  modal('questions-detail','Вопрос',`<div class="detail-tools"><button class="btn" data-qa="list">Все вопросы</button>${reviewWatchButton(reviewKey('question',q.id,project.id))}${copy('')}<button class="btn" data-question-archive="${archived?'restore':'archive'}">${archived?'Вернуть из архива':'В архив'}</button></div>
  <div class="qa-card"><small>${questionStatus(q)} · ${e(person(q.owner).name)} → ${e(questionTarget(q))} · ${questionDate(q)} ${q.due?'· до '+q.due:''}</small>
- <h3>${e(q.title)}</h3><p>${e(q.body)}</p>${linksHtml(q.links)}${decisionQuestionTools(q)}
+ <h3>${e(variableDisplay(q.title))}</h3><p>${e(variableDisplay(q.body))}</p>${linksHtml(q.links)}${decisionQuestionTools(q)}
  ${answers.map(a=>`<article id="qa-${a.id}" class="${a.id===selected?'chosen':''} ${a.id===focus?'focused':''}">
- <b>${a.id===selected?'✓ Решение · ':''}${e(person(a.owner).name)}</b> <small>${questionDate(a)}</small><p>${e(a.text)}</p>
+ <b>${a.id===selected?'✓ Решение · ':''}${e(person(a.owner).name)}</b> <small>${questionDate(a)}</small><p>${e(variableDisplay(a.text))}</p>
  <div class="detail-tools">${copy(a.id)}${!archived&&currentUser===q.owner?`<button class="btn" data-choose="${a.id===selected?'':a.id}">${a.id===selected?'Снять выбор':'Выбрать ответ'}</button>`:''}</div></article>`).join('')}
  ${q.history.length?`<details><summary>История решения</summary>${q.history.map(h=>`<p>${questionDate(h)} · ${e(person(h.owner).name)} · ${h.answer?'Выбран ответ «'+e(q.answers.find(a=>a.id===h.answer).text)+'»':'Выбор снят'}</p>`).join('')}</details>`:''}
  ${archived?'<p class="muted">Вопрос в архиве. Верните его, чтобы продолжить обсуждение.</p>':'<form data-question-form="reply"><label>Ваш ответ<textarea name="text" rows="3" maxlength="8000" required></textarea></label><button class="btn primary">Ответить</button></form>'}</div>`,true);

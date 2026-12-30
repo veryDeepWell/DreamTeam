@@ -289,7 +289,7 @@ function rpDetail(r){
  const def=folder.reportForms?.find(f=>f.id===r.form);
  const visible=reportVisible(r.schema,r.values);
  const task=db.tasks.find(x=>x.id===r.task);
- return `<div class="rp-page"><div class="detail-tools">${rpButton('list','Все отчёты')}${r.deletedAt?rpButton('restore','Восстановить'):r.archivedAt?rpButton('restore','Из архива'):rpButton('edit','Изменить')+(!r.draft?rpButton('process','Статус и обсуждение')+rpButton('task','Передать в канбан'):'')+rpButton('archive','В архив')+rpButton('delete','В корзину')}
+ return `<div class="rp-page"><div class="detail-tools">${rpButton('list','Все отчёты')}${isActive(r)?impactButton(reviewKey('report',r.id,project.id)):''}${r.deletedAt?rpButton('restore','Восстановить'):r.archivedAt?rpButton('restore','Из архива'):rpButton('edit','Изменить')+(!r.draft?rpButton('process','Статус и обсуждение')+rpButton('task','Передать в канбан'):'')+rpButton('archive','В архив')+rpButton('delete','В корзину')}
  ${isActive(r)&&def?.versions.length>r.version?rpButton('upgrade','Сравнить с v'+def.versions.length):''}</div>
  <h2>№${r.number} · ${e(r.title||'Без заголовка')}</h2><p>${e(r.schema.title)} · v${r.version} · ${e(r.draft?'Черновик':r.status)} ${e(r.outcome)} · ${e(r.tags)}</p>
  <p>Автор — ${e(person(r.author).name)} · Ответственный — ${r.owner?e(person(r.owner).name):'не назначен'} · ${new Date(r.created).toLocaleString('ru-RU')} → ${new Date(r.updated).toLocaleString('ru-RU')}</p>

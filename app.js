@@ -15,7 +15,7 @@ const empty=(ico,title,text)=>`<div class="empty">${icon(ico,30)}<strong>${e(tit
 let db=seed(), damaged=false, currentUser='self';
 let workspaceRevision=0,workspaceReady=false,workspaceStorageError='';
 const workspaceStorage=createWorkspaceStore({...syncStoreOptions(syncLink),validate:payload=>validModel(payload),migrate:old=>packWorkspace(upgradeWorkspace(old,true))});
-let project,folder,view,objectId,objectAnchor='',eventOccurrence='',fileVersionId='',documentVersionId='',month=new Date(new Date().getFullYear(),new Date().getMonth(),1),searchTerm='',filterOwner='',filterTag='',layout='board',mobileNav=false;
+let project,folder,view,objectId,objectAnchor='',eventOccurrence='',fileVersionId='',documentVersionId='',month=new Date(new Date().getFullYear(),new Date().getMonth(),1),filterOwner='',filterTag='',layout='board',mobileNav=false;
 let dialogKind='',previewUrl='',toastTimer,lastFocus,dragged='',reminded=new Set(),closedFolders=new Set(),collapsed=false;
 let propertyFilters = {};
 let editBase = null;
@@ -156,6 +156,10 @@ function render(){
  if(previousContent&&renderedView)viewScroll.set(renderedView,{top:previousContent.scrollTop,left:previousContent.scrollLeft,dockTop:$('.canvas-dock-body')?.scrollTop||0,treeTop:$('.canvas-tree-list')?.scrollTop||0});
  if(previousSidebar)sidebarScroll=previousSidebar.scrollTop;
  renderedView=project?(folder?.id||project.id)+'/'+view+'/'+layout+(view==='person'?profilePageId:''):'';
+ if(view==='project'){
+  const impact=new URLSearchParams(location.hash.split('?')[1]).get('impact');
+  if(impact!==null)renderedView+='/impact/'+impact;
+ }
  if(!project){
   if(syncLink?.access&&syncLink.user!==syncLink.owner){
    accountScreen('Нет доступных проектов','<p>Попросите владельца назначить вам роль для нужного проекта.</p><button class="btn primary" data-inbox>Приглашения</button><button class="btn" data-cloud-open>Настройки</button>');
@@ -170,6 +174,7 @@ function render(){
  $('#app').className=(mobileNav?'nav-open ':'')+(collapsed?'collapsed':'');
  $('#app').innerHTML=sidebar()+`<button class="scrim" data-act="sidebar" aria-label="Закрыть меню"></button><main>${projectHeader()}</main>`;
  if(Object.hasOwn(projectToolLabels,view))renderToolPage();
+ if($('#impact-page'))initImpactPage();
  const tabs=$('.tabs-scroll'),activeTab=tabs?.querySelector('.tab.active');
  if(activeTab&&activeTab.offsetLeft+activeTab.offsetWidth>tabs.clientWidth)tabs.scrollLeft=activeTab.offsetLeft-(tabs.clientWidth-activeTab.offsetWidth)/2;
  const position=viewScroll.get(renderedView);
@@ -190,7 +195,7 @@ function boardTasks(){
   &&custom.every(d=>t[d.id]===propertyFilters[d.id])&&boardTaskMatches(db,t,extra,today));
 }
 function card(t){
- const s=boardState();return `<article class="task ${taskCompleted(db,t)?'completed':''} ${s.selected.has(t.id)?'is-selected':''}" draggable="${!s.selecting}" data-card="${t.id}">${boardSelectionBox(t)}<button class="card-open" data-act="open" ${did(t.id)}><h3>${e(t.title)}${riskFlag(t)}</h3>${fieldSummary('task',t)}</button></article>`;
+ const s=boardState();return `<article class="task ${taskCompleted(db,t)?'completed':''} ${s.selected.has(t.id)?'is-selected':''}" draggable="${!s.selecting}" data-card="${t.id}">${boardSelectionBox(t)}<button class="card-open" data-act="open" ${did(t.id)}><h3>${e(variableTextFor(t.title,t.folder))}${riskFlag(t)}</h3>${fieldSummary('task',t)}</button></article>`;
 }
 function boards(){
  const ts=boardTasks(),selection=boardSelectionControls(ts);const filters=Boolean(filterOwner||filterTag||Object.keys(propertyFilters).length||boardFiltersActive());
@@ -274,29 +279,10 @@ function detail(id){
  if(type==='task'&&hasField(type,'checks'))content+=`<section class="detail-section"><h3>Чек-лист</h3>${t.checks.map((c,i)=>`<label class="check"><input type="checkbox" data-act="check" ${did(id)} data-index="${i}" ${c.done?'checked':''}>${e(c.text)}</label>`).join('')}<form class="inline-form" data-extra="check" ${did(id)}><input name="text" required maxlength="250" aria-label="Новый пункт" placeholder="Новый пункт"><button class="btn">${icon('plus',14)}</button></form></section>`;
  content+=reportContext(t)+assessmentBacklinks(t)+decisionBacklinks(t)+termBacklinks(t)+questionBacklinks(t)+`<section class="detail-section"><div class="detail-heading"><h3>Связи</h3>${btn('addlink','plus','Связать','',did(id))}</div>${linksHtml(objectLinks(db,t))||'<small class="muted">Исходящих ссылок пока нет.</small>'}${back.length?'<h4>На этот объект ссылаются</h4>'+linksHtml(back):''}</section>`;
  if(type==='task'&&hasField(type,'comments'))content+=`<section class="detail-section"><h3>Комментарии</h3>${t.comments.map(c=>`<p class="comment"><b>${e(person(c.owner).name)}</b> ${e(c.text)}</p>`).join('')}<form class="inline-form" data-extra="comment" ${did(id)}><input required maxlength="2000" name="text" placeholder="Добавить комментарий" aria-label="Комментарий"><button class="btn">${icon('send',14)}</button></form></section>`;
- modal('detail',type==='event'&&eventOccurrence?calendarOccurrence(t,eventOccurrence)?.title||t.title:t.title||'Сообщение',content,type==='file'||type==='document'||type==='event');
+ modal('detail',type==='file'?t.title:variableTextFor(type==='event'&&eventOccurrence?calendarOccurrence(t,eventOccurrence)?.title||t.title:t.title||'Сообщение',t.folder),content,type==='file'||type==='document'||type==='event');
  if(type==='file'){mountFileViewer(t,fileVersionId);if(!fileVersionId||fileVersionId===fileSnapshot(t).id){$('#file-preview').insertAdjacentHTML('beforeend',(isActive(t)&&editableFormat(t.title)&&typeof t.base64==='string'?btn('edit-content','edit','Редактировать содержимое','',did(t.id)):'')+(/\.md$/i.test(t.title)&&typeof t.base64==='string'?`<button class="btn" data-doc-act="from-file" ${did(t.id)}>Создать документ из Markdown</button>`:''));}}
  if(type==='document'&&objectAnchor)jumpDocumentBlock(objectAnchor);
  if(t.archivedAt){dlg.querySelectorAll('[data-act="check"],[data-doc-act="check"],[data-act="addlink"]').forEach(el=>el.disabled=true);dlg.querySelectorAll('form[data-extra],[data-act="edit-content"]').forEach(el=>el.remove());}
-}
-function searchModal(source=''){
- searchTerm='';modal(source?'link':'search',source?'Связать с объектом':'Поиск по пространству',`<label class="search-input">${icon('search',18)}<input id="query" placeholder="Название, текст или DT-номер" autocomplete="off"></label><label class="search-archived check"><input type="checkbox" id="search-archive">Искать также в архиве</label><div id="results" data-source="${e(source)}"></div>`);
- updateSearch();$('#query').focus();
-}
-function updateSearch(){
- const root=$('#results');if(!root)return;const src=root.dataset.source;
- const source=src&&lookup(db,src);const term=searchTerm.trim().toLocaleLowerCase('ru');
- const rows=[];
- for(const [type,key] of Object.entries(collections))for(const t of db[key]){
-  if(t.deletedAt||t.archivedAt&&!$('#search-archive')?.checked)continue;
-  if(src&&(t.id===src||source&&objectLinks(db,source.item).includes(t.id)))continue;
-  if(![objectText(t),...Object.entries(t).filter(([id])=>propertyKey(id)).map(([,v])=>v),type==='task'?taskCode(t):''].join(' ').toLowerCase().includes(term))continue;
-  const f=db.folders.find(f=>f.id===t.folder);
-  const anchor=!src&&type==='document'&&term?t.blocks.find(b=>b.text.toLocaleLowerCase('ru').includes(term))?.id||'':'';
-  rows.push(`<button class="result" data-act="${src?'linkto':'open'}" ${did(t.id)} data-anchor="${e(anchor)}" data-source="${e(src)}">${icon(viewIcons[typeView[type]],17)}<span><b>${e(labelOf(t))}</b><small>${typeLabel[type]} · ${e(f.title)}</small></span>${icon('chevron',14)}</button>`);
- }
- if(!src&&term)for(const p of db.projects)rows.unshift(...assessmentMatches(p,term).slice(0,10).map(r=>assessmentRow(p,r)),...termResults(p,term).slice(0,10),...decisionMatches(p,term).slice(0,10).map(r=>decisionRow(p,r)));
- root.innerHTML=rows.slice(0,70).join('')||'<p class="muted">Ничего не найдено.</p>';
 }
 function initials(name){return name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();}
 function showTeam(rename=false){
@@ -454,7 +440,7 @@ document.addEventListener('click',async ev=>{
  }
 });
 document.addEventListener('submit',async ev=>{
- if(ev.target.matches('#sync-grant,#sync-conflicts,#report-form,#qa-form,#trial-form,#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
+ if(ev.target.matches('#sync-grant,#sync-conflicts,#report-form,#qa-form,#trial-form,#project-settings,#assessment-form,#assessment-scales,#decision-form,#decision-cancel,#term-form,#variable-form,[data-question-form],[data-chat-compose],#chat-edit-form,#chat-channel-form,#board-columns-form,#board-action-form,#canvas-element-form,#canvas-frame-members-form,#canvas-transform-form'))return;
  const f=ev.target;ev.preventDefault();if(f.dataset.busy)return;
  const data=Object.fromEntries(new FormData(f));for(const k in data)data[k]=String(data[k]).trim();
  if((f.id==='editor'&&f.dataset.type==='message'&&!data.body)||('title' in data&&!data.title)||('sprint' in data&&!data.sprint)||('text' in data&&!data.text)){notify('Введите текст');return;}
@@ -497,7 +483,7 @@ document.addEventListener('submit',async ev=>{
 });
 document.addEventListener('change',async ev=>{
  const f=ev.target;
- if(f.id==='search-archive')updateSearch();
+
  if(f.matches('[data-card-stage]')){
   const id=f.dataset.cardStage, stage=f.value, expected=Number(f.dataset.revision);
   f.disabled=true;
@@ -518,9 +504,8 @@ document.addEventListener('change',async ev=>{
   }catch(err){notify(err instanceof SyntaxError?'Файл не является корректной копией JSON.':err.message);}f.value='';
  }
 });
-document.addEventListener('input',ev=>{if(ev.target.id==='query'){searchTerm=ev.target.value;updateSearch();}});
 document.addEventListener('keydown',ev=>{
- if(project&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='k'){ev.preventDefault();searchModal();}
+ if(project&&(ev.ctrlKey||ev.metaKey)&&(ev.code==='KeyK'||ev.key.toLowerCase()==='k')){ev.preventDefault();searchModal();}
 });
 dlg.addEventListener('cancel',ev=>{ev.preventDefault();dismiss();});
 function onBackdrop(ev){

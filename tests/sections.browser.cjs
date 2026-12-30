@@ -6,7 +6,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']});context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});page=await context.newPage();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));const base='http://127.0.0.1:'+server.address().port,ready=tab=>tab.waitForFunction(()=>typeof workspaceReady!=='undefined'&&workspaceReady);
  await page.goto(base);await ready(page);await page.evaluate(async()=>{const d=seed();for(const id of ['p','q','r'])d.projects.push({id,title:'Проект '+id,description:''});for(const [id,parentId,title] of [['a','','Альфа'],['x','a','Первая подпапка'],['b','','Бета'],['y','a','Вторая подпапка'],['z','','Зета']])d.folders.push({id,project:'p',...(parentId?{parentId}:{}),title,sprint:'',modules:[...moduleKeys],canvasViewport:{x:12,y:34,zoom:1.2}});for(const f of d.folders)d.notes.push({id:'note-'+f.id,folder:f.id,title:f.title,body:'Content',links:['note-a'],color:'mint',x:20,y:20});await workspaceStorage.replace(packWorkspace(d));});
  await page.goto(base+'/#/p/a/canvas');await page.reload();await ready(page);
- const tools=['review','questions','decisions','glossary','assessments','proposals'];
+ const tools=['review','questions','decisions','glossary','assessments','proposals','variables'];
  const checkHeight=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight===innerHeight&&Math.abs(document.querySelector('main').getBoundingClientRect().bottom-innerHeight)<1));
  await checkHeight();
  for(const key of tools){
@@ -34,12 +34,21 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.click('.module-settings');await page.uncheck('[name=tool_questions]');await page.click('#modules-form .primary');
  await page.waitForSelector('.tabs [data-tool=questions]',{state:'detached'});
  await page.click('.directory-open');
+ await page.fill('dialog .directory-filter input','вопр');
+ assert.equal(await page.locator('dialog .home-path:visible').count(),0);
+ assert.equal(await page.locator('dialog .home-tile:visible').count(),1);
  await page.click('dialog .home-tile[data-tool=questions]');
  await page.waitForFunction(()=>view==='questions'&&!dlg.open);
  await page.click('.directory-open');
+ await page.fill('dialog .directory-filter input','доска');
+ assert.equal(await page.locator('dialog .home-tile:visible').count(),0);
  await page.click('dialog [data-home-folder=a][data-view=canvas]');
  await page.waitForFunction(()=>view==='canvas'&&folder.id==='a'&&!dlg.open);
  await page.setViewportSize({width:375,height:667});
+ await page.click('.topbar .search-trigger');await page.fill('#query','Добавить заметку');
+ assert.ok(await page.evaluate(()=>dlg.scrollWidth<=dlg.clientWidth+1));
+ await page.click('#results .result');await page.waitForSelector('#editor[data-type=note]');
+ await page.keyboard.press('Escape');
  const back=async()=>{
   assert.equal(await page.locator('main>.tabs:visible').count(),0);
   await page.click('.mobile-sections');await page.waitForSelector('.home-directory');
@@ -70,5 +79,5 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  await page.waitForSelector('.tabs .module-settings');
  assert.equal(await page.locator('.mobile-sections:visible').count(),0);
  assert.equal(await page.locator('.sidebar [data-qa=list],footer,.workspace').count(),0);
- assert.deepEqual(errors,[]);console.log('PASS sections: six tools, settings, per-folder tabs, reload and no page overflow across seven views on desktop/mobile.');
+ assert.deepEqual(errors,[]);console.log('PASS sections: seven tools, settings, per-folder tabs, reload and no page overflow across seven views on desktop/mobile.');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

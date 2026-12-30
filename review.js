@@ -7,7 +7,7 @@ function reviewSidebar(){
 function reviewWatchButton(key){
  const prefs=reviewProfile(reviewJournal,currentUser),watched=prefs.watch.includes(key);
  return `<span class="review-buttons"><button type="button" class="btn" data-review="watch" data-key="${e(key)}" aria-pressed="${watched}">${watched?'Отписаться':'Подписаться'}</button>
- <button class="btn" type="button" data-review="area" data-key="${e(key)}">${prefs.areas?.some(r=>r.key===key)?'✓ ':''}Подписка по связям</button></span>`;
+ <button class="btn" type="button" data-review="area" data-key="${e(key)}">${prefs.areas?.some(r=>r.key===key)?'✓ ':''}Подписка по связям</button></span>${impactButton(key)}`;
 }
 function reviewAreaDialog(button){
  const actor=currentUser,key=button.dataset.key,pid=project.id,scope=db.settings?.navigationScopeId||'local';

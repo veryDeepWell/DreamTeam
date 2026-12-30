@@ -29,6 +29,21 @@ test('personal exceptions, role union, nearest scope and explicit administrator'
  assert.equal(A.can(p,user,'future.permission'),false);
  p.roles[0].admin=true;assert.throws(()=>A.validate([p]));
 });
+test('variables are filtered with their history and require explicit edit rights',()=>{
+ const p=fixture(),v={id:'v',value:'secret',history:[{value:'old'}]};
+ const db={projects:[{id:'game',variables:[v]}],folders:[],people:[],tasks:[],documents:[],messages:[],events:[],notes:[],files:[]};
+ p.people[0].rules=[rule('project','variables.read',-1)];
+ assert.equal(A.projectView(db,[p],user).projects[0].variables,undefined);
+ p.people[0].rules=[{scope:'project',values:{'variables.read':1,'variables.edit':-1}}];
+ const view=A.projectView(db,[p],user),edited=structuredClone(view);
+ edited.projects[0].variables[0].value='new';
+ assert.throws(()=>A.check(view,edited,[p],user,'profile'));
+ p.people[0].rules[0].values['variables.edit']=1;
+ A.check(view,edited,[p],user,'profile');
+ p.people[0].rules[0].values['item.delete']=-1;
+ edited.projects[0].variables[0].removed=true;
+ assert.throws(()=>A.check(view,edited,[p],user,'profile'));
+});
 test('base is mandatory, unknown rights rejected and no access by default',()=>{
  const p=fixture();
  assert.equal(A.can(p,'unknown','project.read'),false);

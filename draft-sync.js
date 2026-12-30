@@ -39,7 +39,7 @@ function draftRpc(action,opts){
  return cloudRpc(syncLink.user,action,{space:syncLink.owner,person:syncLink.profile,opts},'drafts');
 }
 function draftInUse(key){
- return Array.from(document.querySelectorAll('dialog[open] form[data-draft-key],form[data-chat-compose],[data-type=project]')).some(form=>
+ return Array.from(document.querySelectorAll('dialog[open] form[data-draft-key],#impact-form,form[data-chat-compose],[data-type=project]')).some(form=>
   form.dataset.draftKey===key&&(!form.matches('[data-chat-compose]')||form.contains(document.activeElement)||['saving','uploading'].includes(chatDrafts.get(key)?.state)));
 }
 function acceptDraft(key,remote){

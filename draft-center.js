@@ -5,7 +5,7 @@ const draftLabels={
  'chat-channel-form':'Канал','calendar-event-form':'Событие','canvas-element-form':'Элемент доски',
  'graph-node-form':'Вершина графа','sample-editor':'Текстовый файл','stage-form':'Столбец',
  'project-settings':'Описание проекта','field-form':'Поле','rename-project':'Название проекта',
- 'first-project':'Новый проект',term:'Термин',decision:'Решение','decision-cancel':'Отмена решения',
+ impact:'Последствия',variable:'Переменная','first-project':'Новый проект',term:'Термин',decision:'Решение','decision-cancel':'Отмена решения',
  assessment:'Тест или риск',trial:'Прогон','qa-step':'Шаг теста','qa-bug':'Баг',
  'qa-batch':'Пакетный прогон','qa-outcome':'Итог теста','report-builder':'Форма отчёта',
  'report-edit':'Отчёт','report-process':'Обработка отчёта'
@@ -20,7 +20,9 @@ function draftText(value){
    if(!['id','kind','fileId','versionId','links'].includes(k))collect(v);
   }
  }
- if(value.fields)for(const f of Object.values(value.fields))collect(f.value);
+ if(value.fields)for(const [name,f] of Object.entries(value.fields)){
+  if(!['omitted','extra'].includes(name))collect(f.value);
+ }
  else{collect(value.title);collect(value.body);collect(value.blocks);}
  return lines.join('\n')||'Изменены параметры или вложения';
 }
@@ -122,6 +124,7 @@ function resumeDraft({parts,row,key}){
  try{
   if(type==='first-project'){closeDialog();const form=$('#editor');if(form.closest('details'))form.closest('details').open=true;form.elements.title.focus();return;}
   if(!p||row.info.folder&&!f)throw Error();
+  if(type==='impact')return go(impactUrl(pid,a));
   if(type==='question-reply')return go('#/'+pid+'/@/questions?question='+encodeURIComponent(a));
   if(type==='comment'||type==='check'){
    const t=lookup(db,a)?.item;
@@ -153,6 +156,7 @@ function resumeDraft({parts,row,key}){
    }
    case 'chat-edit-form':chatEditor(b);break;
    case 'chat-channel-form':if(b)chatState().channelId=b;chatChannelEditor(!b);break;
+   case 'variable':variableEditor(a);break;
    case 'term':termEditor(a);break;
    case 'decision':decisionEditor(a,b);break;
    case 'assessment':assessmentEditor(a,b);break;

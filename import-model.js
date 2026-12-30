@@ -42,7 +42,7 @@ function buildWorkspaceImport(current,plan){
  const group=(folderId,id)=>groupMaps.get(folderId)?.get(id)||id;
  for(const p of source.projects){
   let dest=result.projects.find(x=>x.id===mapped(p.id));
-  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.decisions;delete dest.assessments;delete dest.testRuns;if(dest.participantIds)dest.participantIds=dest.participantIds.map(person);result.projects.push(dest);}
+  if(!dest){dest={...structuredClone(p),id:mapped(p.id)};delete dest.questions;delete dest.glossary;delete dest.variables;delete dest.decisions;delete dest.assessments;delete dest.testRuns;if(dest.participantIds)dest.participantIds=dest.participantIds.map(person);result.projects.push(dest);}
   if(p.decisions?.length){
    const incoming=structuredClone(p.decisions),local=new Map((dest.decisions||[]).map(r=>[r.id,r]));
    for(const r of incoming){
@@ -57,6 +57,14 @@ function buildWorkspaceImport(current,plan){
    if(incoming.some(r=>local.has(r.id)&&importStable(local.get(r.id))!==importStable(r))){
     warnings.push('Журнал решений проекта «'+p.title+'» отличается. Сохранён весь местный журнал. Для просмотра входящего журнала импортируйте отдельную копию.');
    }else dest.decisions=[...local.values(),...incoming.filter(r=>!local.has(r.id))];
+  }
+  for(const variable of p.variables||[]){
+   const next=structuredClone(variable);
+   for(const v of [next,...next.history])v.actor=person(v.actor);
+   const local=dest.variables?.find(v=>v.id===next.id);
+   if(local&&importStable(local)===importStable(next))continue;
+   (dest.variables??=[]).push(next);
+   if(!validVariables(dest,()=>true))throw Error('Конфликт переменной $'+next.key+'. Импортируйте проект отдельной копией.');
   }
   for(const term of p.glossary||[]){
    const local=dest.glossary?.find(t=>t.id===term.id);
