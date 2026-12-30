@@ -137,7 +137,8 @@ function cloudEntry(first=false){
 }
 function projectHeader(){
  const personal=view==='person',home=view==='project',isTool=Object.hasOwn(projectToolLabels,view);
- const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${e(project.title)}</button>`;
+ const back=folder||isTool?`<span class="mobile-sections">${icon('back',19)}Разделы</span>`:'';
+ const label=personal?'Участники':`<button class="folder-crumb" data-act="project" ${did(project.id)}>${back}<span>${e(project.title)}</span></button>`;
  const pin=personal?'':navigationPinButton(folder?{kind:'folder',id:folder.id,...(!isTool?{view}:{})}:{kind:'project',id:project.id});
  const tabs=folder?`<nav class="tabs" aria-label="Модули проекта"><div class="tabs-scroll">${visibleModules(folder).map(v=>`<button class="tab ${view===v||v==='kanban'&&view==='mine'?'active':''}" data-act="nav" data-view="${v}">${icon(viewIcons[v],16)}${moduleNames[v]}</button>`).join('')}${projectToolButtons(folder)}</div>${btn('modules','grid','Разделы','module-settings')}</nav>`:isTool?`<nav class="tabs"><div class="tabs-scroll">${projectToolButtons({projectTools:Object.keys(projectToolLabels)})}</div></nav>`:'';
  return `<header class="topbar">${tool('sidebar','panel','Панель навигации')}<span class="top-divider"></span><div class="crumbs">${label}${folder?folderCrumbs(folder):''}</div><div class="top-actions">${cloudEntry()}${pin}<button class="search-trigger" data-act="search" aria-label="Поиск">${icon('search',15)}<span>Поиск</span><kbd>Ctrl K</kbd></button></div></header>
@@ -390,7 +391,7 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-act]');if(!b)return;
  const a=b.dataset.act,id=b.dataset.id;
  switch(a){
- case 'modules':moduleSettings();break;
+ case 'modules':moduleSettings(id?db.folders.find(f=>f.project===project.id&&f.id===id):folder);break;
  case 'project-tool':openProjectTool(b.dataset.tool);break;
  case 'fields':case 'new-field':case 'field-edit':case 'field-reset':case 'field-visible':case 'field-up':case 'field-down':case 'field-off':await fieldAction(a,id);break;
  case 'dismiss':dismiss();break;
@@ -466,7 +467,11 @@ document.addEventListener('submit',async ev=>{
    item.modules=selected;
    if(tools.length)item.projectTools=tools;else delete item.projectTools;
   });
-  if(ok&&f.isConnected&&dlg.open){closeDialog();route(selected.includes(view==='mine'?'kanban':view)?view:selected[0],target.parentId);}
+  if(ok&&f.isConnected&&dlg.open){
+   closeDialog();
+   if(view==='project')render();
+   else route(selected.includes(view==='mine'?'kanban':view)?view:selected[0],target.parentId);
+  }
  }
  if(f.id==='builtin-form'||f.id==='field-form')await saveFieldForm(f,data);
  if(f.id==='workspace-settings'){

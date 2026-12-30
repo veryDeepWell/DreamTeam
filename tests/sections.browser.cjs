@@ -20,7 +20,7 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.equal(await page.locator('.folder-module-list [data-tool]').count(),tools.length);
  assert.equal(await page.locator('.tabs [data-tool]').count(),tools.length);
  assert.ok(await page.evaluate(()=>!db.folders.find(f=>f.id==='b').projectTools));
- for(const [width,height] of [[1920,933],[1366,768],[390,844]]){
+ for(const [width,height] of [[1920,933],[1366,768]]){
   await page.setViewportSize({width,height});
   for(const key of ['kanban','canvas','calendar','chat','files','graph','documents']){
    await page.click('.tabs [data-view='+key+']');await page.waitForFunction(k=>view===k,key);await checkHeight();
@@ -33,6 +33,36 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  }
  await page.click('.module-settings');await page.uncheck('[name=tool_questions]');await page.click('#modules-form .primary');
  await page.waitForSelector('.tabs [data-tool=questions]',{state:'detached'});
+ await page.setViewportSize({width:375,height:667});
+ const back=async()=>{
+  assert.equal(await page.locator('main>.tabs:visible').count(),0);
+  await page.click('.mobile-sections');await page.waitForSelector('.home-directory');
+  assert.ok(await page.evaluate(()=>view==='project'&&document.querySelector('#content').scrollWidth<=document.querySelector('#content').clientWidth+1));
+ };
+ await back();
+ await page.screenshot({path:path.join(os.tmpdir(),'dt-mobile-sections.png')});
+ for(const key of tools){
+  await page.click('.home-tile[data-tool='+key+']');
+  await page.waitForFunction(k=>view===k&&!dlg.open,key);await checkHeight();await back();
+ }
+ for(const key of ['kanban','canvas','calendar','chat','files','graph','documents','reports']){
+  await page.click('[data-home-folder=x][data-view='+key+']');
+  await page.waitForFunction(k=>view===k&&folder.id==='x',key);await checkHeight();await back();
+ }
+ await page.click('.home-modules[data-id=x]');
+ await page.uncheck('[name=module_calendar]');await page.click('#modules-form .primary');
+ await page.waitForSelector('[data-home-folder=x][data-view=calendar]',{state:'detached'});
+ assert.ok(await page.isVisible('[data-home-folder=a][data-view=calendar]'));
+ await page.click('.home-modules[data-id=x]');
+ await page.check('[name=module_calendar]');await page.click('#modules-form .primary');
+ await page.waitForSelector('[data-home-folder=x][data-view=calendar]');
+ await page.setViewportSize({width:320,height:568});
+ await page.click('.home-tile[data-tool=questions]');
+ await page.reload();await ready(page);await back();
+ await page.setViewportSize({width:1366,height:768});
+ await page.click('[data-home-folder=x][data-view=kanban]');
+ await page.waitForSelector('.tabs .module-settings');
+ assert.equal(await page.locator('.mobile-sections:visible').count(),0);
  assert.equal(await page.locator('.sidebar [data-qa=list],footer,.workspace').count(),0);
  assert.deepEqual(errors,[]);console.log('PASS sections: six tools, settings, per-folder tabs, reload and no page overflow across seven views on desktop/mobile.');
 }finally{await browser?.close();server.close();}})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -32,7 +32,8 @@ function openProjectTool(key){
  if(folder?.projectTools?.includes(key))route(key,folder.id);
  else goPage('#/'+project.id+'/@/'+key);
 }
-function moduleSettings(){
+function moduleSettings(folder){
+ if(!folder)return;
  const enabled=activeModules(folder);
  const tools=folder.projectTools||[];
  const shown=new Set(visibleModules(folder)),hidden=hiddenSections(folder);

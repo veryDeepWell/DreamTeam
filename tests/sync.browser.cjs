@@ -109,6 +109,15 @@ const server=http.createServer((req,res)=>{const pathname=new URL(req.url,'http:
  assert.ok(await peer.evaluate(()=>teamProfiles.has('misha')));
  await peer.waitForSelector('.home-project');await phoneCheck('project');
  await peer.tap('.home-project');await peer.waitForSelector('.home-stats');await phoneCheck('home');
+ await peer.evaluate(()=>{document.querySelector('.home-tile[data-tool=review] b').textContent='1000';});
+ await phoneCheck('directory');
+ await peer.tap('.home-tile[data-tool=questions]');
+ await peer.waitForSelector('.mobile-sections');await phoneCheck('questions');
+ assert.equal(await peer.locator('main>.tabs:visible').count(),0);
+ await peer.tap('.mobile-sections');
+ await peer.tap('[data-home-folder=a][data-view=canvas]');
+ await peer.waitForFunction(()=>view==='canvas');await phoneCheck('canvas');
+ await peer.tap('.mobile-sections');await peer.waitForSelector('.home-directory');
  await page.click('[data-cloud-open]');await page.click('[data-account-tab=access]');
  await page.selectOption('[data-subject]','u:'+users[1]);
  await page.check('[data-assign=guest]');await page.check('[data-assign=member]');
