@@ -604,7 +604,13 @@ async function codexPanel(panel){
    const label=roles.find(r=>r.id===grant?.role)?.name;
    const active=grant&&new Date(grant.expires)>new Date();
    queue.innerHTML='';
-   options.innerHTML=`${grant?`<p>${active?'Подключён':'Истёк'} · ${e(label||'Роль недоступна')} · ${grant.suggest?'С предложениями':'Чтение'} · до ${new Date(grant.expires).toLocaleDateString('ru-RU')}</p>`:''}
+   options.innerHTML=`${grant?`<p>${active?'Ключ действует':'Срок ключа истёк'} · ${e(label||'Роль недоступна')} · ${grant.suggest?'С предложениями':'Чтение'} · до ${new Date(grant.expires).toLocaleDateString('ru-RU')}</p>`:''}
+    ${active?`<details><summary>Как проверить подключение Codex</summary>
+     <p>Для этого ключа ожидается ${grant.suggest?'9 команд, включая propose_edits':'6 команд для чтения'}. Сайт не видит список команд открытого чата.</p>
+     <p>Отправьте в нужный чат этот запрос</p>
+     <blockquote>Вызови dreamteam.list_projects заново. Сравни connection.tools с командами dreamteam, доступными в этом чате. Покажи проект, версию сервера, suggest, requestId и недостающие команды. Ничего не меняй.</blockquote>
+     <p>Если проект совпадает, а команд в чате меньше, полностью закройте Codex, запустите снова и повторите проверку в новом чате. Замена ключа удалит его ожидающие предложения.</p>
+    </details>`:''}
     ${roles.length?select('codexRole','Роль Codex',roles.map(r=>[r.id,r.name]),label?grant.role:roles[0].id):'<p>Нужна роль с чтением проекта без прав администратора.</p>'}
     <p class="muted">Codex сможет читать все доступные вам и выбранной роли разделы, включая чат, доску и отчёты. Содержимое файлов не передаётся. Создание, редактирование и архивирование требуют подтверждения в «Предложениях».</p>
     <label class="check"><input type="checkbox" data-suggest ${grant?.suggest?'checked':''}>Предлагать правки в пределах роли</label>
@@ -623,7 +629,7 @@ async function codexPanel(panel){
       status.textContent='Скопируйте ключ сейчас. Повторно показать его нельзя.';
      }else status.textContent='Ключ отозван.';
      await draw();
-    }catch(err){status.textContent=cloudMessage(err);}
+    }catch(err){status.textContent=(issue?'Не удалось выпустить ключ. ':'Не удалось отозвать ключ. ')+cloudMessage(err);}
     finally{b.disabled=false;picker.disabled=false;}
    };
    queue.innerHTML='<button class="btn" type="button" data-open-proposals>Перейти к предложениям проекта</button>';
